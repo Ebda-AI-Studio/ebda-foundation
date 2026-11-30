@@ -17,12 +17,15 @@
 # Seen through: command chains (; && || | & newline, ( ) { } do/then/else/! keywords), env assignments, sudo/doas/env/command/nohup/time/exec/nice/timeout/setsid wrappers, sh|bash|zsh -c|-lc|-ec "..",
 # eval "..", and $(..) / backtick substitutions anywhere in the line. An unparseable line is NOT waved through: a raw scan for the same words still denies.
 # Also denies `lockf/flock .. git push` (the 2026-10-25 deadlock: a pre-push hook that takes the same lock waits on its own parent for 3600 s).
+# SCRIPT FILES (FIX-KILL-GUARD-2): a segment that RUNS a file (sh|bash|zsh f.sh, ./f.sh, source f.sh, . f.sh, python3 f.py, node f.js ..) has the file
+# scanned with the same rules when it exists and is <= 256 KB (one level deep plus whatever it sources or runs, depth-capped); a file written by the SAME command
+# (printf/echo/heredoc/tee > f.sh; bash f.sh) is judged from the command text. The deny message names the file.
 # Tokenised with shlex and compared segment by segment, so `git commit -m "pkill -f x"` stays legal.
 # stdin: Claude Code PreToolUse payload. exit 0 = allow (also for non-Bash tools and unparseable non-kill input), exit 2 = deny.
 set -uo pipefail
 payload="$(cat 2>/dev/null || true)"
 printf '%s' "$payload" | python3 -I -c '
-import json, re, sys
+import json, os, re, sys
 try:
     d = json.load(sys.stdin)
 except Exception:
@@ -31,9 +34,19 @@ if d.get("tool_name") != "Bash":
     sys.exit(0)
 cmd = (d.get("tool_input") or {}).get("command") or ""
 RAW = cmd
+CWD = d.get("cwd") or os.getcwd()
+CURRENT_FILE = [None]
+FILE_MODE = [False]
+# inside a SCRIPT FILE only the by-pattern / kill-all forms are refused: a script that kills a pid variable it started is the policy-compliant way to stop its own child
+FILE_SOFT = {"kill-nonliteral", "kill-no-pid", "unparseable-kill", "dollar-command"}
+FILES_SEEN = set()
+MAX_FILE = 256 * 1024
 
 def deny(rule, msg):
-    sys.stderr.write("BLOCKED [%s]: %s\n" % (rule, msg))
+    if FILE_MODE[0] and rule in FILE_SOFT:
+        return
+    where = " (in script %s)" % CURRENT_FILE[0] if CURRENT_FILE[0] else ""
+    sys.stderr.write("BLOCKED [%s]%s: %s\n" % (rule, where, msg))
     sys.exit(2)
 
 KILL_NAMES = ("pkill", "killall", "killall5", "skill")
@@ -62,11 +75,33 @@ def base(t):
 
 def danger_text(t):
     """words that name a kill-by-pattern / kill-all form inside code or a command string"""
-    if re.search(r"(?<![\w-])(pkill|killall5?|skill)(?![\w-])", t): return True
+    if re.search(r"(?<![\w-])(pkill|killall5?)(?![\w-])", t): return True
     if re.search(r"(?<![\w-])fuser\b[^;|&\n]*\s-[A-Za-z]*k", t): return True
     if re.search(r"tmux\s+kill-server", t): return True
     if re.search(r"(?<![\w-])kill\b[^;\n|&]{0,60}?(pgrep|(?<![\w.])-1(?![\w.])|(?<![\w.-])0(?![\w.]))", t): return True
     return False
+
+def interp_file_danger(t):
+    """a script file in python/node/perl/..: a kill-by-pattern word counts only where code runs it (a call, backticks) or os.kill(-1|0), not in a comment, regex or message"""
+    call = r"(system|exec\w*|spawn\w*|popen|run|call|check_output|check_call|shell_exec|passthru|qx|`)"
+    if re.search(call + r"[^\n]{0,160}?(?<![\w-])(pkill|killall5?)(?![\w-])", t): return True
+    if re.search(call + r"[^\n]{0,160}?(fuser\s+-[A-Za-z]*k|tmux\s+kill-server)", t): return True
+    if re.search(r"kill\s*\(\s*(-1|0)\s*,", t): return True
+    return False
+
+def strip_heredocs(c):
+    """data heredocs of a script file are not commands (a heredoc fed to a shell is kept)"""
+    out, skip = [], None
+    for line in c.split("\n"):
+        if skip is not None:
+            if line.strip() == skip:
+                skip = None
+            continue
+        out.append(line)
+        m = re.search(r"<<-?\s*[\x27\"]?([A-Za-z_][A-Za-z0-9_]*)[\x27\"]?", line)
+        if m and not re.match(r"\s*(sudo\s+)?(ba|z|da)?sh\b", line):
+            skip = m.group(1)
+    return "\n".join(out)
 
 def tokenize(s):
     """shell-ish tokens: quotes honoured; ; && || | & ( ) and newline are their own tokens outside quotes (a quoted | stays inside its word); redirect words stay attached"""
@@ -255,8 +290,77 @@ def check_segment(seg, depth, prev):
         deny("inline-interpreter", "inline %s code that names a kill-by-pattern / kill-all form: refused. Kill only PIDs you started: kill <numeric pid>." % prog)
     if prog in CARRIERS and danger_text(" ".join(args)):
         deny("remote-kill", "%s carries a command that names a kill-by-pattern / kill-all form: refused. Kill only PIDs you started: kill <numeric pid>." % prog)
+    # a segment that runs a FILE
+    if depth < 6:
+        if prog in SHELLS and shell_code(args) is None and "<<<" not in seg:
+            fa = [a for a in args if not a.startswith("-")]
+            if fa: scan_script(fa[0], "shell", depth)
+        elif prog in ("source", "."):
+            if args: scan_script(args[0], "shell", depth)
+        elif (prog in INTERP or prog in ("awk",)) and not inline:
+            fa = [a for a in args if not a.startswith("-")]
+            if fa and prog != "awk": scan_script(fa[0], "interp", depth)
+        elif "/" in seg[0] and prog not in KILLERS:
+            scan_script(seg[0], "auto", depth)
     if prog in ("lockf", "flock") and "git" in seg and "push" in seg[seg.index("git"):]:
         deny("lock-git-push", "wrapping git push in a lock deadlocks when the pre-push hook takes the same lock (3600 s). Run a plain git push.")
+
+def resolve(path):
+    return os.path.normpath(os.path.join(CWD, os.path.expanduser(path)))
+
+def written_targets(tokens):
+    out = set()
+    for i, t in enumerate(tokens):
+        m = re.fullmatch(r"[0-9]*>>?([^>].*)", t)
+        if m and not m.group(1).startswith("&"):
+            out.add(resolve(m.group(1)))
+        elif re.fullmatch(r"[0-9]*>>?", t) and i + 1 < len(tokens):
+            out.add(resolve(tokens[i + 1]))
+        elif t == "tee":
+            for a in tokens[i + 1:]:
+                if a in SEPS: break
+                if not a.startswith("-"): out.add(resolve(a))
+    return out
+
+def scan_script(path, kind, depth):
+    """kind: shell | interp | auto (shebang decides). Existing small text file: scan its content with the same rules. Missing file: judged from the text of this command."""
+    p = resolve(path)
+    if depth >= 6 or p in FILES_SEEN:
+        return
+    FILES_SEEN.add(p)
+    if not os.path.isfile(p):
+        if p in WRITTEN:
+            if danger_text(RAW):
+                deny("script-file", "this command writes %s and runs it, and its text names a kill-by-pattern / kill-all form: refused." % path)
+        return
+    try:
+        if os.path.getsize(p) > MAX_FILE:
+            return
+        with open(p, "rb") as fh:
+            raw = fh.read(MAX_FILE + 1)
+    except OSError:
+        return
+    if b"\x00" in raw[:2048]:
+        return
+    text = raw.decode("utf-8", "ignore")
+    if kind == "auto":
+        first = text.split("\n", 1)[0]
+        kind = "interp" if re.match(r"#!.*\b(python[0-9.]*|node|nodejs|perl|ruby|php|lua|deno|bun)\b", first) else "shell"
+    prev_file = CURRENT_FILE[0]
+    prev_mode = FILE_MODE[0]
+    CURRENT_FILE[0] = path
+    try:
+        FILE_MODE[0] = True
+        if kind == "interp":
+            if interp_file_danger(text):
+                deny("script-file", "the script %s names a kill-by-pattern / kill-all form: refused. Kill only PIDs you started: kill <numeric pid>." % path)
+        else:
+            analyse(strip_heredocs(text), depth + 1)
+    finally:
+        CURRENT_FILE[0] = prev_file
+        FILE_MODE[0] = prev_mode
+
+WRITTEN = set()
 
 def analyse(c, depth=0):
     for sub in substitutions(c):
@@ -266,6 +370,8 @@ def analyse(c, depth=0):
         if danger_text(c):
             deny("unparseable-kill", "unparseable command that names pkill/killall/kill-by-pattern: denied (fail closed for kills).")
         return
+    if depth == 0:
+        WRITTEN.update(written_targets(tokens))
     segs, cur = [], []
     for t in tokens:
         if t in SEPS:
