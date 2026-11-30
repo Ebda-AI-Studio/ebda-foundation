@@ -21,6 +21,11 @@ writeFileSync(
 | a | Store | LIVE-VERIFIED | store#12 merged |
 `,
 );
+const REG_NOEVIDENCE = join(REG_DIR, "noevidence.md");
+writeFileSync(
+  REG_NOEVIDENCE,
+  readFileSync(REG_OK, "utf8").replace("store#12 merged", "works fine"),
+);
 const REG_BAD = join(REG_DIR, "bad.md");
 writeFileSync(
   REG_BAD,
@@ -154,6 +159,12 @@ describe("loop/exit-check.sh", () => {
       "--manual-ok",
     ]);
     expect(r.stdout).toMatch(/FAIL {2}5a register: cannot read/);
+    expect(r.status).toBe(1);
+  });
+  it("5b fails on a finished row with no PR number and no test/live-check, while 5a still passes (mutation: drop the 5b lint call)", () => {
+    const r = run({ EXIT_REGISTER: REG_NOEVIDENCE }, ["--manual-ok"]);
+    expect(r.stdout).toMatch(/PASS {2}5a register summary/);
+    expect(r.stdout).toMatch(/FAIL {2}5b register lint/);
     expect(r.status).toBe(1);
   });
 });
