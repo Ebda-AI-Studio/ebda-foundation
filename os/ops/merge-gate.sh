@@ -76,6 +76,35 @@ if [ "$defer" = 1 ]; then
 fi
 case "$required" in "[]"|"") echo "merge-gate: the repo has no always-run PR check to require (or the list could not be derived); refusing - never merge on no checks" >&2; exit 2 ;; esac
 
+# >>> canon-gate-checks (byte-identical in ops/merge-gate.sh and os/ops/merge-gate.sh; os/tests/os-config-parity.test.sh enforces it)
+# Canon guards evaluated on every poll that is otherwise green: prints "" (pass), "refuse:<why>" or "wait:<why>".
+#   M02 red main: the newest completed push run of workflow $MERGE_GATE_MAIN_WORKFLOW (default CI; "none" disables) on main failed or timed out
+#       => only a PR labelled fixes-main may merge. An unreadable run list waits (fail closed), an absent workflow passes.
+# test seams: MERGE_GATE_LABELS_CMD (prints the PR label names, one per line), MERGE_GATE_MAIN_RUNS_CMD (prints the main run list JSON).
+canon_labels() {
+  if [ -n "${MERGE_GATE_LABELS_CMD:-}" ]; then eval "$MERGE_GATE_LABELS_CMD"
+  else gh pr view "$pr" --repo "$repo" --json labels --jq '.labels[].name'; fi
+}
+canon_verdict() {
+  local labels mwf runs last
+  # test mode: a faked PR view (MERGE_GATE_VIEW_CMD) with neither canon seam has no gh to ask; production never sets MERGE_GATE_VIEW_CMD.
+  [ -z "${MERGE_GATE_VIEW_CMD:-}" ] || [ -n "${MERGE_GATE_LABELS_CMD:-}" ] || return 0
+  labels="$(canon_labels 2>/dev/null)" || { echo "wait:could not read the PR labels"; return 0; }
+  mwf="${MERGE_GATE_MAIN_WORKFLOW:-CI}"
+  if [ "$mwf" != none ] && ! grep -qx 'fixes-main' <<<"$labels"; then
+    if [ -n "${MERGE_GATE_MAIN_RUNS_CMD:-}" ]; then runs="$(eval "$MERGE_GATE_MAIN_RUNS_CMD" 2>/dev/null)" || runs=""
+    else runs="$(gh run list --repo "$repo" --branch main --event push --status completed --limit 30 --json workflowName,conclusion,headSha,createdAt 2>/dev/null)" || runs=""; fi
+    [ -n "$runs" ] || { echo "wait:could not read the main CI runs (red-main check fails closed)"; return 0; }
+    last="$(jq -r --arg wf "$mwf" '[.[] | select(.workflowName == $wf and (.conclusion | IN("success","failure","timed_out")))] | sort_by(.createdAt) | last // empty | "\(.conclusion) \(.headSha[0:9])"' <<<"$runs" 2>/dev/null)" \
+      || { echo "wait:could not parse the main CI runs"; return 0; }
+    case "$last" in
+      failure*|timed_out*) echo "refuse:main is red ($mwf ${last%% *} at ${last#* }); only PRs labelled fixes-main may merge (canon M02)"; return 0 ;;
+    esac
+  fi
+  return 0
+}
+# <<< canon-gate-checks
+
 view() {
   if [ -n "${MERGE_GATE_VIEW_CMD:-}" ]; then eval "$MERGE_GATE_VIEW_CMD"
   else gh pr view "$pr" --repo "$repo" --json headRefOid,mergeable,statusCheckRollup; fi
@@ -89,6 +118,7 @@ while :; do
     v="$(printf '%s' "$json" | python3 -I "$py" evaluate "$want" "$required" ${dh[@]+"${dh[@]}"} 2>/dev/null)" || v="wait:could not evaluate the PR json"
     sha="$(printf '%s' "$json" | python3 -I -c 'import json,sys;print(json.load(sys.stdin).get("headRefOid",""))' 2>/dev/null)"
   fi
+  [ "$v" = ok ] && { cv="$(canon_verdict)"; [ -z "$cv" ] || v="$cv"; }   # canon guards (block above)
   case "$v" in
     ok) streak=$((streak + 1)); echo "merge-gate: PR $pr green poll $streak/$polls"
         if [ "$streak" -ge "$polls" ]; then
