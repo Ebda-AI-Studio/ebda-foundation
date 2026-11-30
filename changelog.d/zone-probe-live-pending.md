@@ -1,0 +1,1 @@
+- M09 fix (ops/zone-probe.mjs, test/zone-probe.test.ts, test/visual-gate.test.ts): the live --cf-token-env path now keeps zone objects so a pending or moved zone is not counted as owned; the visual-gate workflow test asserts the jq expression for previous_filename

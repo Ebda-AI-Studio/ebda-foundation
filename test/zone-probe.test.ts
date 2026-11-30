@@ -74,6 +74,14 @@ describe('zone-probe (canon M09)', () => {
     await expect(fetchZones('T', async () => ({ ok: false, status: 403, json: async () => ({}) }))).rejects.toThrow(/HTTP 403/);
     await expect(fetchZones('T', async () => ({ ok: true, json: async () => ({ success: false, errors: [{ message: 'bad token' }] }) }))).rejects.toThrow(/bad token/);
   });
+  it('the LIVE path honours status: a pending and a moved zone from the API are not owned', async () => {
+    const page = { success: true, result: [{ name: 'ebda.app', status: 'active' }, { name: 'pend.com', status: 'pending' }, { name: 'moved.com', status: 'moved' }], result_info: { total_pages: 1 } };
+    const f = async () => ({ ok: true, json: async () => page });
+    expect(await fetchZones('T', f)).toEqual(['ebda.app']);
+    const brand = `${F}/brand-live-pending.ts`;
+    expect(await main(['--brand', brand, '--cf-token-env', 'TOK'], { TOK: 'x' }, f)).toBe(1);
+    await expect(fetchZones('T', async () => ({ ok: true, json: async () => ({ success: true, result: [{ name: 'pend.com', status: 'pending' }], result_info: { total_pages: 1 } }) }))).rejects.toThrow(/no active zones/);
+  });
   it('CLI exit codes: 0 covered, 1 uncovered or hard-coded host, 2 unusable input', () => {
     const run = (...a: string[]) => spawnSync('node', ['ops/zone-probe.mjs', ...a], { encoding: 'utf8', env: { ...process.env, CF_TOKEN_FIXTURE: '' } });
     expect(run('--brand', `${F}/brand-ok.ts`, '--zones', `${F}/zones.json`).status).toBe(0);
