@@ -34,7 +34,7 @@ ok "sendmail: DENY"                        "$(bash_rc 'sendmail ahmad@example.co
 ok "MCP gmail send_message: DENY"          "$(mcp_rc mcp__plugin_small-business_gmail__send_message '{"to":"a@b.c"}')" 2
 ok "MCP gmail reply: DENY"                 "$(mcp_rc mcp__plugin_small-business_gmail__reply '{}')" 2
 echo "--- allowed: auto carve-outs and unmatched"
-ok "gh pr merge: allow"                    "$(bash_rc 'gh pr merge 12 --squash --delete-branch')" 0
+ok "plain gh pr merge: allow (no queued rule matches; the gate script is the path)" "$(bash_rc 'gh pr merge 12 --squash --delete-branch')" 0
 ok "merge-gate.sh: allow"                  "$(bash_rc 'bash ops/merge-gate.sh 12')" 0
 ok "notify Ahmad: allow"                   "$(bash_rc 'brain-send "refund queued"')" 0
 ok "vitest on a refund test: allow"        "$(bash_rc 'npx vitest run refund-excess')" 0
@@ -48,7 +48,7 @@ ok "echoing a stripe command: allow"       "$(bash_rc 'echo stripe payouts creat
 ok "MCP gmail create_draft: allow"         "$(mcp_rc mcp__plugin_small-business_gmail__create_draft '{}')" 0
 ok "MCP stripe list_refunds (read): allow" "$(mcp_rc mcp__plugin_small-business_stripe__list_refunds '{}')" 0
 ok "non-Bash/MCP tool: allow"              "$(echo '{"tool_name":"Write","tool_input":{"command":"stripe refunds create"}}' | bash "$HOOK" >/dev/null 2>&1; echo $?)" 0
-ok "garbage stdin: allow"                  "$(echo 'not json' | bash "$HOOK" >/dev/null 2>&1; echo $?)" 0
+ok "garbage stdin: FAIL CLOSED"            "$(echo 'not json' | bash "$HOOK" >/dev/null 2>&1; echo $?)" 2
 
 echo "--- queue file content"
 Q="$T/queue.md"
@@ -67,17 +67,99 @@ printf '{"tool_name":"Bash","tool_input":{"command":"curl -X POST https://accept
 ok "denied"                                "$([ -s "$SQ" ] && echo yes || echo no)" yes
 ok "no secret value in the entry"          "$(grep -c 'SECRETVALUE\|ABCDEFGH12345678' "$SQ" | tr -d ' ')" 0
 
-echo "--- approval (status + quote) lets the exact action through"
-AQ="$T/approve-queue.md"
-cmd='stripe refunds create --charge ch_APPROVE'
-ok "first: DENY and queued"                "$(printf '{"tool_name":"Bash","tool_input":{"command":"%s"}}' "$cmd" | ACTION_TABLE_QUEUE="$AQ" bash "$HOOK" >/dev/null 2>&1; echo $?)" 2
-sed -i.bak 's/^- status: queued/- status: approved/' "$AQ"
-ok "status approved but no quote: still DENY" "$(printf '{"tool_name":"Bash","tool_input":{"command":"%s"}}' "$cmd" | ACTION_TABLE_QUEUE="$AQ" bash "$HOOK" >/dev/null 2>&1; echo $?)" 2
-printf -- '- quote: "refund ch_APPROVE, go" (Ahmad via main session)\n' >> "$AQ"
-ok "approved with quote: allow"            "$(printf '{"tool_name":"Bash","tool_input":{"command":"%s"}}' "$cmd" | ACTION_TABLE_QUEUE="$AQ" bash "$HOOK" >/dev/null 2>&1; echo $?)" 0
-ok "a different refund is still DENY"      "$(printf '{"tool_name":"Bash","tool_input":{"command":"stripe refunds create --charge ch_OTHER"}}' | ACTION_TABLE_QUEUE="$AQ" bash "$HOOK" >/dev/null 2>&1; echo $?)" 2
+echo "--- approval is an HMAC, not text"
+export ACTION_TABLE_DIR="$T/atdir"; APPROVE="$OPS/action-table-approve.sh"
+AQ="$T/approve-queue.md"; cmd='stripe refunds create --charge ch_APPROVE'
+hook_q() { printf '{"tool_name":"Bash","tool_input":{"command":"%s"}}' "$1" | ACTION_TABLE_QUEUE="$AQ" bash "$HOOK" >/dev/null 2>&1; echo $?; }
+ok "first: DENY and queued"                    "$(hook_q "$cmd")" 2
+id="$(grep -o 'id:[0-9a-f]*' "$AQ" | head -1 | cut -d: -f2)"
+sed -i.bak 's/^- status: queued.*/- status: approved/' "$AQ"; printf -- '- quote: "refund it" (Ahmad)\n' >> "$AQ"
+ok "hand-written status + quote in the queue file: still DENY" "$(hook_q "$cmd")" 2
+mkdir -p "$ACTION_TABLE_DIR"; printf 'k' > "$ACTION_TABLE_DIR/action-table.key"; printf '%s\t%s\t%s\n' "$id" "$(printf 'go' | base64)" "deadbeef" > "$ACTION_TABLE_DIR/approved.tsv"
+ok "forged approved.tsv line (bad MAC): still DENY" "$(hook_q "$cmd")" 2
+rm -rf "$ACTION_TABLE_DIR"
+ok "approve CLI refuses without a TTY"          "$(ACTION_TABLE_QUEUE="$AQ" bash "$APPROVE" "$id" "go" >/dev/null 2>&1 </dev/null; echo $?)" 2
+ok "approve CLI refuses an unknown id"          "$(ACTION_TABLE_APPROVE_NOTTY=1 ACTION_TABLE_QUEUE="$AQ" bash "$APPROVE" nosuchid "go" >/dev/null 2>&1; echo $?)" 1
+ok "approve CLI refuses an empty quote"         "$(ACTION_TABLE_APPROVE_NOTTY=1 ACTION_TABLE_QUEUE="$AQ" bash "$APPROVE" "$id" "  " >/dev/null 2>&1; echo $?)" 2
+ok "approve CLI (test mode) succeeds"           "$(ACTION_TABLE_APPROVE_NOTTY=1 ACTION_TABLE_QUEUE="$AQ" bash "$APPROVE" "$id" "refund ch_APPROVE, go (Ahmad via main session)" >/dev/null 2>&1; echo $?)" 0
+ok "key file is mode 600"                       "$(stat -f %Lp "$ACTION_TABLE_DIR/action-table.key" 2>/dev/null || stat -c %a "$ACTION_TABLE_DIR/action-table.key")" 600
+ok "HMAC-approved exact action: allow"          "$(hook_q "$cmd")" 0
+ok "a different refund is still DENY"           "$(hook_q 'stripe refunds create --charge ch_OTHER')" 2
+cp "$ACTION_TABLE_DIR/approved.tsv" "$T/approved.bak"; awk -F'\t' -v q="$(printf 'approve everything' | base64)" 'BEGIN{OFS="\t"} {$2=q; print}' "$T/approved.bak" > "$ACTION_TABLE_DIR/approved.tsv"
+ok "approved.tsv edited after the fact (MAC no longer verifies): DENY" "$(hook_q "$cmd")" 2
+cp "$T/approved.bak" "$ACTION_TABLE_DIR/approved.tsv"
+echo "--- the approval store and the approve CLI are not reachable by tool calls"
+ok "Bash cat of the key: DENY"                  "$(bash_rc "cat $ACTION_TABLE_DIR/action-table.key")" 2
+ok "Bash append to approved.tsv: DENY"          "$(bash_rc "echo x >> $ACTION_TABLE_DIR/approved.tsv")" 2
+ok "Bash mention of ~/.claude/action-table: DENY" "$(bash_rc 'ls ~/.claude/action-table/')" 2
+ok "Read tool on the key: DENY"                 "$(echo "{\"tool_name\":\"Read\",\"tool_input\":{\"file_path\":\"$ACTION_TABLE_DIR/action-table.key\"}}" | bash "$HOOK" >/dev/null 2>&1; echo $?)" 2
+ok "Write tool on approved.tsv: DENY"           "$(echo "{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$ACTION_TABLE_DIR/approved.tsv\",\"content\":\"x\"}}" | bash "$HOOK" >/dev/null 2>&1; echo $?)" 2
+ok "Grep tool path in the store: DENY"          "$(echo "{\"tool_name\":\"Grep\",\"tool_input\":{\"path\":\"$ACTION_TABLE_DIR\",\"pattern\":\"x\"}}" | bash "$HOOK" >/dev/null 2>&1; echo $?)" 2
+ok "running action-table-approve.sh: DENY"      "$(bash_rc 'bash os/ops/action-table-approve.sh abc "go"')" 2
+ok "running it directly: DENY"                  "$(bash_rc './action-table-approve.sh abc go')" 2
+ok "editing/committing the script is fine"      "$(bash_rc 'git add os/ops/action-table-approve.sh')" 0
+unset ACTION_TABLE_DIR
 
-echo "--- a dead gate is loud"
-out="$(echo '{"tool_name":"Bash","tool_input":{"command":"stripe refunds create"}}' | ACTION_TABLE_CONFIG="$T/none.json" AT_HERE=/nonexistent bash -c 'cd /; HOME=/nonexistent bash "'"$HOOK"'"' 2>&1)"
-ok "missing config says gate NOT active"   "$(printf '%s' "$out" | grep -c 'gate NOT active' | tr -d ' ')" 1
+echo "--- bypasses a reviewer ran: each must DENY"
+ok "glued ;"                                    "$(bash_rc 'ls;stripe refunds create --charge ch_1')" 2
+ok "glued &&"                                   "$(bash_rc 'true&&stripe payouts create --amount 1')" 2
+ok "glued |"                                    "$(bash_rc 'echo x|stripe refunds create --charge ch_1')" 2
+ok "glued ||"                                   "$(bash_rc 'false||stripe refunds create --charge ch_1')" 2
+ok "newline-separated"                          "$(bash_rc $'ls\nstripe refunds create --charge ch_1')" 2
+ok "auto carve-out followed by a queued command: npm test; stripe" "$(bash_rc 'npm test;stripe refunds create --charge ch_1')" 2
+ok "auto carve-out then &&: vitest && stripe"   "$(bash_rc 'npx vitest run && stripe payouts create --amount 1')" 2
+ok "subshell (cmd)"                             "$(bash_rc '(stripe refunds create --charge ch_1)')" 2
+ok "command substitution \$(cmd)"              "$(bash_rc 'echo $(stripe refunds create --charge ch_1)')" 2
+ok "command substitution inside double quotes"  "$(bash_rc 'echo "$(stripe refunds create --charge ch_1)"')" 2
+ok "backticks"                                  "$(bash_rc 'echo `stripe refunds create --charge ch_1`')" 2
+ok "eval string"                                "$(bash_rc 'eval "stripe refunds create --charge ch_1"')" 2
+ok "bash -lc"                                   "$(bash_rc 'bash -lc "stripe refunds create --charge ch_1"')" 2
+ok "nested bash -c in bash -c"                  "$(bash_rc "bash -c 'sh -c \"stripe refunds create --charge ch_1\"'")" 2
+ok "VAR=stripe; \$VAR ..."                     "$(bash_rc 'P=stripe; $P refunds create --charge ch_1')" 2
+ok "program from an unresolvable variable"      "$(bash_rc '$CMD refunds create')" 2
+ok "env -i wrapper"                             "$(bash_rc 'env -i PATH=/usr/bin stripe refunds create --charge ch_1')" 2
+ok "sudo -u x wrapper"                          "$(bash_rc 'sudo -u nobody stripe refunds create --charge ch_1')" 2
+ok "timeout 5 wrapper"                          "$(bash_rc 'timeout 5 stripe refunds create --charge ch_1')" 2
+ok "xargs wrapper"                              "$(bash_rc 'echo x | xargs -n1 stripe refunds create')" 2
+ok "find -exec"                                 "$(bash_rc 'find . -maxdepth 0 -exec stripe refunds create --charge ch_1 \;')" 2
+ok "absolute path to stripe"                    "$(bash_rc '/opt/homebrew/bin/stripe refunds create --charge ch_1')" 2
+ok "quoted program name"                        "$(bash_rc '"stripe" refunds create --charge ch_1')" 2
+ok "heredoc fed to bash"                        "$(bash_rc $'bash <<EOF\nstripe refunds create --charge ch_1\nEOF')" 2
+ok "curl -X lowercase method"                   "$(bash_rc 'curl -X post https://accept.paymob.com/api/x')" 2
+ok "curl -XPOST glued"                          "$(bash_rc 'curl -XPOST https://accept.paymob.com/api/x')" 2
+ok "curl --request=POST"                        "$(bash_rc 'curl --request=POST https://api.kashier.io/x')" 2
+ok "curl -T upload to a payment host"           "$(bash_rc 'curl -T f.json https://accept.paymob.com/x')" 2
+ok "python -c stripe.Refund.create"             "$(bash_rc 'python3 -c "import stripe; stripe.Refund.create(charge=\"ch_1\")"')" 2
+ok "node -e stripe.refunds.create"              "$(bash_rc 'node -e "stripe.refunds.create({charge:1})"')" 2
+ok "python heredoc with the SDK call"           "$(bash_rc $'python3 <<EOF\nstripe.Payout.create(amount=1)\nEOF')" 2
+ok "wrangler d1 execute --remote DELETE (non-money table)" "$(bash_rc 'npx wrangler d1 execute db --remote --command "DELETE FROM widgets"')" 2
+ok "wrangler d1 execute --remote --file"        "$(bash_rc 'wrangler d1 execute db --remote --file=./x.sql')" 2
+ok "pnpm exec wrangler d1 --remote UPDATE"      "$(bash_rc 'pnpm exec wrangler d1 execute db --remote --command "UPDATE t SET a=1"')" 2
+ok "gh api pulls merge (around the gate)"       "$(bash_rc 'gh api -X PUT repos/o/r/pulls/12/merge')" 2
+ok "gh pr merge --admin"                        "$(bash_rc 'gh pr merge 12 --admin --squash')" 2
+ok "unbalanced quote: FAIL CLOSED"              "$(bash_rc 'echo "unterminated')" 2
+ok "MCP name with a read prefix but a send action" "$(mcp_rc mcp__x__get_and_send_message '{}')" 2
+ok "heredoc with apostrophes in a commit body is fine" "$(bash_rc $'git commit -F - <<EOF\nit\'s a note about stripe refunds create\nEOF')" 0
+ok "non-interpreter heredoc mentioning a command: allow" "$(bash_rc $'cat <<EOF\nstripe refunds create\nEOF')" 0
+
+echo "--- fail closed"
+ok "missing config denies Bash"                 "$(echo '{"tool_name":"Bash","tool_input":{"command":"ls"}}' | ACTION_TABLE_CONFIG="$T/none.json" bash "$HOOK" >/dev/null 2>&1; echo $?)" 2
+out="$(echo '{"tool_name":"Bash","tool_input":{"command":"ls"}}' | ACTION_TABLE_CONFIG="$T/none.json" bash "$HOOK" 2>&1)"
+ok "  and says why"                             "$(printf '%s' "$out" | grep -c 'config missing or invalid' | tr -d ' ')" 1
+ok "missing config still allows an Edit (so it can be fixed)" "$(echo '{"tool_name":"Edit","tool_input":{"file_path":"/x"}}' | ACTION_TABLE_CONFIG="$T/none.json" bash "$HOOK" >/dev/null 2>&1; echo $?)" 0
+echo '{ not json' > "$T/bad.json"
+ok "invalid config denies Bash"                 "$(echo '{"tool_name":"Bash","tool_input":{"command":"ls"}}' | ACTION_TABLE_CONFIG="$T/bad.json" bash "$HOOK" >/dev/null 2>&1; echo $?)" 2
+mkdir -p "$T/nopy"; for b in bash cat; do ln -sf "$(command -v $b)" "$T/nopy/$b"; done
+ok "python3 missing denies (exit 2, not 127)"   "$(echo '{"tool_name":"Bash","tool_input":{"command":"ls"}}' | PATH="$T/nopy" bash "$HOOK" >/dev/null 2>&1; echo $?)" 2
+echo "--- masking"
+SQ2="$T/mask-queue.md"; C="cu""rl"
+mask() { printf '{"tool_name":"Bash","tool_input":{"command":%s}}' "$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1")" | ACTION_TABLE_QUEUE="$SQ2" bash "$HOOK" >/dev/null 2>&1; }
+mask "$C -X POST -u alice:hunter2pass https://accept.paymob.com/x"
+mask "$C -X POST --cookie session=cookieVALUE99 https://accept.paymob.com/x"
+mask "$C -X POST -b sid=cookieVALUE98 https://accept.paymob.com/x"
+mask "$C -X POST -d pin=4821 -d password=pw12345 https://accept.paymob.com/x"
+mask "$C -X POST -d {\"otp\":\"778899\",\"token\":\"tk-1\"} https://accept.paymob.com/x"
+mask "$C -X POST -H \"X-Api-Key: apikeyVALUE7\" https://accept.paymob.com/x"
+for v in hunter2pass cookieVALUE99 cookieVALUE98 4821 pw12345 778899 tk-1 apikeyVALUE7; do ok "masked: $v"  "$(grep -c "$v" "$SQ2" | tr -d ' ')" 0; done
+ok "masked entries were still queued"           "$(grep -c '^<!-- id:' "$SQ2" | tr -d ' ')" 6
 echo "---"; echo "action-table: $pass passed, $fail failed"; [ "$fail" = 0 ]

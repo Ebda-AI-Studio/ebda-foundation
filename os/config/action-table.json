@@ -1,11 +1,11 @@
 {
   "version": 1,
-  "doc": "Action table (canon D02-015, constitution rule 9). os/ops/hooks/action-table.sh reads this file. A tool call that matches a `queued` rule is DENIED (exit 2) and parked in the approvals-queue file with decision / default taken / cost if wrong, so the session keeps executing the rest of its plan; Ahmad approves by marking the entry (see approved_when). Everything else is allowed: `auto` rules are explicit carve-outs checked FIRST, and an unmatched call is allowed (reversible or informational). Matching is per shell segment after shlex tokenising, so `git commit -m 'refund fix'` and `echo stripe refunds create` never match. Limits: legal-promise detection is by channel (e-sign, outbound mail), not by message content.",
+  "doc": "Action table (canon D02-015, constitution rule 9). os/ops/hooks/action-table.sh reads this file. A tool call that matches a `queued` rule is DENIED (exit 2) and parked in the approvals-queue file with decision / default taken / cost if wrong, so the session keeps executing the rest of its plan; Ahmad approves by marking the entry (see approved_when). Everything else is allowed: `auto` rules are explicit carve-outs for ONE simple command checked FIRST (they never hide a following command), and an unmatched call is allowed (reversible or informational). The hook fails closed on a missing config, an unparsable payload or command, and an internal error. Matching is per shell segment after shlex tokenising, so `git commit -m 'refund fix'` and `echo stripe refunds create` never match. Limits: legal-promise detection is by channel (e-sign, outbound mail), not by message content.",
   "queue_file": {
     "env": "ACTION_TABLE_QUEUE",
     "default": "~/.claude/handoff/approvals-queue.md"
   },
-  "approved_when": "the entry for the same action hash carries a line `- status: approved` AND a line `- quote: <Ahmad's words, relayed by the main session>` (M19); one approval allows that exact action",
+  "approved_when": "the action id has a line in approved.tsv (default ~/.claude/action-table/) whose HMAC-SHA256 over id + quote verifies with the 600-mode key there; written only by os/ops/action-table-approve.sh from Ahmad's own terminal (needs a TTY); the quote is Ahmad's words relayed by the main session (M19); one approval allows that exact action; a hand-written status in the queue file is ignored",
   "shell_progs": [
     "node",
     "npx",
@@ -23,7 +23,7 @@
     "wacli"
   ],
   "http_progs": ["curl", "wget", "http", "https", "xh"],
-  "http_write_re": "(-X\\s*(POST|PUT|PATCH|DELETE)|--request\\s+(POST|PUT|PATCH|DELETE)|(^|\\s)-d(\\s|=|\\S)|--data|--json|(^|\\s)-F\\s|--form|^(POST|PUT|PATCH|DELETE)\\s)",
+  "http_write_re": "(?i)(-X\\s*(POST|PUT|PATCH|DELETE)|--request[=\\s]\\s*(POST|PUT|PATCH|DELETE)|(^|\\s)-d(\\s|=|\\S)|--data|--json|(^|\\s)-F\\s|--form|(^|\\s)-T\\s|--upload-file|^(POST|PUT|PATCH|DELETE)\\s)",
   "classes": {
     "money-out": {
       "decision": "Ahmad approves money leaving an account (payout, transfer, charge, wallet or ledger write) before it runs",
@@ -49,14 +49,19 @@
       "decision": "Ahmad approves a message that reaches a customer, merchant or third party (WhatsApp, email, broadcast) before it is sent",
       "default_taken": "denied: nothing was sent; the draft stays local",
       "cost_if_wrong": "a message goes out one approval cycle late; a wrong one cannot be recalled and may breach consent or promise something"
+    },
+    "merge-bypass": {
+      "decision": "merging goes through ops/merge-gate.sh only; a direct API or --admin merge needs Ahmad (admin bypass is logged and alerted the same hour)",
+      "default_taken": "denied: nothing was merged",
+      "cost_if_wrong": "the PR waits for the gate; a merge around it can put a red or unreviewed change on main"
+    },
+    "unresolved-command": {
+      "decision": "the program is chosen by a shell variable the gate cannot resolve; write the command out so it can be judged",
+      "default_taken": "denied: nothing ran",
+      "cost_if_wrong": "a harmless command is retried once with the program spelled out; an unjudged one could be any of the classes above"
     }
   },
   "auto": [
-    {
-      "id": "gh-pr-merge",
-      "bash": { "prog": ["gh"], "argv_re": "^pr\\s+merge\\b" },
-      "why": "merging is gated by ops/merge-gate.sh and reverts cleanly: reversible"
-    },
     {
       "id": "merge-gate",
       "bash": {
@@ -84,7 +89,7 @@
     {
       "id": "mcp-read",
       "mcp": {
-        "tool_re": "__(list|get|search|read|find|query|describe|fetch|retrieve|show)_[a-z_]*$"
+        "tool_re": "__(list|get|search|read|find|query|describe|fetch|retrieve|show)_(?![a-z_]*(send|create|update|delete|issue|capture|pay|transfer|close|void|sign|reply|forward))[a-z_]*$"
       },
       "why": "read-only MCP verbs are informational"
     }
@@ -129,13 +134,20 @@
       "id": "d1-money-write",
       "class": "money-out",
       "bash": {
-        "prog": ["wrangler", "npx"],
+        "prog": ["wrangler", "npx", "pnpm", "yarn", "bunx", "bun", "npm"],
         "argv_all": [
           "\\bd1\\s+execute\\b",
           "--remote",
-          "(?i)(refund|payout|payment|wallet|balance|ledger|order)",
-          "(?i)\\b(update|insert|delete|drop|alter)\\b"
+          "(?i)(\\b(update|insert|delete|drop|alter|replace|create)\\b|--file|(^|\\s)-f\\b)"
         ]
+      }
+    },
+    {
+      "id": "sdk-money-call",
+      "class": "money-out",
+      "bash": {
+        "prog": "$shell_progs",
+        "argv_re": "(?i)stripe[._]?(refund|payout|transfer|charge|paymentintent|topup|dispute)s?[._](create|modify|update|capture|confirm|close|cancel)"
       }
     },
     {
@@ -143,7 +155,7 @@
       "class": "refund",
       "bash": {
         "prog": "$shell_progs",
-        "argv_re": "(^|[\\s/_.-])refunds?([\\s._-]|$)"
+        "argv_re": "(?i)(^|[\\s/_.-])refunds?([\\s._-]|$)"
       }
     },
     {
@@ -151,7 +163,7 @@
       "class": "dispute",
       "bash": {
         "prog": "$shell_progs",
-        "argv_re": "(^|[\\s/_.-])disputes?([\\s._-]|$)"
+        "argv_re": "(?i)(^|[\\s/_.-])disputes?([\\s._-]|$)"
       }
     },
     {
@@ -185,24 +197,28 @@
       "id": "mcp-money-out",
       "class": "money-out",
       "mcp": {
-        "tool_re": "(?i)__(create_?)?(payment|payout|transfer|charge|topup|pay_?bill|pay_?invoice|send_?money|capture\\w*)(_|$)"
+        "tool_re": "(?i)__[a-z_]*(payout|transfer|charge|topup|pay_?bill|pay_?invoice|send_?money|capture)[a-z_]*$|__(create_?)?payment[a-z_]*$"
       }
     },
     {
       "id": "mcp-refund",
       "class": "refund",
-      "mcp": { "tool_re": "(?i)__\\w*refund\\w*$" }
+      "mcp": {
+        "tool_re": "(?i)__\\w*refund\\w*$"
+      }
     },
     {
       "id": "mcp-dispute",
       "class": "dispute",
-      "mcp": { "tool_re": "(?i)__\\w*dispute\\w*$" }
+      "mcp": {
+        "tool_re": "(?i)__\\w*dispute\\w*$"
+      }
     },
     {
       "id": "mcp-send",
       "class": "irreversible-send",
       "mcp": {
-        "tool_re": "(?i)__(send_?message|send_?email|reply|forward|send_?template|post_?message|send_?sms|broadcast\\w*)$"
+        "tool_re": "(?i)__[a-z_]*(send_?message|send_?email|send_?template|send_?sms|post_?message|broadcast)[a-z_]*$|__(reply|forward)$"
       }
     },
     {
@@ -210,6 +226,17 @@
       "class": "legal-promise",
       "mcp": {
         "tool_re": "(?i)docusign\\w*__(send|create_?envelope|sign|void)\\w*|__(sign|esign)\\w*$"
+      }
+    },
+    {
+      "id": "merge-around-gate",
+      "class": "merge-bypass",
+      "bash": {
+        "prog": ["gh"],
+        "argv_all": [
+          "^(api|pr)\\b",
+          "(/pulls/[0-9]+/merge|mergePullRequest|enablePullRequestAutoMerge|--admin|merge_method)"
+        ]
       }
     }
   ]
