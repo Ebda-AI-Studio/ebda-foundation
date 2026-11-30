@@ -1,0 +1,73 @@
+/* Design language v2.1 component CSS (docs: design/DESIGN.md, design/components.md). Needs tokens.css. No gradients, no blur, no shadow beyond elevation tokens. */
+
+/* Social chips: brand-coloured glyph on a neutral chip, 44px target. The chip is neutral on both grounds; only the glyph carries colour. */
+.ebda-social { display: flex; flex-wrap: wrap; gap: 8px; }
+.ebda-social-chip {
+  display: inline-flex; align-items: center; justify-content: center;
+  inline-size: var(--ebda-chip-size); block-size: var(--ebda-chip-size);
+  border-radius: var(--ebda-radius-control);
+  background: #fff; border: 1px solid var(--ebda-cream-line);
+  transition: border-color var(--ebda-dur-fast) var(--ebda-ease);
+}
+.ebda-social-chip:hover { border-color: var(--ebda-gold); }
+.ebda-social-chip:focus-visible { outline: 2px solid var(--ebda-lift); outline-offset: 2px; }
+
+/* Cookie bar: docked to the bottom edge, full width, one line on desktop. The page reserves `--ebda-cookie-bar-h` of bottom padding while it shows. */
+.ebda-cookie-bar {
+  position: fixed; inset-inline: 0; inset-block-end: 0; z-index: var(--ebda-cookie-bar-z);
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px;
+  padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+  background: var(--ebda-night-surface); color: var(--ebda-night-text);
+  border-block-start: 1px solid var(--ebda-night-line);
+  font: 400 var(--ebda-text-ui)/1.5 var(--ebda-font-ui);
+}
+.ebda-cookie-bar p { margin: 0; flex: 1 1 320px; }
+.ebda-cookie-bar a { color: var(--ebda-lift); }
+.ebda-cookie-bar [data-action] {
+  min-block-size: 44px; padding-inline: 16px; border-radius: var(--ebda-control-radius); white-space: nowrap;
+  font: 500 var(--ebda-text-ui)/1 var(--ebda-font-ui); cursor: pointer;
+  border: 1px solid var(--ebda-night-line); background: transparent; color: var(--ebda-night-text);
+}
+/* Accept and reject carry equal weight (consent is not nudged): neither is the gold action, the page's one gold CTA keeps that. */
+@media (min-width: 768px) { .ebda-cookie-bar { flex-wrap: nowrap; padding-inline: 24px; } }
+@media (prefers-reduced-motion: reduce) { .ebda-cookie-bar, .ebda-social-chip { transition: none; animation: none; } }
+
+/* System journey hero (v2.1): 4-5 hairline cards on the cream canvas joined by thin gold lines, lighting up in sequence (silver = in progress, gold = done).
+   An <ol> with real text. Order follows `dir` (right to left in ar, left to right in en); stacks vertically under 640px with a vertical gold line.
+   Transform and opacity only, 300ms per step, plays once; add `data-paused` on the <ol> until it is in view; reduced motion = static, fully lit.
+   Each <li> sets `style="--i:N"` (0-based). No glow, no gradient, no device frame, no photo. */
+.ebda-journey { --step: 300ms; list-style: none; margin: 0; padding: 0; display: flex; gap: 32px; background: var(--ebda-cream-app); }
+.ebda-journey > li {
+  position: relative; flex: 1 1 0; min-inline-size: 0; display: flex; flex-direction: column; gap: 12px;
+  padding: 16px; background: #fff; border: 1px solid var(--ebda-cream-line); border-radius: var(--ebda-radius-surface);
+  color: var(--ebda-cream-ink); font: 500 var(--ebda-text-body)/1.6 var(--ebda-font-ui);
+}
+.ebda-journey svg { inline-size: 24px; block-size: 24px; color: var(--ebda-cream-ink); }
+.ebda-journey [data-state] { font: 500 var(--ebda-text-caption)/1.4 var(--ebda-font-ui); color: var(--ebda-cream-muted); }
+/* state borders are overlay layers whose opacity animates: silver while in progress, gold when done */
+.ebda-journey > li::before, .ebda-journey > li::after {
+  content: ""; position: absolute; inset: -1px; border-radius: inherit; border: 1px solid; opacity: 0; pointer-events: none;
+}
+.ebda-journey > li::before { border-color: var(--ebda-night-muted); animation: ebda-journey-work calc(var(--step) * 2) calc(var(--i, 0) * var(--step)) both; }
+.ebda-journey > li::after { border-color: var(--ebda-gold); animation: ebda-journey-done var(--step) calc(var(--i, 0) * var(--step) + var(--step)) both; }
+.ebda-journey-line {
+  position: absolute; background: var(--ebda-gold); pointer-events: none;
+  inset-inline-end: -32px; inset-block-start: 50%; inline-size: 32px; block-size: 1px;
+  transform: scaleX(0); transform-origin: left; animation: ebda-journey-line var(--step) calc(var(--i, 0) * var(--step) + var(--step)) both;
+}
+.ebda-journey-line:dir(rtl) { transform-origin: right; }
+.ebda-journey[data-paused] > li, .ebda-journey[data-paused] > li::before, .ebda-journey[data-paused] > li::after, .ebda-journey[data-paused] .ebda-journey-line { animation-play-state: paused; }
+@keyframes ebda-journey-work { 0% { opacity: 0; } 30%, 70% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes ebda-journey-done { from { opacity: 0; } to { opacity: 1; } }
+@keyframes ebda-journey-line { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@media (max-width: 639px) {
+  .ebda-journey { flex-direction: column; gap: 24px; }
+  .ebda-journey-line { inset-inline-end: auto; inset-inline-start: 50%; inset-block-start: auto; inset-block-end: -24px; inline-size: 1px; block-size: 24px; transform: scaleY(0); transform-origin: top; animation-name: ebda-journey-line-v; }
+  .ebda-journey-line:dir(rtl) { transform-origin: top; }
+}
+@keyframes ebda-journey-line-v { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+@media (prefers-reduced-motion: reduce) {
+  .ebda-journey > li::before { animation: none; opacity: 0; }
+  .ebda-journey > li::after { animation: none; opacity: 1; }
+  .ebda-journey-line { animation: none; transform: none; }
+}

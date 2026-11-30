@@ -1,4 +1,4 @@
-# Ebda design language v1
+# Ebda design language v1 (v2.1 section below supersedes where it differs)
 
 How to build any Ebda product (Store, Chat, CRM, ERP, accounts, marketing, help, docs, status). Source of truth is this repo:
 tokens in `packages/foundation/src/tokens.ts` + `tokens.css`, guard rules in `src/guards.ts`, component specs in `design/components.md`,
@@ -50,6 +50,56 @@ Points, money deltas, stock adjustments, refunds, discounts and percentage chang
 - Minus is U+2212, not a hyphen. Plus shows only where the direction is the meaning (earned, credit).
 - Where meaning matters, prefer a word to a sign ("owed", "refunded", "used"); the sign is the fallback, not the label.
 - Guard: a product test fails on a hand-built sign prefix in UI source (ebda-store `tests/unit/signed-number-guard.test.ts`).
+
+## Design language v2.1 (2026-11-30)
+
+Direction for every Ebda surface (marketing, company site, status/help/docs, accounts/orders/crm, Chat). Sources: marketing direction v2 + the v2.1 amendment (where they differ, v2.1 wins),
+the design-lead verdicts and the subdomains audit (all business/ebda, local); Rulings BRAND-TECH-1, LOGO-KEEP-1, MKT-1130, DESIGN-LEAD-1..6, DESIGN-FDN-FIRST-1 (a design decision lands here first, then the sites consume it).
+Colour VALUES do not change; this adds roles and rules. Status: DRAFT until Ahmad marks v2.1 final.
+
+### Grounds
+- Reading canvas = brand cream (`--ebda-cream-app`) with ink `--ebda-cream-ink`, hairline `--ebda-cream-line`, muted `--ebda-cream-muted` (5.5:1). Neutral grey canvases (`#FAFAFA`) are retired.
+- Night bands (`--ebda-night`, surface `--ebda-night-surface`, line `--ebda-night-line`, text `--ebda-night-text`, muted `--ebda-night-muted`) carry the product UI: one or two per page, and auth pages. Never a full black page.
+- The header takes the ground of the section under it (cream on cream, night on night) with a hairline bottom border; never a white bar over a dark hero. Footer = night, hairline top, no ornament strip.
+
+### Type
+IBM Plex Sans Arabic + IBM Plex Sans as ONE exported stack and ONE `@font-face` block (`FONT.stack`, `fontFaceCss(baseUrl)`, `--ebda-font-ui`), self-hosted, `font-display: swap`. No second family, no mono (v2.1 deletes mono eyebrows).
+No eyebrow / kicker label above a heading. Section numbers (01/02/03) only on the three sign-up steps. Headlines at most 2 lines on desktop (display 44-56 desktop, 32-36 phone, weight 600); Arabic leading 1.25-1.35 for display, 1.7+ for body;
+never negative or positive letter-spacing on Arabic (guard `arabicSpacingIssues`); numbers use Plex tabular numerals.
+
+### Colour roles
+Gold is the accent only (CTA, active state, one rule line), never a fill for large areas. At most ONE gold CTA per viewport; silver is the secondary state; everything else is outline. Text is ink on cream, cream on night. Forms: control height 44, radius 12 (`--ebda-control-height`, `--ebda-control-radius`); dense admin tables keep `control-md`.
+
+### Product visuals
+Real UI crops of the real admin and storefront, tight to the meaningful part, in a 1px hairline frame with the surface radius. No device bezels, no CSS phone with a stock grid, one hero visual not a collage.
+DPR rule (`SCREENSHOT`): ship each in-page screenshot at 2x-3x its displayed width (srcset 2x/3x), never upscale a smaller source, never a desktop screenshot shrunk to unreadable on a phone (use the mobile crop).
+
+### Motion
+Explain-only: timeline steps, a screenshot sliding into its frame, a number counting once. 200-400 ms, transform and opacity only, no parallax, nothing pinned taller than 200vh, reduced-motion = static final state, never per-letter or per-word text.
+
+### Signature pattern: "Ebda AI at work" timeline
+Real HTML/CSS Ebda admin UI (not an image), RTL-native, AI actions as steps with metallic states: silver = working, gold = done («كتبنا وصف المنتج» → «ترجمناه للإنجليزي» → «أكدنا تحويل إنستاباي من الصورة» → «الطلب اتأكد»). It sits in a night band, plays in one viewport, animates step by step on scroll, repeats subtly on /store and /whatsapp.
+
+### System journey hero (company site; ruling: the hero is never a demo-store screenshot)
+4-5 compact hairline cards on the cream canvas joined by thin gold lines (`#B08D57`, 1px). Each card is a minimal real-UI fragment: an icon, ONE line of Egyptian Arabic copy and one small state label. They light up in sequence: silver border = in progress, gold = done.
+Order is RTL-native (right to left in ar, left to right in en: it follows `dir`, no hard-coded sides). Transform and opacity only, 250-350 ms per step (`--step: 300ms`), plays once on load or when in view (`data-paused` on the `<ol>` until visible); under `prefers-reduced-motion` it is static and fully lit.
+No glow, no gradient, no device frame, no photo, no screenshot. At 390 px it stacks vertically with a vertical gold line. Accessible: an `<ol aria-label>` with real text; the connecting lines are `aria-hidden`. Component: `journeyHtml(steps, label)` + `.ebda-journey` in `components.css` (guarded by the same `cssIssues` test).
+
+### Cookie bar
+`cookieBarHtml` + `.ebda-cookie-bar` (`components.css`). Docked to the bottom edge, full width, one line on desktop and at most two on phones; NEVER a card mid-screen, never over a CTA or form control (sign-up consent box and submit included): the page reserves the bar's height at the bottom while it shows and a sticky mobile CTA sits above it. Accept and reject are equal 44px buttons, `white-space: nowrap`. The policy link is a real page.
+
+### Social icons
+`socialLinksHtml(EBDA.social.accounts)` + `.ebda-social-chip`: the real brand mark (Simple Icons paths, CC0) in its official colour (`SOCIAL_ICONS`) on a neutral white chip with a hairline, 44px target, `aria-label` naming the network, `rel="me noopener"`. No recoloured grey or gold marks. Only accounts that exist in `EBDA.social`.
+
+### Links on public sites
+No `href="#"` or empty href, no admin / API link, no coming-soon product linked as live (guard `linkIssues`). The company site links only to pages that exist and make sense to a visitor.
+
+### Banned (AI tells; the review fails on any of them)
+Grid, dot, mesh, glow or radial-gradient backgrounds; blurred orbs; a fake phone mockup with a stock grid; clusters of pills; 3+ line display headlines; icon-in-circle grids; centered-everything layouts; glassmorphism (`backdrop-filter`); gradient text; emoji as icons; generic copy («حلول متكاملة», «تجربة فريدة»); Arabic-Islamic ornament (girih, medallion, arabesque, mashrabiya, tess strips; BRAND-TECH-1).
+
+### Guards (`@ebda/foundation/design-guards`; a product test walks its CSS / TS / HTML)
+`cssIssues` (grid, glow, glass, orb, gradient text) · `arabicSpacingIssues` · `ornamentIssues` · `logoParityIssues` (product logo and favicon bytes equal `assets/brand`, LOGO-KEEP-1; the 32px favicon file is never a header mark; hashes in `BRAND_ASSET_SHA256`) · `linkIssues`.
+Escape hatch, reason required: `/* design-allow: <rule> - <why> */` on the same line or the line above. Consumer test template: `design/design-guard.test.template.ts`.
 
 ## Do
 
