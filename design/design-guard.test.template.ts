@@ -3,7 +3,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { arabicSpacingIssues, cssIssues, linkIssues, logoParityIssues, ornamentIssues } from '<vendored-path>/design-guards';
+import { arabicSpacingIssues, cssIssues, demoRasterIssues, linkIssues, logoParityIssues, ornamentIssues } from '<vendored-path>/design-guards';
 
 const walk = (d: string): string[] => (existsSync(d) ? readdirSync(d).flatMap((n) => (n === 'node_modules' ? [] : statSync(join(d, n)).isDirectory() ? walk(join(d, n)) : [join(d, n)])) : []);
 const SRC = walk('src').filter((f) => /\.(css|tsx?|html)$/.test(f));
@@ -15,3 +15,5 @@ it('no letter-spacing on Arabic', () => expect(Object.entries(text).flatMap(([f,
 it('no ornament assets or references', () => expect(ornamentIssues({ ...text, ...Object.fromEntries(walk('public').map((f) => [f, ''])) })).toEqual([]));
 it('logo and favicon equal assets/brand', () => expect(logoParityIssues(LOGOS, (p) => (existsSync(p) ? readFileSync(p) : undefined))).toEqual([]));
 it('public links are real', () => expect(Object.entries(text).flatMap(([f, s]) => linkIssues(s).map((i) => `${f}:${i.line} ${i.text}`))).toEqual([]));
+it('marketing/company pages use no demo-store rasters', () => expect(Object.entries(text).flatMap(([f, s]) => demoRasterIssues(s).map((i) => `${f}:${i.line} ${i.text}`))).toEqual([]));
+// Cookie bar geometry: in a Playwright test at 390 and 1440, expect(cookieBarIssues(await page.locator('.ebda-cookie-bar').boundingBox(), page.viewportSize())).toEqual([]).

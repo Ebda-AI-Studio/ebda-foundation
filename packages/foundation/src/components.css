@@ -71,3 +71,68 @@
   .ebda-journey > li::after { animation: none; opacity: 1; }
   .ebda-journey-line { animation: none; transform: none; }
 }
+
+/* ---- Marketing sections (v2.1): fact strip, hairline rows, verdict + comparison table, sticky mobile CTA. Hairlines, no cards, no icon circles, no shadows. ---- */
+
+/* Fact strip: three facts, hairline top + inline dividers. Replaces pill clusters. A fact with a numeral renders it big in Plex tabular numerals; a text-only fact is plain text (never a currency code as a "number"). */
+.ebda-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0; border-block-start: 1px solid var(--ebda-cream-line-strong); }
+.ebda-facts > div { padding: 14px 12px 0 0; }
+.ebda-facts > div + div { padding-inline-start: 14px; border-inline-start: 1px solid var(--ebda-cream-line); }
+.ebda-facts dt { margin: 0; font: 600 clamp(1.25rem, 2.4vw, 1.6rem)/1.3 var(--ebda-font-ui); font-variant-numeric: tabular-nums; color: var(--ebda-cream-ink); }
+.ebda-facts dt[data-plain] { font-size: var(--ebda-text-body); font-weight: 500; }
+.ebda-facts dd { margin: 4px 0 0; font: 400 var(--ebda-text-ui)/1.6 var(--ebda-font-ui); color: var(--ebda-cream-muted); }
+
+/* Hairline rows: products, steps, looks. Each row at least 56px with a 44px link target. Stacks title / text / link on phones, one line on desktop. */
+.ebda-rows { list-style: none; margin: 0; padding: 0; border-block-start: 1px solid var(--ebda-cream-line-strong); }
+.ebda-rows > li { display: grid; gap: 4px 20px; align-items: center; min-block-size: 56px; padding-block: 14px; border-block-end: 1px solid var(--ebda-cream-line); }
+.ebda-rows h3 { margin: 0; font: 600 var(--ebda-text-body)/1.5 var(--ebda-font-ui); color: var(--ebda-cream-ink); }
+.ebda-rows p { margin: 0; font: 400 var(--ebda-text-ui)/1.7 var(--ebda-font-ui); color: var(--ebda-cream-muted); }
+.ebda-rows a { display: inline-flex; align-items: center; min-block-size: 44px; color: var(--ebda-cream-ink); font-weight: 500; text-decoration: underline; text-underline-offset: 4px; text-decoration-color: var(--ebda-gold); }
+.ebda-rows a:focus-visible, .ebda-verdict a:focus-visible, .ebda-compare a:focus-visible { outline: 2px solid var(--ebda-gold); outline-offset: 2px; }
+.ebda-rows > li[data-soon] h3, .ebda-rows > li[data-soon] p { color: var(--ebda-cream-muted); } /* coming soon: quiet, and never a link as if live */
+@media (min-width: 760px) { .ebda-rows > li { grid-template-columns: 9rem minmax(0, 1fr) auto; } }
+
+/* Comparison verdict cards: the verdict first, one card per side; the brand card is ruled in gold on top (no fill, no shadow). */
+.ebda-verdict { display: grid; gap: 16px; margin: 0; }
+.ebda-verdict > div { padding: 20px; border: 1px solid var(--ebda-cream-line); border-radius: var(--ebda-radius-surface); background: #fff; color: var(--ebda-cream-ink); font: 400 var(--ebda-text-body)/1.7 var(--ebda-font-ui); }
+.ebda-verdict > div[data-ebda] { border-block-start: 2px solid var(--ebda-gold); }
+.ebda-verdict h3 { margin: 0 0 8px; font: 600 var(--ebda-text-title-sm)/1.5 var(--ebda-font-ui); }
+@media (min-width: 760px) { .ebda-verdict { grid-template-columns: 1fr 1fr; } }
+
+/* Comparison table: hairline rows, gold rule on the brand header only, brand column weight 500 ink, topic column 14px muted. Every row names its "last updated" date and source link. Stacks on phones. */
+.ebda-compare { inline-size: 100%; border-collapse: collapse; font: 400 var(--ebda-text-ui)/1.7 var(--ebda-font-ui); color: var(--ebda-cream-ink); }
+.ebda-compare caption { text-align: start; padding-block-end: 8px; color: var(--ebda-cream-muted); }
+.ebda-compare th, .ebda-compare td { text-align: start; vertical-align: top; padding: 12px 12px 12px 0; border-block-end: 1px solid var(--ebda-cream-line); }
+.ebda-compare thead th { border-block-end-color: var(--ebda-cream-line-strong); font-weight: 600; }
+.ebda-compare thead th[data-ebda] { border-block-start: 2px solid var(--ebda-gold); }
+.ebda-compare tbody th { font-weight: 400; color: var(--ebda-cream-muted); }
+.ebda-compare td[data-ebda] { font-weight: 500; }
+.ebda-compare small { display: block; margin-block-start: 4px; color: var(--ebda-cream-muted); font-size: var(--ebda-text-caption); }
+.ebda-compare small a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 639px) {
+  .ebda-compare thead { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
+  .ebda-compare tr { display: grid; gap: 4px; padding-block: 12px; border-block-end: 1px solid var(--ebda-cream-line); }
+  .ebda-compare th, .ebda-compare td { display: block; padding: 0; border: 0; }
+  .ebda-compare td::before { content: attr(data-label); display: block; font-size: var(--ebda-text-caption); color: var(--ebda-cream-muted); font-weight: 400; }
+}
+
+/* Sticky mobile CTA bar: phones only (<=768px), a 56px bar docked at the bottom edge (cream, hairline top, safe-area inset, ONE gold full-width button), shown after the hero CTA
+   leaves the view (`data-show="true"`) and hidden while the footer or the pricing buttons are in view (`data-show="false"`).
+   Single fixed bottom bar: only one bar owns the bottom edge. While the cookie bar shows, the page sets `--ebda-cookie-bar-h` (its measured height) and the CTA sits directly ABOVE it, never overlapping;
+   with no cookie bar the variable is 0. Reserve the CTA's height as page bottom padding. Transform + opacity only. */
+.ebda-sticky-cta { display: none; }
+@media (max-width: 768px) {
+  .ebda-sticky-cta {
+    display: block; position: fixed; inset-inline: 0; inset-block-end: var(--ebda-cookie-bar-h, 0px); z-index: calc(var(--ebda-cookie-bar-z) - 1);
+    min-block-size: 56px; padding: 6px 16px calc(6px + env(safe-area-inset-bottom)); box-sizing: border-box;
+    background: var(--ebda-cream-app); border-block-start: 1px solid var(--ebda-cream-line);
+    transform: translateY(110%); opacity: 0; pointer-events: none;
+    transition: transform var(--ebda-dur-base) var(--ebda-ease), opacity var(--ebda-dur-base) var(--ebda-ease);
+  }
+  .ebda-sticky-cta[data-show="true"] { transform: none; opacity: 1; pointer-events: auto; }
+  .ebda-sticky-cta a, .ebda-sticky-cta button {
+    display: flex; align-items: center; justify-content: center; inline-size: 100%; min-block-size: 44px; border-radius: var(--ebda-control-radius);
+    background: var(--ebda-gold); color: var(--ebda-night); font: 600 var(--ebda-text-body)/1 var(--ebda-font-ui); text-decoration: none; border: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) { .ebda-sticky-cta { transition: none; } }

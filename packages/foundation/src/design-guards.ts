@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { BRAND_ASSET_SHA256 } from './brand-assets';
+import { COOKIE_BAR } from './tokens';
 
 /**
  * Design language v2.1 guards (docs: design/DESIGN.md "Banned" + "Guards"). Pure functions over source text; a product's unit test walks its CSS / TS / HTML
@@ -9,6 +10,8 @@ import { BRAND_ASSET_SHA256 } from './brand-assets';
  *   ar-letter-spacing                                 letter-spacing on Arabic (arabicSpacingIssues)
  *   ornament                                          Arabic-Islamic ornament assets (ornamentIssues, BRAND-TECH-1)
  *   logo-parity                                       product logo/favicon bytes differ from assets/brand (logoParityIssues, LOGO-KEEP-1)
+ *   demo-raster                                       raster screenshot of a demo store on a marketing/company page (demoRasterIssues)
+ *   cookie-bar                                        measured cookie bar geometry (cookieBarIssues)
  *   link                                              dead "#", admin hosts, coming-soon linked as live (linkIssues)
  */
 export interface Issue { rule: string; line: number; text: string }
@@ -114,4 +117,34 @@ export function linkIssues(html: string, comingSoon: readonly string[] = []): Is
     }
   });
   return out;
+}
+
+/**
+ * Marketing and company pages never use raster screenshots of demo stores: product visuals are HTML/CSS (system journey, template-token product cards, HTML admin
+ * fragments), crisp at any DPR. Flags an <img>/<source>/srcset/url() whose source names a demo store or a screenshot folder (`demo/`, `storedemo`, `demo-store`, `shots/`).
+ */
+export const DEMO_RASTER_RE = /storedemo|demo-store|[\/_-]demo[\/_-]|\bdemo\/|\/shots?\//i;
+export function demoRasterIssues(src: string): Issue[] {
+  const out: Issue[] = [];
+  const lines = src.split('\n');
+  lines.forEach((l, i) => {
+    for (const m of l.matchAll(/(?:<(?:img|source)\b[^>]*?\b(?:src|srcset)\s*=\s*["']([^"']+)["']|url\(\s*["']?([^"')]+))/gi)) {
+      const ref = m[1] ?? m[2] ?? '';
+      if (/\.(?:png|jpe?g|webp|avif|gif)(?:[?#\s,]|$)/i.test(ref) && DEMO_RASTER_RE.test(ref) && !allowed(lines, i, 'demo-raster')) out.push({ rule: 'demo-raster', line: i + 1, text: ref.slice(0, 100) });
+    }
+  });
+  return out;
+}
+
+/**
+ * Cookie bar geometry from a browser (`getBoundingClientRect()` of `.ebda-cookie-bar` + the viewport): bottom equals the viewport height, full width, never centered
+ * (its top is in the lower half), and at most 72px tall at >= 768px wide. Use in a Playwright/jsdom-with-layout test at 390 and 1440.
+ */
+export function cookieBarIssues(box: { top: number; bottom: number; left: number; right: number; height: number }, vp: { width: number; height: number }): Issue[] {
+  const bad: string[] = [];
+  if (Math.abs(box.bottom - vp.height) > 1) bad.push(`bottom ${box.bottom} != viewport height ${vp.height}`);
+  if (box.top < vp.height / 2) bad.push('top is in the upper half (centered or floating card)');
+  if (box.left > 1 || Math.abs(box.right - vp.width) > 1) bad.push('not full width');
+  if (vp.width >= COOKIE_BAR.desktopMinWidth && box.height > COOKIE_BAR.maxHeightDesktop) bad.push(`height ${box.height} > ${COOKIE_BAR.maxHeightDesktop} on desktop`);
+  return bad.map((text) => ({ rule: 'cookie-bar', line: 0, text }));
 }

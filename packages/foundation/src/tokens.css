@@ -35,6 +35,7 @@
   --ebda-cream-ink: #121314;
   --ebda-cream-line: #E6E1D6;
   --ebda-cream-muted: #6B645A;
+  --ebda-cream-line-strong: #CFC8B8; /* the top rule of a strip / list / table (a step above the hairline) */
   /* Form controls: one height and one radius for inputs, selects and buttons on auth and marketing surfaces (dense admin tables keep control-md). */
   --ebda-control-height: 44px;
   --ebda-control-radius: 12px;

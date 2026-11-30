@@ -56,6 +56,7 @@ describe('tokens', () => {
     expect(v('night-muted')).toBe(ROLES.night.muted);
     expect(v('cream-ink')).toBe(ROLES.cream.ink);
     expect(v('cream-line')).toBe(ROLES.cream.line);
+    expect(v('cream-line-strong')).toBe(ROLES.cream.lineStrong);
     expect(v('cream-muted')).toBe(ROLES.cream.muted);
     expect(css).toContain('--ebda-cream-app: var(--ebda-cream);');
     expect(css).toContain(`--ebda-control-height: ${CONTROL.height}px;`);

@@ -101,7 +101,7 @@ export const Z = {
  */
 export const ROLES = {
   night: { ground: TOKENS.night, surface: '#121415', line: '#2B2D2F', text: '#F3F1EC', muted: '#A9A49B' },
-  cream: { ground: TOKENS.cream, ink: '#121314', line: '#E6E1D6', muted: '#6B645A' },
+  cream: { ground: TOKENS.cream, ink: '#121314', line: '#E6E1D6', lineStrong: '#CFC8B8', muted: '#6B645A' },
 } as const;
 
 /** Self-hosted Plex files a product ships (fontsource file names). `fontFaceCss` is the ONE @font-face block every Ebda surface uses. */
@@ -122,7 +122,7 @@ export function fontFaceCss(baseUrl: string): string {
 }
 
 /** Cookie bar spec (design/DESIGN.md "Cookie bar"): docked bottom, full width, never mid-screen, never over a CTA or form control. */
-export const COOKIE_BAR = { dock: 'bottom', maxLinesDesktop: 1, maxLinesPhone: 2, buttonMinHeight: 44, z: 55 } as const;
+export const COOKIE_BAR = { dock: 'bottom', maxLinesDesktop: 1, maxLinesPhone: 2, buttonMinHeight: 44, z: 55, maxHeightDesktop: 72, desktopMinWidth: 768 } as const;
 
 /** Product screenshots: ship 2x-3x the displayed width, never upscale a smaller source. */
 export const SCREENSHOT = { minDpr: 2, maxDpr: 3, frame: '1px hairline, radius surface, no device bezel' } as const;

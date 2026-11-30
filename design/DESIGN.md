@@ -71,8 +71,9 @@ never negative or positive letter-spacing on Arabic (guard `arabicSpacingIssues`
 Gold is the accent only (CTA, active state, one rule line), never a fill for large areas. At most ONE gold CTA per viewport; silver is the secondary state; everything else is outline. Text is ink on cream, cream on night. Forms: control height 44, radius 12 (`--ebda-control-height`, `--ebda-control-radius`); dense admin tables keep `control-md`.
 
 ### Product visuals
-Real UI crops of the real admin and storefront, tight to the meaningful part, in a 1px hairline frame with the surface radius. No device bezels, no CSS phone with a stock grid, one hero visual not a collage.
-DPR rule (`SCREENSHOT`): ship each in-page screenshot at 2x-3x its displayed width (srcset 2x/3x), never upscale a smaller source, never a desktop screenshot shrunk to unreadable on a phone (use the mobile crop).
+Marketing and company pages NEVER use raster screenshots of demo stores (Ahmad, 2026-11-30). Product visuals are built in HTML/CSS and crisp at any DPR: the System journey pattern, product cards built from the template's own tokens, and HTML admin fragments (a real-looking order row, an InstaPay confirmation, a product editor crop) with hairline frames, the surface radius and no device bezels. One hero visual, not a collage.
+Guard `demoRasterIssues`: fails on an `<img>`, `<source>` or `url()` raster (png/jpg/webp/avif/gif) whose path names a demo store or screenshot folder (`storedemo`, `demo-store`, `demo/`, `shots/`). Partner and payment logos are fine (vector preferred).
+Where a raster is legitimately needed (help/docs articles, a changelog), ship it at 2x-3x its displayed width (srcset), never upscaled, with a mobile crop on phones (`SCREENSHOT`); mark it `design-allow: demo-raster - <why>`.
 
 ### Motion
 Explain-only: timeline steps, a screenshot sliding into its frame, a number counting once. 200-400 ms, transform and opacity only, no parallax, nothing pinned taller than 200vh, reduced-motion = static final state, never per-letter or per-word text.
@@ -85,8 +86,15 @@ Real HTML/CSS Ebda admin UI (not an image), RTL-native, AI actions as steps with
 Order is RTL-native (right to left in ar, left to right in en: it follows `dir`, no hard-coded sides). Transform and opacity only, 250-350 ms per step (`--step: 300ms`), plays once on load or when in view (`data-paused` on the `<ol>` until visible); under `prefers-reduced-motion` it is static and fully lit.
 No glow, no gradient, no device frame, no photo, no screenshot. At 390 px it stacks vertically with a vertical gold line. Accessible: an `<ol aria-label>` with real text; the connecting lines are `aria-hidden`. Component: `journeyHtml(steps, label)` + `.ebda-journey` in `components.css` (guarded by the same `cssIssues` test).
 
+### Marketing sections (lifted from ebda-store #1159 / #1160 / #1162, generalised)
+- **Fact strip** (`factStripHtml`, `.ebda-facts`): exactly 3 facts, hairline top and inline dividers, a numeral in Plex tabular figures plus one muted label; a fact without a numeral is plain text (never a currency code as a "number"). Replaces pill clusters.
+- **Hairline rows** (`listRowsHtml`, `.ebda-rows`): products, steps, looks. Rows of at least 56px, links with a 44px target, a coming-soon row has no link. No cards, no icon circles.
+- **Comparison verdict + table** (`verdictHtml`, `compareTableHtml`): the verdict first, the Ebda card ruled in gold on top (no fill, no shadow); the table highlights the Ebda column (gold rule on its header only, weight 500 ink), topic column muted 14px, and EVERY row shows a "last updated" date (`<time>`) and its source link when one exists (no source = date only, never a fake source). Stacks on phones.
+- **Sticky mobile CTA** (`stickyCtaHtml`, `.ebda-sticky-cta`): phones only (<= 768px), a 56px cream bar with a hairline top, safe-area inset and ONE full-width gold button; shown after the hero CTA leaves the view, hidden while the footer or pricing buttons show. Single fixed bottom bar: the cookie bar owns the bottom edge, the page sets `--ebda-cookie-bar-h` to its measured height and the CTA sits directly above it, never overlapping. Reserve the bar's height as page bottom padding.
+
 ### Cookie bar
 `cookieBarHtml` + `.ebda-cookie-bar` (`components.css`). Docked to the bottom edge, full width, one line on desktop and at most two on phones; NEVER a card mid-screen, never over a CTA or form control (sign-up consent box and submit included): the page reserves the bar's height at the bottom while it shows and a sticky mobile CTA sits above it. Accept and reject are equal 44px buttons, `white-space: nowrap`. The policy link is a real page.
+Measurable (guard `cookieBarIssues(boundingBox, viewport)`, run in a browser test at 390 and 1440): the bar's bounding-box bottom equals the viewport height, it spans the full width, its top is in the lower half (never centered or floating), and at >= 768px wide it is at most 72px tall (`COOKIE_BAR.maxHeightDesktop`; measured 69px in the reference render, 98px at 390 with two buttons).
 
 ### Social icons
 `socialLinksHtml(EBDA.social.accounts)` + `.ebda-social-chip`: the real brand mark (Simple Icons paths, CC0) in its official colour (`SOCIAL_ICONS`) on a neutral white chip with a hairline, 44px target, `aria-label` naming the network, `rel="me noopener"`. No recoloured grey or gold marks. Only accounts that exist in `EBDA.social`.
@@ -98,7 +106,7 @@ No `href="#"` or empty href, no admin / API link, no coming-soon product linked 
 Grid, dot, mesh, glow or radial-gradient backgrounds; blurred orbs; a fake phone mockup with a stock grid; clusters of pills; 3+ line display headlines; icon-in-circle grids; centered-everything layouts; glassmorphism (`backdrop-filter`); gradient text; emoji as icons; generic copy («حلول متكاملة», «تجربة فريدة»); Arabic-Islamic ornament (girih, medallion, arabesque, mashrabiya, tess strips; BRAND-TECH-1).
 
 ### Guards (`@ebda/foundation/design-guards`; a product test walks its CSS / TS / HTML)
-`cssIssues` (grid, glow, glass, orb, gradient text) · `arabicSpacingIssues` · `ornamentIssues` · `logoParityIssues` (product logo and favicon bytes equal `assets/brand`, LOGO-KEEP-1; the 32px favicon file is never a header mark; hashes in `BRAND_ASSET_SHA256`) · `linkIssues`.
+`cssIssues` (grid, glow, glass, orb, gradient text) · `demoRasterIssues` · `cookieBarIssues` · `arabicSpacingIssues` · `ornamentIssues` · `logoParityIssues` (product logo and favicon bytes equal `assets/brand`, LOGO-KEEP-1; the 32px favicon file is never a header mark; hashes in `BRAND_ASSET_SHA256`) · `linkIssues`.
 Escape hatch, reason required: `/* design-allow: <rule> - <why> */` on the same line or the line above. Consumer test template: `design/design-guard.test.template.ts`.
 
 ## Do

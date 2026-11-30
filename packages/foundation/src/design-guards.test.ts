@@ -103,3 +103,45 @@ describe('system journey', () => {
     expect(() => journeyHtml(steps(6), 'x')).toThrow();
   });
 });
+
+import { compareTableHtml, factStripHtml, listRowsHtml, stickyCtaHtml, verdictHtml } from './marketing';
+describe('marketing sections', () => {
+  it('fact strip takes exactly 3, plain-text fact has no numeral', () => {
+    const h = factStripHtml([{ value: '0%', label: 'عمولة' }, { value: '14', label: 'يوم ببلاش' }, { label: 'دفع وشحن مصري' }]);
+    expect(h).toContain('<dt>0%</dt>');
+    expect(h).toContain('<dt data-plain>دفع وشحن مصري</dt>');
+    expect(() => factStripHtml([{ label: 'a' }])).toThrow();
+  });
+  it('rows: links must be real, coming-soon never links', () => {
+    expect(listRowsHtml([{ title: 'Store', href: '/store' }, { title: 'CRM', soon: true }])).toContain('data-soon');
+    expect(() => listRowsHtml([{ title: 'x', href: '#' }])).toThrow();
+    expect(() => listRowsHtml([{ title: 'x', href: '/crm', soon: true }])).toThrow();
+  });
+  it('verdict rules the Ebda card; compare table marks Ebda and dates every row', () => {
+    expect(verdictHtml({ ebda: { title: 'a', text: 'b' }, other: { title: 'c', text: 'd' } })).toContain('<div data-ebda>');
+    const t = compareTableHtml({ caption: 'c', ebdaName: 'Ebda', otherName: 'Zid', topicLabel: 't', updatedLabel: 'آخر تحديث', rows: [{ topic: 'x', ebda: '0%', other: '1%', updated: '2026-11-30', source: { label: 'zid.sa', href: 'https://zid.sa/pricing' } }, { topic: 'y', ebda: 'a', other: 'b', updated: '2026-11-30' }] });
+    expect(t).toContain('<th scope="col" data-ebda>');
+    expect(t.match(/<time datetime="2026-11-30">/g)).toHaveLength(2);
+    expect(t.match(/rel="noopener"/g)).toHaveLength(1);
+    expect(() => compareTableHtml({ caption: 'c', ebdaName: 'E', otherName: 'Z', topicLabel: 't', updatedLabel: 'u', rows: [{ topic: 'x', ebda: 'a', other: 'b', updated: 'yesterday' }] })).toThrow();
+    expect(() => stickyCtaHtml({ label: 'x', href: '#' })).toThrow();
+    expect(stickyCtaHtml({ label: 'x', href: '/signup' })).toContain('data-show="false"');
+  });
+});
+
+import { cookieBarIssues, demoRasterIssues } from './design-guards';
+describe('demo rasters + cookie bar geometry', () => {
+  it('flags demo-store screenshots, passes logos and vectors', () => {
+    expect(demoRasterIssues('<img src="/shots/souq-hero.webp">')).toHaveLength(1);
+    expect(demoRasterIssues('<img srcset="https://storedemo1.ebda.app/a.png 2x">')).toHaveLength(1);
+    expect(demoRasterIssues('.a{background:url(/demo/dahab.jpg)}')).toHaveLength(1);
+    expect(demoRasterIssues('<img src="/logos/instapay.svg"><img src="/logos/bosta.png">')).toEqual([]);
+    expect(demoRasterIssues('<!-- design-allow: demo-raster - help article, not marketing -->\n<img src="/shots/x.png">')).toEqual([]);
+  });
+  it('cookie bar geometry', () => {
+    expect(cookieBarIssues({ top: 828, bottom: 900, left: 0, right: 1440, height: 72 }, { width: 1440, height: 900 })).toEqual([]);
+    expect(cookieBarIssues({ top: 800, bottom: 900, left: 0, right: 1440, height: 100 }, { width: 1440, height: 900 })).toHaveLength(1);
+    expect(cookieBarIssues({ top: 400, bottom: 500, left: 400, right: 1000, height: 100 }, { width: 1440, height: 900 }).length).toBeGreaterThanOrEqual(3);
+    expect(cookieBarIssues({ top: 760, bottom: 844, left: 0, right: 390, height: 84 }, { width: 390, height: 844 })).toEqual([]);
+  });
+});
