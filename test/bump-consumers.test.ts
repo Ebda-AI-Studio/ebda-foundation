@@ -143,7 +143,7 @@ describe('apply (local consumer, bare remote, fake gh)', () => {
   it('stages the consumer opsDir: a new and a changed ops script land in the bump commit (lock and files agree)', async () => {
     const src = fixtureFoundation();
     mkdirSync(join(src, 'ops'), { recursive: true });
-    for (const f of ['merge-gate.sh', 'merge-gate-required.mjs', 'pre-push-gate.sh', 'deploy-verify.mjs', 'cron-lint.mjs', 'logpush-setup.sh', 'migration-guard.mjs', 'tenant-isolation.mjs', 'two-store.mjs']) cpSync(join(ROOT, 'ops', f), join(src, 'ops', f));
+    for (const f of ['merge-gate.sh', 'merge-gate-required.mjs', 'pre-push-gate.sh', 'deploy-verify.mjs', 'cron-lint.mjs', 'headers-live.mjs', 'headers-live.policy.json', 'logpush-setup.sh', 'migration-guard.mjs', 'tenant-isolation.mjs', 'two-store.mjs']) cpSync(join(ROOT, 'ops', f), join(src, 'ops', f));
     g(src, 'add', '.');
     g(src, 'commit', '-qm', 'ops');
     const bare = mkdtempSync(join(tmpdir(), 'bump-bare-'));
