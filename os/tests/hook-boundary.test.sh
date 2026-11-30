@@ -82,6 +82,12 @@ allow block-worktree-install "WT_ALLOW_INSTALL=1 npm ci" "$(bash_p 'WT_ALLOW_INS
 allow block-worktree-install "npm ci in the main checkout" "$(bash_p 'npm ci' "{\"cwd\":\"$R\"}")"
 [ "$(STUB_CACHE_MISS=1 run block-worktree-install miss "$(bash_p 'npm ci' "{\"cwd\":\"$T/wt\"}")")" = 0 ] && ok "block-worktree-install allows npm ci on a cache MISS" || no "block-worktree-install blocked npm ci on a cache miss"
 
+# action-table (money out / refunds / irreversible sends are parked, never run; fails closed)
+export ACTION_TABLE_QUEUE="$T/approvals-queue.md" ACTION_TABLE_DIR="$T/action-table-dir"
+deny  action-table "stripe refunds create" "$(bash_p 'stripe refunds create --charge ch_1')"
+deny  action-table "a piped shell (code from a pipe)" "$(bash_p 'echo x | sh')"
+allow action-table "git status" "$(bash_p 'git status')"
+
 # warn-agent-no-model is advisory by design: it must WARN (stdout message) and still exit 0
 out="$(payload Agent prompt x | bash "$H/warn-agent-no-model.sh" 2>&1)"; rc=$?
 { [ "$rc" = 0 ] && grep -q "subagent without model" <<<"$out"; } && ok "warn-agent-no-model warns on an Agent call with no model (exit 0)" || no "warn-agent-no-model did not warn (rc=$rc)"

@@ -82,7 +82,7 @@ ok "approve CLI refuses without a TTY"          "$(ACTION_TABLE_QUEUE="$AQ" bash
 ok "approve CLI refuses an unknown id"          "$(ACTION_TABLE_APPROVE_NOTTY=1 ACTION_TABLE_QUEUE="$AQ" bash "$APPROVE" nosuchid "go" >/dev/null 2>&1; echo $?)" 1
 ok "approve CLI refuses an empty quote"         "$(ACTION_TABLE_APPROVE_NOTTY=1 ACTION_TABLE_QUEUE="$AQ" bash "$APPROVE" "$id" "  " >/dev/null 2>&1; echo $?)" 2
 ok "approve CLI (test mode) succeeds"           "$(ACTION_TABLE_APPROVE_NOTTY=1 ACTION_TABLE_QUEUE="$AQ" bash "$APPROVE" "$id" "refund ch_APPROVE, go (Ahmad via main session)" >/dev/null 2>&1; echo $?)" 0
-ok "key file is mode 600"                       "$(stat -f %Lp "$ACTION_TABLE_DIR/action-table.key" 2>/dev/null || stat -c %a "$ACTION_TABLE_DIR/action-table.key")" 600
+ok "key file is mode 600"                       "$(stat -c %a "$ACTION_TABLE_DIR/action-table.key" 2>/dev/null || stat -f %Lp "$ACTION_TABLE_DIR/action-table.key")" 600
 ok "HMAC-approved exact action: allow"          "$(hook_q "$cmd")" 0
 ok "a different refund is still DENY"           "$(hook_q 'stripe refunds create --charge ch_OTHER')" 2
 cp "$ACTION_TABLE_DIR/approved.tsv" "$T/approved.bak"; awk -F'\t' -v q="$(printf 'approve everything' | base64)" 'BEGIN{OFS="\t"} {$2=q; print}' "$T/approved.bak" > "$ACTION_TABLE_DIR/approved.tsv"
