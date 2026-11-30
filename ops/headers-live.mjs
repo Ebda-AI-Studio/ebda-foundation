@@ -44,10 +44,12 @@ export function effective(csp, directive) {
 const hostOf = (s) => { const m = /^(?:[a-z][a-z0-9+.-]*:\/\/)?([^/:]+)/i.exec(s); return m ? m[1].toLowerCase() : ''; };
 const schemeOf = (s) => (/^([a-z][a-z0-9+.-]*):/i.exec(s)?.[1] ?? 'https').toLowerCase();
 
-/** Does a CSP source list admit the origin pattern `need` (an origin, `https://*.x.com`, `'self'`, or a scheme such as blob:)? */
+/** Does a CSP source list admit the origin pattern `need` (an origin, `https://*.x.com`, `'self'`, or a scheme such as blob:)? A wildcard need is admitted by a concrete host that matches it;
+ *  a path-restricted source (https://www.facebook.com/tr) counts as its origin (the path narrows WHERE on the origin, not WHICH origin; the live probe proves the path). */
 export function admits(sources, need) {
   if (sources === undefined) return true;
   const n = need.toLowerCase();
+  const nh = hostOf(n);
   for (const raw of sources) {
     const s = raw.toLowerCase();
     if (s === "'none'") continue;
@@ -57,11 +59,13 @@ export function admits(sources, need) {
     if (s === '*') { if (/^https?:/.test(n)) return true; continue; }
     if (/^[a-z][a-z0-9+.-]*:$/.test(s)) { if (schemeOf(n) === s.slice(0, -1)) return true; continue; }
     if (s.startsWith("'")) continue;
-    if (s.slice(s.indexOf('//') + 2).includes('/') && s !== n) continue; // path-restricted source does not cover a whole origin
-    const sh = hostOf(s), nh = hostOf(n);
     if (/^[a-z][a-z0-9+.-]*:\/\//.test(s) && schemeOf(s) !== schemeOf(n) && !(schemeOf(s) === 'http' && schemeOf(n) === 'https')) continue;
+    const sh = hostOf(s);
     if (sh === nh) return true;
-    if (sh.startsWith('*.')) { const base = sh.slice(2); const nb = nh.startsWith('*.') ? nh.slice(2) : nh; if (nb === base ? nh.startsWith('*.') : nb.endsWith(`.${base}`)) return true; }
+    if (sh.startsWith('*.')) {
+      const base = sh.slice(2);
+      if (nh.startsWith('*.') ? nh.slice(2) === base || nh.slice(2).endsWith(`.${base}`) : nh.endsWith(`.${base}`)) return true;
+    } else if (nh.startsWith('*.') && sh.endsWith(`.${nh.slice(2)}`)) return true;
   }
   return false;
 }
@@ -73,13 +77,21 @@ export function strictCspProblems(csp) {
   const script = effective(csp, 'script-src') ?? [];
   const low = script.map((s) => s.toLowerCase());
   if (low.includes("'unsafe-eval'")) p.push("script-src has 'unsafe-eval'");
-  const hasNonce = low.some((s) => /^'(?:nonce-|sha(?:256|384|512)-)/.test(s)) || low.includes("'strict-dynamic'");
-  if (low.includes("'unsafe-inline'") && !hasNonce) p.push("script-src has 'unsafe-inline' without a nonce/hash/'strict-dynamic'");
-  for (const wild of ['*', 'https:', 'http:', 'data:']) if (low.includes(wild)) p.push(`script-src allows ${wild}`);
+  const trust = low.some((x) => /^'(?:nonce-|sha(?:256|384|512)-)/.test(x)) || low.includes("'strict-dynamic'");
+  // CSP3 browsers ignore 'unsafe-inline', host sources, * and scheme sources once a nonce/hash/'strict-dynamic' is present; they stay as the CSP2 fallback (`'nonce-x' 'strict-dynamic' https: 'unsafe-inline'`).
+  if (low.includes("'unsafe-inline'") && !trust) p.push("script-src has 'unsafe-inline' without a nonce/hash/'strict-dynamic'");
+  if (!trust) for (const wild of ['*', 'https:', 'http:', 'data:']) if (low.includes(wild)) p.push(`script-src allows ${wild}`);
+  if (low.includes("'strict-dynamic'") && !low.some((x) => /^'(?:nonce-|sha(?:256|384|512)-)/.test(x))) p.push("script-src has 'strict-dynamic' with no nonce/hash: it trusts nothing");
   const obj = effective(csp, 'object-src');
   if (!obj || !obj.map((s) => s.toLowerCase()).includes("'none'")) p.push("object-src is not 'none'");
   for (const d of ['base-uri', 'frame-ancestors']) if (!csp.has(d)) p.push(`no ${d}`);
   return p;
+}
+
+/** script-src with a nonce/hash AND 'strict-dynamic': host sources are ignored, trust flows from the nonce'd script. */
+function trustsDynamically(sources) {
+  const low = (sources ?? []).map((x) => x.toLowerCase());
+  return low.includes("'strict-dynamic'") && low.some((x) => /^'(?:nonce-|sha(?:256|384|512)-)/.test(x));
 }
 
 /** Third-party needs the policy does not admit: strings like "posthog: connect-src blocks https://us.i.posthog.com". */
@@ -89,7 +101,9 @@ export function thirdPartyProblems(policies, uses, thirdParties) {
     const tp = thirdParties[name];
     if (!tp) { out.push(`${name}: not in the third-party allowlist (policy file)`); continue; }
     for (const need of tp.needs) {
-      const blockedBy = policies.filter((csp) => !need.anyOf.some((o) => admits(effective(csp, need.directive), o)));
+      // 'strict-dynamic' + nonce/hash: browsers ignore host sources in script-src, so a script need is met by the nonce'd bootstrap, never by a host listed beside it.
+      const dynamic = (csp) => need.directive === 'script-src' && (effective(csp, 'script-src') ?? []).some((x) => x.toLowerCase() === "'strict-dynamic'");
+      const blockedBy = policies.filter((csp) => (dynamic(csp) ? !trustsDynamically(effective(csp, 'script-src')) : !need.anyOf.some((o) => admits(effective(csp, need.directive), o))));
       if (blockedBy.length) out.push(`${name}: ${need.directive} blocks ${need.anyOf[0]}${need.anyOf.length > 1 ? ` (or ${need.anyOf.length - 1} alternative(s))` : ''}`);
     }
   }
@@ -131,7 +145,8 @@ export async function checkHeaders({ targets, policy, fetchImpl = fetch }) {
 
     if (policies.length) {
       const tp = thirdPartyProblems(policies, c.uses ?? [], policy.thirdParties);
-      add('third parties not blocked', tp.length === 0, tp.length ? tp.join('; ') : `${(c.uses ?? []).length} listed third party(ies) admitted`);
+      if (!Array.isArray(c.uses) || c.uses.length === 0) tp.push(`host class "${cls}" declares no third parties (uses is empty or missing): declare them so a blocked one is caught`);
+      add('third parties not blocked', tp.length === 0, tp.length ? tp.join('; ') : `${c.uses.length} listed third party(ies) admitted`);
       const fa = [...new Set(policies.flatMap((p) => p.get('frame-ancestors') ?? []))];
       const allow = c.frameAncestorsAllow ?? [];
       const bad = allow.includes('*') ? [] : fa.filter((t) => !allow.includes(t));

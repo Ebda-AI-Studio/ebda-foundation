@@ -16,3 +16,16 @@ Per URL (final response, up to 3 redirects): an ENFORCED strict CSP, HSTS with t
 The classes and the third-party allowlist (PostHog, Meta Pixel, Sentry, Cloudflare Insights, fonts, maps, 3D viewer, payments) live in `ops/headers-live.policy.json`, vendored beside the script. Every third party is `verified:false` until its origins are confirmed against the live product; a consumer overrides the file with `--policy`. Adding a third party to a page = add it to `uses` and to the allowlist, so a tightened CSP can never silently break it: the check fails naming the blocked directive.
 
 `checkCronSchedules(live, expected)` (same file): the live Cloudflare schedule list must be non-empty, lint-clean (weekday 1 = SUNDAY, 0 rejected, so weekdays are names; see `cron-lint.mjs`), duplicate-free and equal to the config. Tests use a stub fetch and fixtures only (`test/headers-live.test.ts`), no live calls.
+
+## What this check can and cannot prove (TODO: the live Playwright probe)
+
+A header check proves a policy is SENT and ADMITS the listed origins on the URL fetched. It cannot prove a third party WORKS, and it can wrongly pass. Needs the live Playwright probe (not built yet):
+
+- [ ] a CSP delivered by a `<meta http-equiv>` tag (not a header) is invisible here
+- [ ] other routes than the URL fetched (checkout, the 3D product page, the cart, a payment redirect) carry their own CSP
+- [ ] the third party really loads and reports (PostHog capture 200, Pixel `fbq` fires, Sentry event accepted, Insights beacon, map tiles paint, 3D model renders, a payment frame opens) with zero CSP violations in the console
+- [ ] `'strict-dynamic'` + nonce: the nonce is actually on the page's script tags and changes per response
+- [ ] a path-restricted source (`https://www.facebook.com/tr`) is counted as its origin here; the probe proves the path is the one the pixel calls
+- [ ] each third party's origins in `headers-live.policy.json` are `verified:false` until confirmed against the live product
+
+Rules the check applies that are easy to miss: a concrete host satisfies a wildcard need (a Sentry ingest host satisfies `https://*.ingest.sentry.io`); a store uses one payment gateway, so payments pass with any one of Paymob / Kashier / Fawry and fail with none; with `'strict-dynamic'` browsers ignore host sources, so a script need is met only by nonce/hash + `'strict-dynamic'`; `'nonce-..' 'strict-dynamic' https: 'unsafe-inline'` is the accepted CSP3 fallback pattern; `frameAncestorsAllow` is per host class (storefront classes may be framed by the admin preview); a class with an empty or missing `uses` is an error.

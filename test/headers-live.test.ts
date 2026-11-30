@@ -81,7 +81,7 @@ describe('headers-live per host class', () => {
     expect(admits(['https:'], 'https://a.x.com')).toBe(true);
     expect(admits(['blob:'], 'blob:')).toBe(true);
     expect(admits(["'none'"], 'https://a.x.com')).toBe(false);
-    expect(admits(['https://a.x.com/path/'], 'https://a.x.com')).toBe(false);
+    expect(admits(['https://a.x.com/path/'], 'https://a.x.com')).toBe(true); // a path-restricted source counts as its origin
     expect(admits(undefined, 'https://a.x.com')).toBe(true);
   });
   it('frame-ancestors outside the class allowlist fails', async () => {
@@ -127,5 +127,49 @@ describe('cron schedule list (weekday 1 = SUNDAY, 0 rejected)', () => {
     expect(checkCronSchedules(['*/5 * * * *'], ['*/5 * * * *', '0 3 * * SUN'])).toEqual(['expected cron not live: "0 3 * * SUN"']);
     expect(checkCronSchedules(['*/5 * * * *', '0 1 * * *'], ['*/5 * * * *'])).toEqual(['live cron not in config: "0 1 * * *"']);
     expect(checkCronSchedules([], [])).toEqual([]);
+  });
+});
+
+describe('review round: real third parties must not fail', () => {
+  const tp = policy.thirdParties;
+  it('a concrete host satisfies a wildcard need (Sentry ingest host, OSM tile host)', () => {
+    expect(thirdPartyProblems([parseCsp("default-src 'self'; connect-src 'self' https://o4501.ingest.sentry.io")], ['sentry'], tp)).toEqual([]);
+    expect(thirdPartyProblems([parseCsp("default-src 'none'; img-src https://a.tile.openstreetmap.org; frame-src https://www.openstreetmap.org")], ['maps'], tp)).toEqual([]);
+    expect(thirdPartyProblems([parseCsp("default-src 'none'; connect-src https://evil.example")], ['sentry'], tp)).toHaveLength(1);
+    expect(admits(['https://notsentry.io'], 'https://*.sentry.io')).toBe(false);
+  });
+  it('payments: a store with ONE gateway passes, a store with none fails', () => {
+    for (const host of ['https://accept.paymob.com', 'https://checkout.kashier.io', 'https://www.atfawry.com'])
+      expect(thirdPartyProblems([parseCsp(`default-src 'self'; frame-src ${host}; form-action 'self' ${host}`)], ['payments'], tp), host).toEqual([]);
+    expect(thirdPartyProblems([parseCsp("default-src 'self'; frame-src 'self'")], ['payments'], tp)[0]).toMatch(/payments: frame-src blocks/);
+  });
+  it('a path-restricted Meta Pixel source (https://www.facebook.com/tr) counts as the origin', () => {
+    expect(thirdPartyProblems([parseCsp("default-src 'none'; script-src https://connect.facebook.net; connect-src https://www.facebook.com/tr https://connect.facebook.net; img-src https://www.facebook.com/tr")], ['meta-pixel'], tp)).toEqual([]);
+  });
+  it("CSP3 fallback pattern is strict; strict-dynamic needs a nonce/hash; plain https: / unsafe-inline without trust still fail", () => {
+    const base = "object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+    expect(strictCspProblems(parseCsp(`script-src 'nonce-a' 'strict-dynamic' https: 'unsafe-inline'; ${base}`))).toEqual([]);
+    expect(strictCspProblems(parseCsp(`script-src 'strict-dynamic' https:; ${base}`))[0]).toMatch(/strict-dynamic.*no nonce/);
+    expect(strictCspProblems(parseCsp(`script-src https: 'unsafe-inline'; ${base}`)).length).toBeGreaterThan(0);
+  });
+  it("with 'strict-dynamic' + nonce a script need is met by the nonce, hosts beside it do not count; without a nonce it is not met", () => {
+    const withNonce = parseCsp("script-src 'nonce-a' 'strict-dynamic'; connect-src https://us.i.posthog.com");
+    expect(thirdPartyProblems([withNonce], ['posthog'], tp)).toEqual([]);
+    // host listed beside strict-dynamic WITHOUT a nonce is ignored by browsers: the script need fails
+    const noNonce = parseCsp("script-src 'strict-dynamic' https://us-assets.i.posthog.com; connect-src https://us.i.posthog.com");
+    expect(thirdPartyProblems([noNonce], ['posthog'], tp)[0]).toMatch(/posthog: script-src blocks/);
+  });
+  it('frame-ancestors is per class: the storefront classes admit the admin preview origin, admin does not', async () => {
+    const csp = (cls: string) => goodCsp(ALL(cls)).replace("frame-ancestors 'none'", 'frame-ancestors https://admin.ebda.app');
+    expect(failed(await run('slug-host', hdrs({ 'content-security-policy': csp('slug-host') }, 'slug-host')))).toEqual([]);
+    expect(failed(await run('admin', hdrs({ 'content-security-policy': csp('admin') })))).toContain('frame-ancestors');
+  });
+  it('a host class that declares no third parties is an error (it would silently pass)', async () => {
+    const p = { ...policy, classes: { ...policy.classes, bare: { csp: 'enforced', hsts: { minAge: 31536000 }, frameAncestorsAllow: ["'none'"], uses: [] }, missing: { csp: 'enforced', hsts: { minAge: 31536000 }, frameAncestorsAllow: ["'none'"] } } };
+    for (const cls of ['bare', 'missing']) {
+      const r = await checkHeaders({ targets: [{ cls, url: 'https://h.test/' }], policy: p, fetchImpl: stub({ 'https://h.test/': { headers: hdrs() } }) });
+      expect(failed(r), cls).toContain('third parties not blocked');
+      expect(r.find((x: { name: string }) => x.name === 'third parties not blocked')?.detail).toMatch(/declares no third parties/);
+    }
   });
 });

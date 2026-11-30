@@ -1,8 +1,8 @@
 {
-  "_note": "Per host class security-header policy + third-party CSP allowlist for ops/headers-live.mjs (canon D09-045, D07-011, Decision 45). The third-party origins are the fixture of what Ebda uses; confirm each against the live product before relying on it (verified:false until then).",
+  "_note": "Payments: a store uses ONE gateway, so the frame-src need is satisfied by any of Paymob/Kashier/Fawry; a page that embeds a payment frame with none of them fails. frameAncestorsAllow is per host class (storefront classes may be framed by the admin preview). Per host class security-header policy + third-party CSP allowlist for ops/headers-live.mjs (canon D09-045, D07-011, Decision 45). The third-party origins are the fixture of what Ebda uses; confirm each against the live product before relying on it (verified:false until then).",
   "classes": {
-    "slug-host": { "csp": "enforced", "hsts": { "minAge": 31536000 }, "frameAncestorsAllow": ["'self'", "'none'"], "uses": ["posthog", "meta-pixel", "sentry", "cloudflare-insights", "fonts", "maps", "viewer-3d", "payments"] },
-    "custom-domain": { "csp": "enforced", "hsts": { "minAge": 31536000 }, "frameAncestorsAllow": ["'self'", "'none'"], "uses": ["posthog", "meta-pixel", "sentry", "cloudflare-insights", "fonts", "maps", "viewer-3d", "payments"] },
+    "slug-host": { "csp": "enforced", "hsts": { "minAge": 31536000 }, "frameAncestorsAllow": ["'self'", "'none'", "https://admin.ebda.app"], "uses": ["posthog", "meta-pixel", "sentry", "cloudflare-insights", "fonts", "maps", "viewer-3d", "payments"] },
+    "custom-domain": { "csp": "enforced", "hsts": { "minAge": 31536000 }, "frameAncestorsAllow": ["'self'", "'none'", "https://admin.ebda.app"], "uses": ["posthog", "meta-pixel", "sentry", "cloudflare-insights", "fonts", "maps", "viewer-3d", "payments"] },
     "myebda": { "csp": "enforced", "hsts": { "minAge": 31536000 }, "frameAncestorsAllow": ["'self'", "'none'"], "uses": ["posthog", "sentry", "cloudflare-insights", "fonts", "payments"] },
     "admin": { "csp": "enforced", "hsts": { "minAge": 31536000, "includeSubDomains": true }, "frameAncestorsAllow": ["'none'"], "uses": ["posthog", "sentry", "cloudflare-insights", "fonts"] },
     "accounts": { "csp": "enforced", "hsts": { "minAge": 31536000, "includeSubDomains": true }, "frameAncestorsAllow": ["'none'"], "uses": ["posthog", "sentry", "cloudflare-insights", "fonts"] },
@@ -33,9 +33,7 @@
       { "directive": "worker-src", "anyOf": ["blob:"] },
       { "directive": "connect-src", "anyOf": ["blob:", "data:"] } ] },
     "payments": { "verified": false, "needs": [
-      { "directive": "frame-src", "anyOf": ["https://accept.paymob.com", "https://*.paymob.com"] },
-      { "directive": "frame-src", "anyOf": ["https://checkout.kashier.io", "https://*.kashier.io"] },
-      { "directive": "frame-src", "anyOf": ["https://atfawry.com", "https://*.atfawry.com"] },
-      { "directive": "form-action", "anyOf": ["'self'", "https://accept.paymob.com", "https://*.paymob.com"] } ] }
+      { "directive": "frame-src", "anyOf": ["https://accept.paymob.com", "https://*.paymob.com", "https://checkout.kashier.io", "https://*.kashier.io", "https://atfawry.com", "https://*.atfawry.com"] },
+      { "directive": "form-action", "anyOf": ["'self'", "https://accept.paymob.com", "https://*.paymob.com", "https://checkout.kashier.io", "https://*.kashier.io", "https://atfawry.com", "https://*.atfawry.com"] } ] }
   }
 }
