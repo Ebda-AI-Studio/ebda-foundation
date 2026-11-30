@@ -42,7 +42,7 @@ FILE_SOFT = {"kill-nonliteral", "kill-no-pid", "unparseable-kill", "dollar-comma
 FILES_SEEN = set()
 MAX_FILE = 4 * 1024 * 1024
 CWDS = [CWD]
-COPIES = {}
+WRITES = {}   # abs path -> [(kind, value)] this command wrote / copied / appended: (src, path) | (text, str) | (raw, None)
 
 def deny(rule, msg):
     if FILE_MODE[0] and rule in FILE_SOFT:
@@ -60,7 +60,7 @@ WRAPPERS = {
     "caffeinate": {"-t", "-w"}, "chrt": set(), "unbuffer": set(), "xcrun": set(), "gtimeout": {"-s", "-k"},
 }
 KEYWORDS = {"do", "then", "else", "elif", "if", "while", "until", "!", "{", "coproc", "}", "done", "fi", "esac"}
-SHELLS = ("sh", "bash", "zsh", "dash", "ksh", "fish")
+SHELLS = ("sh", "bash", "zsh", "dash", "ksh", "fish", "ash", "mksh", "tcsh", "csh", "rbash")
 # programs that run a COMMAND STRING / code given as arguments: a raw scan of those arguments for kill words
 CARRIERS = ("ssh", "docker", "podman", "kubectl", "su", "busybox", "parallel", "nsenter", "chroot", "watch", "script", "screen", "tmux", "at", "batch", "lima", "limactl", "orb", "multipass")
 INLINE_FLAG = re.compile(r"-[A-Za-z]*[ceEpr][A-Za-z]*$|--eval$|--exec$")
@@ -75,7 +75,21 @@ for w_ in ("pkill", "killall", "kill"):
 def base(t):
     return t.rsplit("/", 1)[-1]
 
+def decode_escapes(t):
+    """what printf / echo -e would write: \\n \\t \\r, \\xHH, \\NNN octal, \\uHHHH (a literal backslash-n glued to a word hides it from a word-boundary scan)"""
+    t = t.replace("\\n", "\n").replace("\\t", "\t").replace("\\r", "\r")
+    t = re.sub(r"\\x([0-9A-Fa-f]{2})", lambda m: chr(int(m.group(1), 16)), t)
+    t = re.sub(r"\\u([0-9A-Fa-f]{4})", lambda m: chr(int(m.group(1), 16)), t)
+    t = re.sub(r"\\0?([0-7]{3})", lambda m: chr(int(m.group(1), 8)), t)
+    return t
+
 def danger_text(t):
+    for v in (t, decode_escapes(t)):
+        if raw_danger(v):
+            return True
+    return False
+
+def raw_danger(t):
     """words that name a kill-by-pattern / kill-all form inside code or a command string"""
     if re.search(r"(?<![\w-])(pkill|killall5?)(?![\w-])", t): return True
     if re.search(r"(?<![\w-])fuser\b[^;|&\n]*\s-[A-Za-z]*k", t): return True
@@ -137,6 +151,12 @@ def tokenize(s):
                 cur.append(c)
         elif c == "\\" and i + 1 < n:
             cur.append(s[i + 1]); has = True; i += 1
+        elif c == "$" and i + 1 < n and s[i + 1] == "\x27":
+            # ANSI-C quoting $x27..x27: the $ is not part of the word and the escapes are decoded (echo $x27pkill x27 writes the word)
+            j = i + 2
+            while j < n and not (s[j] == "\x27" and s[j - 1] != "\\"):
+                j += 1
+            cur.append(decode_escapes(s[i + 2:j])); has = True; i = j
         elif c in ("\x27", "\""):
             q = c; has = True
         elif c in " \t\r":
@@ -235,8 +255,9 @@ def strip_wrappers(seg, depth):
             while seg and seg[0].startswith("-") and seg[0] != "--":
                 o = seg[0]; seg = seg[1:]
                 if w == "env" and o in ("-S", "--split-string") and seg:
-                    if depth < 6: analyse(seg[0], depth + 1)
-                    seg = seg[1:]; continue
+                    words = [x for x in (tokenize(seg[0]) or []) if x not in SEPS]
+                    seg = words + seg[1:]
+                    continue
                 if o in takes and seg:
                     seg = seg[1:]
             if seg and seg[0] == "--":
@@ -260,6 +281,11 @@ def check_segment(seg, depth, prev):
         return
     prog = base(seg[0])
     args = drop_redirects(seg[1:])
+    if prog == "busybox" and args and base(args[0]) in SHELLS:
+        # busybox sh f.sh: the applet is a shell
+        seg = seg[1:]
+        prog = base(seg[0])
+        args = drop_redirects(seg[1:])
     if seg[0].startswith("$"):
         frag = any(v.strip("\x27\"") in FRAGS for v in re.findall(r"=([^\s;&|]*)", RAW))
         if danger_text(RAW) or frag:
@@ -304,6 +330,18 @@ def check_segment(seg, depth, prev):
     if prog == "eval" and depth < 6:
         analyse(" ".join(args), depth + 1)
     inline = (prog in INTERP and any(INLINE_FLAG.match(a) for a in args)) or prog in ALWAYS_INLINE or (prog == "deno" and "eval" in args)
+    if prog in INTERP and not inline and depth < 6:
+        fa0 = [a for a in args if not a.startswith("-")]
+        if not fa0:
+            bodies = []
+            for i, t in enumerate(seg):
+                m = re.fullmatch(r"<<-?(\w+)", t)
+                if m:
+                    bodies.append(heredoc_body(m.group(1)))
+                elif t == "<<<" and i + 1 < len(seg):
+                    bodies.append(seg[i + 1])
+            if any(danger_text(b_) for b_ in bodies):
+                deny("inline-interpreter", "%s reads code from a heredoc / here-string that names a kill-by-pattern / kill-all form: refused. Kill only PIDs you started: kill <numeric pid>." % prog)
     if inline and danger_text(" ".join(args)):
         deny("inline-interpreter", "inline %s code that names a kill-by-pattern / kill-all form: refused. Kill only PIDs you started: kill <numeric pid>." % prog)
     if prog in CARRIERS and danger_text(" ".join(args)):
@@ -313,6 +351,11 @@ def check_segment(seg, depth, prev):
         if prog in SHELLS:
             syntax_only = any(re.fullmatch(r"-[A-Za-z]*n[A-Za-z]*", a) for a in args)
             fa = shell_file_arg(args)
+            for k, a in enumerate(args):
+                if a in ("--rcfile", "--init-file") and k + 1 < len(args):
+                    for f in expand_paths(args[k + 1]): scan_script(f, "shell", depth)
+                elif a.startswith("--rcfile=") or a.startswith("--init-file="):
+                    for f in expand_paths(a.split("=", 1)[1]): scan_script(f, "shell", depth)
             if shell_code(args) is not None or "<<<" in seg or syntax_only:
                 pass
             elif fa is not None and fa not in ("-s", "-", "/dev/stdin"):
@@ -366,6 +409,9 @@ def shell_file_arg(args):
         a = args[i]
         if a == "--":
             return args[i + 1] if i + 1 < len(args) else None
+        if a in ("--rcfile", "--init-file"):
+            i += 2
+            continue
         if a in ("-o", "+o", "-O", "+O") or re.fullmatch(r"[-+][A-Za-z]*[oO]", a):
             i += 2
             continue
@@ -385,19 +431,102 @@ def redirect_sources(seg):
             out.append(seg[i + 1])
     return out
 
-def written_targets(tokens):
-    out = set()
-    for i, t in enumerate(tokens):
-        m = re.fullmatch(r"[0-9]*>>?([^>].*)", t)
-        if m and not m.group(1).startswith("&"):
-            out.add(resolve(m.group(1)))
-        elif re.fullmatch(r"[0-9]*>>?", t) and i + 1 < len(tokens):
-            out.add(resolve(tokens[i + 1]))
-        elif t == "tee":
-            for a in tokens[i + 1:]:
-                if a in SEPS: break
-                if not a.startswith("-"): out.add(resolve(a))
+def redirect_write_targets(seg):
+    out = []
+    for i, t in enumerate(seg):
+        m = re.fullmatch(r"[0-9]*(>>?)([^>&].*)", t)
+        if m:
+            out.append((resolve(m.group(2)), m.group(1) == ">>"))
+        elif re.fullmatch(r"[0-9]*>>?", t) and i + 1 < len(seg):
+            out.append((resolve(seg[i + 1]), t.endswith(">>")))
+    return [(p, a) for p, a in out if not p.startswith("/dev/")]
+
+def heredoc_body(delim):
+    lines = RAW.split("\n")
+    pat = re.compile(r"(?<!<)<<-?\s*[\x27\"]?" + re.escape(delim) + r"[\x27\"]?(\s|$|;|\))")
+    for i, ln in enumerate(lines):
+        if pat.search(ln):
+            body = []
+            for nxt in lines[i + 1:]:
+                if nxt.strip() == delim:
+                    break
+                body.append(nxt)
+            return "\n".join(body)
+    return ""
+
+def printf_text(args):
+    if not args:
+        return ""
+    fmt, rest = args[0], iter(args[1:])
+    out = re.sub(r"%[-0-9.]*[sbdixXfcu]", lambda m: next(rest, ""), fmt)
+    left = " ".join(rest)
+    return out + ((" " + left) if left else "")
+
+def prog_text(w):
+    """what a printf / echo segment writes"""
+    prog = base(w[0])
+    args = drop_redirects(w[1:])
+    if prog == "printf":
+        return decode_escapes(printf_text(args))
+    return decode_escapes(" ".join(a for a in args if not re.fullmatch(r"-[neE]+", a)))
+
+def payload_text(w, seg, prev):
+    """the text a segment hands to a file: printf / echo arguments (escapes decoded), a heredoc body, a here-string, or what a previous printf / echo piped in"""
+    parts = []
+    for i, t in enumerate(seg):
+        m = re.fullmatch(r"<<-?(\w+)", t)
+        if m:
+            parts.append(heredoc_body(m.group(1)))
+        elif t == "<<<" and i + 1 < len(seg):
+            parts.append(seg[i + 1])
+    if w and base(w[0]) in ("printf", "echo"):
+        parts.append(prog_text(w))
+    if not parts and prev:
+        pw = strip_wrappers(prev, 99)
+        if pw and base(pw[0]) in ("printf", "echo"):
+            parts.append(prog_text(pw))
+    return "\n".join(parts)
+
+def operands(args, valued=()):
+    out, i = [], 0
+    while i < len(args):
+        a = args[i]
+        if a in valued:
+            i += 2
+            continue
+        if a.startswith("-") and a != "-":
+            i += 1
+            continue
+        out.append(a)
+        i += 1
     return out
+
+def add_write(path, items, append):
+    if append:
+        WRITES.setdefault(path, []).extend(items)
+    else:
+        WRITES[path] = list(items)
+
+def judge(text, path, kind, depth):
+    """one set of rules for the text of a script, whether the file exists or this command is writing it: comments are prose, data heredocs skipped, by-pattern forms only"""
+    if kind in ("auto", "autox"):
+        first = text.split("\n", 1)[0]
+        kind = "interp" if re.match(r"#!.*\b(python[0-9.]*|node|nodejs|perl|ruby|php|lua|deno|bun)\b", first) else "shell"
+    prev_file = CURRENT_FILE[0]
+    prev_mode = FILE_MODE[0]
+    prev_cwds = list(CWDS)
+    CURRENT_FILE[0] = path
+    try:
+        FILE_MODE[0] = True
+        if kind == "interp":
+            if interp_file_danger(text):
+                deny("script-file", "the script %s names a kill-by-pattern / kill-all form: refused. Kill only PIDs you started: kill <numeric pid>." % path)
+        else:
+            analyse(strip_heredocs(text), depth + 1)
+    finally:
+        CURRENT_FILE[0] = prev_file
+        FILE_MODE[0] = prev_mode
+        CWDS[:] = prev_cwds
 
 def stdin_scripts(seg, prev, depth):
     """bash < f, bash -s < f, bash /dev/stdin < f, cat f | bash, bash <(cat f): the text arrives on stdin, so read its source"""
@@ -417,13 +546,18 @@ def scan_script(path, kind, depth):
         return
     FILES_SEEN.add(p)
     if not os.path.isfile(p):
-        if p in COPIES:
-            FILES_SEEN.discard(p)
-            scan_script(COPIES[p], kind, depth + 1)
+        items = WRITES.get(p)
+        if not items:
             return
-        if p in WRITTEN:
-            if danger_text(RAW):
-                deny("script-file", "this command writes %s and runs it, and its text names a kill-by-pattern / kill-all form: refused." % path)
+        texts = [v for k, v in items if k == "text"]
+        for k, v in items:
+            if k == "src":
+                FILES_SEEN.discard(v)
+                scan_script(v, "autox" if kind == "auto" else kind, depth + 1)
+            elif k == "raw" and danger_text(RAW):
+                deny("script-file", "this command writes %s from a source it cannot read and runs it, and its text names a kill-by-pattern / kill-all form: refused." % path)
+        if texts:
+            judge("\n".join(texts), path, "autox" if kind == "auto" else kind, depth)
         return
     try:
         size = os.path.getsize(p)
@@ -437,42 +571,57 @@ def scan_script(path, kind, depth):
         return
     if size > MAX_FILE:
         deny("script-file", "the script %s is larger than %d MB and cannot be scanned for kill forms: refused (fail closed). Split it or run a smaller file." % (path, MAX_FILE // (1024 * 1024)))
-    text = raw.decode("utf-8", "ignore")
-    if kind == "auto":
-        first = text.split("\n", 1)[0]
-        kind = "interp" if re.match(r"#!.*\b(python[0-9.]*|node|nodejs|perl|ruby|php|lua|deno|bun)\b", first) else "shell"
-    prev_file = CURRENT_FILE[0]
-    prev_mode = FILE_MODE[0]
-    prev_cwds = list(CWDS)
-    CURRENT_FILE[0] = path
-    try:
-        FILE_MODE[0] = True
-        if kind == "interp":
-            if interp_file_danger(text):
-                deny("script-file", "the script %s names a kill-by-pattern / kill-all form: refused. Kill only PIDs you started: kill <numeric pid>." % path)
-        else:
-            analyse(strip_heredocs(text), depth + 1)
-    finally:
-        CURRENT_FILE[0] = prev_file
-        FILE_MODE[0] = prev_mode
-        CWDS[:] = prev_cwds
+    judge(raw.decode("utf-8", "ignore"), path, kind, depth)
 
-WRITTEN = set()
-
-def track_effects(seg):
-    """cd / pushd change where later relative script paths resolve; cp / mv / ln make a destination that does not exist yet stand for its source"""
+def track_effects(seg, prev=None):
+    """cd / pushd change where later relative script paths resolve; every write, append, copy, tee, dd and install records what a file will hold, so a file that does not exist yet is judged from it"""
+    wts = redirect_write_targets(seg)
     w = strip_wrappers(seg, 99)
-    if not w:
-        return
-    prog, args = base(w[0]), drop_redirects(w[1:])
+    cmdw = drop_redirects(w) if w else []
+    prog = base(cmdw[0]) if cmdw else None
+    args = cmdw[1:]
     if prog in ("cd", "pushd"):
         tgt = [a for a in args if not a.startswith("-")]
         if tgt and "$" not in tgt[0] and "`" not in tgt[0] and tgt[0] != "-":
             CWDS[-1] = resolve(tgt[0])
-    elif prog in ("cp", "mv", "ln"):
-        ops = [a for a in args if not a.startswith("-")]
+    elif prog in ("cp", "mv", "ln", "install"):
+        ops = operands(args, ("-m", "-o", "-g", "-S", "-t", "-T", "--mode", "--owner", "--group"))
         if len(ops) == 2:
-            COPIES[resolve(ops[1])] = resolve(ops[0])
+            add_write(resolve(ops[1]), [("src", resolve(ops[0]))], False)
+    elif prog == "cat":
+        items = [("src", resolve(a)) for a in args if not a.startswith("-")]
+        pay = payload_text(cmdw, seg, None)
+        if pay.strip():
+            items.append(("text", pay))
+        for t, ap in wts:
+            add_write(t, items, ap)
+    elif prog == "tee":
+        srcs = [("src", resolve(x)) for x in redirect_sources(seg)]
+        if not srcs and prev and base(prev[0]) == "cat":
+            srcs = [("src", resolve(x)) for x in prev[1:] if not x.startswith("-")]
+        items = srcs
+        if not items:
+            pay = payload_text(cmdw, seg, prev)
+            if pay.strip():
+                items = [("text", pay)]
+        for x in args:
+            if not x.startswith("-"):
+                add_write(resolve(x), items, "-a" in args)
+    elif prog == "dd":
+        kv = dict(x.split("=", 1) for x in args if "=" in x)
+        if "of" in kv:
+            if "if" in kv:
+                add_write(resolve(kv["of"]), [("src", resolve(kv["if"]))], False)
+            else:
+                pay = payload_text(cmdw, seg, prev)
+                add_write(resolve(kv["of"]), [("text", pay)] if pay.strip() else [("raw", None)], False)
+    elif prog in ("printf", "echo"):
+        pay = payload_text(cmdw, seg, None)
+        for t, ap in wts:
+            add_write(t, [("text", pay)], ap)
+    elif wts:
+        for t, ap in wts:
+            add_write(t, [("raw", None)] if prog else [], ap)
 
 def strip_comments(c):
     """a # that starts a word (outside quotes) is a comment to end of line: its words and backticks are prose, not commands"""
@@ -506,8 +655,6 @@ def analyse(c, depth=0):
         if danger_text(c):
             deny("unparseable-kill", "unparseable command that names pkill/killall/kill-by-pattern: denied (fail closed for kills).")
         return
-    if depth == 0:
-        WRITTEN.update(written_targets(tokens))
     segs, cur = [], []
     for t in tokens:
         if t in SEPS:
@@ -520,14 +667,35 @@ def analyse(c, depth=0):
     if cur: segs.append(cur)
     prev = None
     scope = []
+    groups = []      # payload texts of the echo / printf segments inside each open { .. } or ( .. ) group
+    pending = None   # a just-closed subshell group waiting for a redirect on the next segment
     for seg in segs:
+        if pending is not None:
+            gp, pending = pending, None
+            if seg and re.match(r"[0-9]*>", seg[0]):
+                for t, ap in redirect_write_targets(seg):
+                    add_write(t, [("text", "\n".join(gp))], ap)
+                continue
         if seg == ["("]:
-            scope.append(CWDS[-1]); continue
+            scope.append(CWDS[-1]); groups.append([]); continue
         if seg == [")"]:
             if scope: CWDS[-1] = scope.pop()
+            if groups: pending = groups.pop()
+            continue
+        if seg[0] == "{":
+            groups.append([])
+        if seg[0] == "}":
+            gp = groups.pop() if groups else []
+            for t, ap in redirect_write_targets(seg):
+                add_write(t, [("text", "\n".join(gp))], ap)
+            prev = seg
             continue
         check_segment(seg, depth, prev)
-        track_effects(seg)
+        track_effects(seg, prev)
+        if groups:
+            gw = strip_wrappers(seg, 99)
+            if gw and base(gw[0]) in ("printf", "echo"):
+                groups[-1].append(prog_text(gw))
         prev = seg
 
 analyse(cmd)
