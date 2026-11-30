@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Zone probe (canon M09, trust before ownership): a host enters config only after its zone is in OUR Cloudflare account.
 //   node ops/zone-probe.mjs --brand <brand-config.(ts|json)> (--zones <file> | --cf-token-env <ENV_VAR>) [--key domains] [--grep <dir> ...] [--allow <path-substring> ...]
-//   --zones     fixture/export: ["ebda.app", ...] | {"result":[{"name":"ebda.app"}]} (the Cloudflare /zones response) | {"zones":[...]}
+//   --zones     fixture/export (a zone with a `status` other than "active", e.g. pending, does not count as owned): ["ebda.app", ...] | {"result":[{"name":"ebda.app"}]} (the Cloudflare /zones response) | {"zones":[...]}
 //   --cf-token-env  read the READ-ONLY Cloudflare API token (Zone:Read) from that env var and list /zones (paginated). The token is never printed.
 //   --brand     the brand config; hosts are the string values inside its `domains` block (override with --key); a leading dot (a host SUFFIX) is stripped.
 //   --grep      also fail on a hard-coded host under one of our zones in any source file of <dir> outside --allow (the brand config itself, tests, docs and fixtures are allowed by default):
@@ -17,7 +17,9 @@ const HOST = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/;
 
 /** string literals inside the `{ ... }` that follows `key` (JSON `"domains": {` or TS `domains: {`), brace-matched; leading dots stripped; only valid hostnames */
 export function extractBrandHosts(text, key = 'domains') {
-  const m = new RegExp(`["']?${key}["']?\\s*:\\s*\\{`).exec(text);
+  // the key is escaped (it comes from the command line) and must start at a word boundary: `subdomains: {` is not `domains: {`
+  const esc = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const m = new RegExp(`(?<![A-Za-z0-9_$.-])["']?${esc}["']?\\s*:\\s*\\{`).exec(text);
   if (!m) throw new Error(`no "${key}" block in the brand config`);
   let depth = 1, i = m.index + m[0].length;
   const start = i;
@@ -33,8 +35,10 @@ export function parseZones(json) {
   const v = typeof json === 'string' ? JSON.parse(json) : json;
   const arr = Array.isArray(v) ? v : Array.isArray(v?.result) ? v.result : Array.isArray(v?.zones) ? v.zones : null;
   if (!arr) throw new Error('zones file: expected an array, {result:[...]} or {zones:[...]}');
-  const names = arr.map((z) => (typeof z === 'string' ? z : z?.name)).filter((n) => typeof n === 'string' && n).map((n) => n.toLowerCase().replace(/\.$/, ''));
-  if (names.length === 0) throw new Error('the zone list is EMPTY (refusing to probe against nothing)');
+  // a zone object with a status other than "active" (pending nameserver change, moved, deactivated) is NOT ours yet: trust before ownership
+  const owned = arr.filter((z) => typeof z === 'string' || z?.status === undefined || z.status === 'active');
+  const names = owned.map((z) => (typeof z === 'string' ? z : z?.name)).filter((n) => typeof n === 'string' && n).map((n) => n.toLowerCase().replace(/\.$/, ''));
+  if (names.length === 0) throw new Error('the zone list has no active zones (empty, or all pending/moved): refusing to probe against nothing');
   return [...new Set(names)];
 }
 

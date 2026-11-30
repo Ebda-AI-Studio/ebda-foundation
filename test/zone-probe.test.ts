@@ -31,8 +31,19 @@ describe('zone-probe (canon M09)', () => {
   it('accepts the three zone formats and refuses an empty list', () => {
     expect(parseZones(read('zones-cf.json'))).toEqual(['ebda.app', 'myebda.com']);
     expect(parseZones({ zones: [{ name: 'A.com.' }] })).toEqual(['a.com']);
-    expect(() => parseZones(read('zones-empty.json'))).toThrow(/EMPTY/);
+    expect(() => parseZones(read('zones-empty.json'))).toThrow(/no active zones/);
     expect(() => parseZones('{"x":1}')).toThrow(/expected an array/);
+  });
+  it('a pending (or moved) zone is NOT owned; active and status-less entries are', () => {
+    expect(parseZones({ result: [{ name: 'a.com', status: 'active' }, { name: 'b.com', status: 'pending' }, { name: 'c.com', status: 'moved' }, { name: 'd.com' }] })).toEqual(['a.com', 'd.com']);
+    expect(() => parseZones({ result: [{ name: 'b.com', status: 'pending' }] })).toThrow(/no active zones/);
+    expect(uncovered(['x.b.com', 'a.com'], parseZones({ result: [{ name: 'a.com', status: 'active' }, { name: 'b.com', status: 'pending' }] }))).toEqual(['x.b.com']);
+  });
+  it('regression: `subdomains: {` / `xdomains: {` is not read as the `domains` block, and a regex-special key is escaped', () => {
+    const only = "export const X = { subdomains: { a: 'evil.example.com' } };";
+    expect(() => extractBrandHosts(only)).toThrow(/no "domains" block/);
+    expect(extractBrandHosts("{ subdomains: { a: 'evil.example.com' }, domains: { m: 'ebda.app' } }")).toEqual(['ebda.app']);
+    expect(() => extractBrandHosts("domains: { m: 'ebda.app' }", '(.*')).not.toThrow(/Invalid regular expression/);
   });
   it('flags every brand host whose zone is missing', () => {
     expect(uncovered(extractBrandHosts(read('brand-bad.ts')), zones)).toEqual(['ebda.store', 'ebdaaistudio.org']);
