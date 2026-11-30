@@ -1,0 +1,1 @@
+- GATE-REVIEW-SEP (ops/merge-gate.sh, os/ops/merge-gate.sh, os/tests/merge-gate-canon.test.sh): the merge gate refuses when the review artifact session equals the head commit Claude-Session trailer, and requires the needs-ahmad label on money/auth/migration paths (canon D05-002)
