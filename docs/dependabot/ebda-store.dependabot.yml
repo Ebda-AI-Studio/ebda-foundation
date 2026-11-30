@@ -1,0 +1,32 @@
+# TEMPLATE for ebda-store: copy to .github/dependabot.yml in that repo (do not edit it here). The repo's npm workspaces (apps/*, packages/*) were
+# NOT covered before (github-actions only, canon D07-014); globs in `directories` are supported by Dependabot. Verify the paths against the tree.
+# Patch/minor updates arrive as ONE grouped weekly PR; majors are ignored here and done by hand. Updates merge through ops/merge-gate.sh like any PR.
+version: 2
+updates:
+  - package-ecosystem: 'github-actions'
+    directory: '/'
+    schedule:
+      interval: 'weekly'
+    groups:
+      actions:
+        patterns: ['*']
+  - package-ecosystem: 'npm'
+    directories:
+      - '/'
+      - '/apps/*'
+      - '/packages/*'
+    schedule:
+      interval: 'weekly'
+    open-pull-requests-limit: 3
+    groups:
+      npm-minor-patch:
+        update-types: ['minor', 'patch']
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+  - package-ecosystem: 'docker'
+    directories:
+      - '/'
+      - '/apps/api'
+    schedule:
+      interval: 'weekly'
