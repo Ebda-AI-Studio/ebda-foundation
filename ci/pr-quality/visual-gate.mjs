@@ -3,7 +3,7 @@
 // A PR whose changed files match `paths` (minus `exclude`) in visual-paths.json needs, in the PR body:
 //   Direction: <id>                 the approved direction id (e.g. D-GOLD-2), not a placeholder
 //   Side-by-side: <https://...>     link to the side-by-side sheet vs the references
-// CLI: node visual-gate.mjs [--config <visual-paths.json>]; env PR_BODY, CHANGED_FILES (newline list).
+// CLI: node visual-gate.mjs [--config <visual-paths.json>] [--directions <directions.json: {"ids":[...]}>]  (with --directions the id must be in the list; without it the id is only format-checked); env PR_BODY, CHANGED_FILES (newline list).
 // Exit 1 + one line per problem. An unreadable/invalid config FAILS (unknown is not pass: a guard that silently loads no paths passes everything).
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -40,15 +40,22 @@ export function visualFiles(files, { paths, exclude = [] }) {
   return files.filter((f) => inc.some((r) => r.test(f)) && !exc.some((r) => r.test(f)));
 }
 
-const prose = (b) => b.replace(/```[\s\S]*?```/g, '').replace(/<!--[\s\S]*?-->/g, '');
+// strip fenced code and HTML comments until stable (a single pass leaves `<!<!-- -->--` behind); an unterminated `<!--` hides the rest of the body
+const prose = (b) => {
+  let prev;
+  let out = b;
+  do { prev = out; out = out.replace(/```[\s\S]*?```/g, '').replace(/<!--[\s\S]*?-->/g, '').replace(/<!--[\s\S]*$/, ''); } while (out !== prev);
+  return out;
+};
 
-export function checkVisualPr({ body = '', files = [], config }) {
+export function checkVisualPr({ body = '', files = [], config, directions = null }) {
   const hit = visualFiles(files, config);
   if (hit.length === 0) return [];
   const problems = [];
   const b = prose(body);
   const d = /^\s*(?:[-*]\s*)?Direction:\s*(\S.*?)\s*$/im.exec(b);
   if (!d || PLACEHOLDER.test(d[1])) problems.push(`visual PR (${hit.slice(0, 3).join(', ')}${hit.length > 3 ? ', ...' : ''}): missing "Direction: <approved direction id>" in the PR body`);
+  else if (directions && !directions.includes(d[1].trim())) problems.push(`visual PR: Direction "${d[1].trim()}" is not in the approved list (${directions.join(', ') || 'empty'})`);
   const s = /^\s*(?:[-*]\s*)?Side-by-side:\s*<?(https:\/\/[^\s>]+)>?\s*$/im.exec(b);
   if (!s) problems.push('visual PR: missing "Side-by-side: https://<link to the side-by-side sheet vs the references>" in the PR body');
   return problems;
@@ -59,8 +66,17 @@ function main() {
   const cfgPath = i > 0 ? process.argv[i + 1] : new URL('./visual-paths.json', import.meta.url).pathname;
   let config;
   try { config = loadConfig(cfgPath); } catch (e) { console.error(`visual-gate: cannot load ${cfgPath}: ${e.message}`); process.exit(1); }
+  let directions = null;
+  const di = process.argv.indexOf('--directions');
+  if (di > 0) {
+    try {
+      const j = JSON.parse(readFileSync(process.argv[di + 1], 'utf8'));
+      if (!Array.isArray(j.ids) || !j.ids.every((x) => typeof x === 'string')) throw new Error('"ids" must be a string array');
+      directions = j.ids;
+    } catch (e) { console.error(`visual-gate: cannot load ${process.argv[di + 1]}: ${e.message}`); process.exit(1); }
+  }
   const files = (process.env.CHANGED_FILES ?? '').split('\n').map((x) => x.trim()).filter(Boolean);
-  const problems = checkVisualPr({ body: process.env.PR_BODY ?? '', files, config });
+  const problems = checkVisualPr({ body: process.env.PR_BODY ?? '', files, config, directions });
   if (problems.length) { for (const p of problems) console.error(`visual-gate: ${p}`); process.exit(1); }
   console.log('visual-gate: ok');
 }

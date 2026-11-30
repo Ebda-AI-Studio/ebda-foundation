@@ -65,9 +65,12 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
-          CHANGED_FILES="$(gh pr diff "$PR" --name-only)"
+          # filename AND previous_filename: a file renamed OUT of a visual path still counts (gh pr diff --name-only shows only the new name)
+          CHANGED_FILES="$(gh api "repos/${{ github.repository }}/pulls/$PR/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)')"
           export CHANGED_FILES
-          node .github/pr-quality/visual-gate.mjs --config .github/pr-quality/visual-paths.json
+          DIRS=()
+          if [ -f .github/pr-quality/directions.json ]; then DIRS=(--directions .github/pr-quality/directions.json); fi
+          node .github/pr-quality/visual-gate.mjs --config .github/pr-quality/visual-paths.json ${DIRS[@]+"${DIRS[@]}"}
 
   slop-baselines:
     name: Slop baselines

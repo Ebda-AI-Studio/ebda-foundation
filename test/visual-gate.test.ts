@@ -47,7 +47,32 @@ describe('visual-gate (canon M06)', () => {
       expect(run({ PR_BODY: GOOD, CHANGED_FILES: 'ops/x.sh' }, ['--config', join(d, 'empty.json')]).status).toBe(1);
     } finally { rmSync(d, { recursive: true, force: true }); }
   });
-  it('the workflow runs the gate as a pr-quality job', () => {
-    expect(readFileSync('.github/workflows/pr-quality.yml', 'utf8')).toMatch(/visual-gate\.mjs/);
+  it('comments are stripped until stable: a nested/unterminated comment cannot smuggle a Direction (CodeQL incomplete sanitization)', () => {
+    const f = ['a.css'];
+    expect(checkVisualPr({ body: '<!<!-- x -->-- Direction: D1 -->\nSide-by-side: https://a.b/c', files: f, config }).join()).toMatch(/Direction/);
+    expect(checkVisualPr({ body: '<!-- never closed\nDirection: D1\nSide-by-side: https://a.b/c', files: f, config }).length).toBe(2);
+  });
+  it('with an approved-ids list the id must be in it; without one it is format-checked only', () => {
+    const body = 'Direction: D-NEW\nSide-by-side: https://a.b/c';
+    expect(checkVisualPr({ body, files: ['a.css'], config })).toEqual([]);
+    expect(checkVisualPr({ body, files: ['a.css'], config, directions: ['D-GOLD-2'] }).join()).toMatch(/not in the approved list/);
+    expect(checkVisualPr({ body, files: ['a.css'], config, directions: ['D-NEW'] })).toEqual([]);
+  });
+  it('CLI --directions: listed id passes, unlisted fails, unreadable list fails', () => {
+    const d = mkdtempSync(join(tmpdir(), 'vg-'));
+    const run = (ids: string, body: string) => { writeFileSync(join(d, 'd.json'), ids); return spawnSync('node', ['ci/pr-quality/visual-gate.mjs', '--directions', join(d, 'd.json')], { env: { ...process.env, PR_BODY: body, CHANGED_FILES: 'apps/marketing/a.tsx' }, encoding: 'utf8' }).status; };
+    try {
+      expect(run('{"ids":["D1"]}', 'Direction: D1\nSide-by-side: https://a.b/c')).toBe(0);
+      expect(run('{"ids":["D2"]}', 'Direction: D1\nSide-by-side: https://a.b/c')).toBe(1);
+      expect(run('{ nope', 'Direction: D1\nSide-by-side: https://a.b/c')).toBe(1);
+    } finally { rmSync(d, { recursive: true, force: true }); }
+  });
+  it('the workflow runs the gate, lists renames (previous_filename) and re-runs on edited', () => {
+    const wf = readFileSync('.github/workflows/pr-quality.yml', 'utf8');
+    expect(wf).toMatch(/visual-gate\.mjs/);
+    expect(wf).toMatch(/previous_filename/);
+    // the product trigger is documented in the workflow header and the README; both must name `edited` or a body fix never re-runs the check
+    expect(wf).toMatch(/types \[opened, synchronize, reopened, edited, ready_for_review\]/);
+    expect(readFileSync('ci/pr-quality/README.md', 'utf8')).toMatch(/types `\[opened, synchronize, reopened, edited, ready_for_review\]`/);
   });
 });
