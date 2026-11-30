@@ -54,7 +54,7 @@ describe('headers-live per host class', () => {
     for (const cls of ['slug-host']) for (const u of ALL(cls).filter((x: string) => x !== 'fonts')) {
       const csp = goodCsp(ALL(cls).filter((x: string) => x !== u));
       const r = await run(cls, hdrs({ 'content-security-policy': csp }, cls));
-      const bad = r.find((x) => x.name === 'third parties not blocked');
+      const bad = r.find((x: { name: string }) => x.name === 'third parties not blocked');
       expect(bad?.ok, u).toBe(false);
       expect(bad?.detail, u).toContain(`${u}:`);
     }
