@@ -3,6 +3,6 @@
   "private": true,
   "description": "Pins the Claude Code CLI for the hands image by version AND integrity (package-lock.json, installed with npm ci).",
   "dependencies": {
-    "@anthropic-ai/claude-code": "2.1.309"
+    "@anthropic-ai/claude-code": "2.1.332"
   }
 }
