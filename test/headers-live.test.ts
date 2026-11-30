@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain .mjs without types
-import { admits, checkCronSchedules, checkHeaders, parseCsp, strictCspProblems, thirdPartyProblems } from '../ops/headers-live.mjs';
+import { admits, checkCronSchedules, checkHeaders, externalSourceProblems, isFirstPartySource, parseCsp, strictCspProblems, thirdPartyProblems } from '../ops/headers-live.mjs';
 
 const policy = JSON.parse(readFileSync(resolve(__dirname, '../ops/headers-live.policy.json'), 'utf8'));
 const ALL = (cls: string) => policy.classes[cls].uses as string[];
@@ -108,7 +108,7 @@ describe('headers-live per host class', () => {
 
 describe('policy file', () => {
   it('lists every third party the canon names and every class uses only listed ones', () => {
-    for (const n of ['posthog', 'meta-pixel', 'sentry', 'cloudflare-insights', 'fonts', 'maps', 'viewer-3d', 'payments']) expect(policy.thirdParties[n], n).toBeTruthy();
+    for (const n of ['posthog', 'meta-pixel', 'sentry', 'cloudflare-insights', 'fonts', 'maps', 'viewer-3d', 'payments-embed']) expect(policy.thirdParties[n], n).toBeTruthy();
     for (const c of Object.values(policy.classes) as Array<{ uses: string[] }>) for (const u of c.uses) expect(policy.thirdParties[u], u).toBeTruthy();
     for (const c of ['slug-host', 'custom-domain', 'myebda', 'admin', 'accounts']) expect(policy.classes[c].csp).toBe('enforced');
   });
@@ -138,10 +138,58 @@ describe('review round: real third parties must not fail', () => {
     expect(thirdPartyProblems([parseCsp("default-src 'none'; connect-src https://evil.example")], ['sentry'], tp)).toHaveLength(1);
     expect(admits(['https://notsentry.io'], 'https://*.sentry.io')).toBe(false);
   });
-  it('payments: a store with ONE gateway passes, a store with none fails', () => {
+  it('payments-embed: a page that embeds ONE gateway frame passes, one with none fails', () => {
     for (const host of ['https://accept.paymob.com', 'https://checkout.kashier.io', 'https://www.atfawry.com'])
-      expect(thirdPartyProblems([parseCsp(`default-src 'self'; frame-src ${host}; form-action 'self' ${host}`)], ['payments'], tp), host).toEqual([]);
-    expect(thirdPartyProblems([parseCsp("default-src 'self'; frame-src 'self'")], ['payments'], tp)[0]).toMatch(/payments: frame-src blocks/);
+      expect(thirdPartyProblems([parseCsp(`default-src 'self'; frame-src ${host}; form-action 'self' ${host}`)], ['payments-embed'], tp), host).toEqual([]);
+    expect(thirdPartyProblems([parseCsp("default-src 'self'; frame-src 'self'")], ['payments-embed'], tp)[0]).toMatch(/payments-embed: frame-src blocks/);
+  });
+  it('no storefront class claims a payment frame (the Store checkout redirects top-level): the live ameliaaurum CSP, frame-src without any gateway, passes', async () => {
+    for (const cls of ['slug-host', 'custom-domain', 'myebda']) expect(policy.classes[cls].uses, cls).not.toContain('payments-embed');
+    const live = "default-src 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; script-src 'self' 'nonce-LIVE' 'strict-dynamic' 'wasm-unsafe-eval' https://www.googletagmanager.com https://www.googleadservices.com https://googleads.g.doubleclick.net https://connect.facebook.net https://analytics.tiktok.com https://sc-static.net https://static.ads-twitter.com https://s.pinimg.com https://cdn.onesignal.com https://*.onesignal.com https://eu-assets.i.posthog.com https://eu.i.posthog.com https://static.cloudflareinsights.com; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.onesignal.com https://onesignal.com https://*.onesignal.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: https: blob:; media-src 'self' https://*.r2.dev https://media.ebda.app blob:; connect-src 'self' blob: https://api.ebda.app https://media.ebda.app https://*.google-analytics.com https://www.googleadservices.com https://googleads.g.doubleclick.net https://www.google.com https://www.facebook.com https://connect.facebook.net https://analytics.tiktok.com wss://api.ebda.app https://fonts.googleapis.com https://fonts.gstatic.com https://*.onesignal.com wss://*.onesignal.com https://ebda.app https://eu.i.posthog.com https://eu-assets.i.posthog.com https://*.ingest.de.sentry.io https://*.ingest.us.sentry.io https://*.ingest.sentry.io https://cloudflareinsights.com; worker-src 'self' blob:; frame-src https://www.facebook.com https://td.doubleclick.net https://www.google.com https://maps.google.com https://google.com; frame-ancestors 'self' https://store.ebda.app"; // GET https://ameliaaurum.ebda.app/ after redirects, 2026-11-30 (nonce replaced)
+    expect(failed(await run('slug-host', hdrs({ 'content-security-policy': live }, 'slug-host')))).not.toContain('third parties not blocked');
+  });
+  it('accounts is firstPartyOnly: the live accounts CSP passes, an external script or connect host in it fails', async () => {
+    expect(policy.classes.accounts.firstPartyOnly).toBe(true);
+    expect(policy.classes.accounts.uses).toEqual([]);
+    const live = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src https://ebda.app; form-action 'none'; base-uri 'none'; frame-ancestors 'none'";
+    const ok = await run('accounts', hdrs({ 'content-security-policy': live }, 'accounts'));
+    expect(failed(ok)).toEqual([]);
+    expect(ok.find((x: { name: string }) => x.name === 'third parties not blocked')!.detail).toMatch(/first-party only/);
+    const bad = await run('accounts', hdrs({ 'content-security-policy': live.replace("connect-src 'self'", "connect-src 'self' https://us.i.posthog.com").replace("script-src 'self'", "script-src 'self' https://evil.example") }, 'accounts'));
+    expect(failed(bad)).toContain('third parties not blocked');
+    expect(bad.find((x: { name: string }) => x.name === 'third parties not blocked')!.detail).toMatch(/script-src: https:\/\/evil\.example/);
+    expect(externalSourceProblems([parseCsp("default-src 'none'; img-src https://ebda.app; script-src 'self'")])).toEqual([]);
+  });
+  describe('firstPartyOnly resolves every directive through its fallback and checks all third-party-bearing ones', () => {
+    const ext = (csp: string) => externalSourceProblems([parseCsp(csp)]);
+    const BASE = "object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+    it('the live accounts CSP is clean (first-party ebda.app hosts, the accounts host itself included)', () => {
+      expect(ext(`default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src https://ebda.app; form-action 'none'; ${BASE}`)).toEqual([]);
+      expect(ext(`default-src 'self'; img-src https://ebda.app https://accounts.ebda.app data: blob:; ${BASE}`)).toEqual([]);
+    });
+    it('(1) an external default-src is caught under every directive that falls back to it', () => {
+      for (const d of ['https://cdn.x.com', '*', "'self' https://*.ebda.app", 'https:'])
+        expect(ext(`default-src ${d}; ${BASE}`).join('|'), d).toMatch(/script-src-elem|connect-src/);
+      const r = ext(`default-src https://cdn.x.com; ${BASE}`).join('|');
+      for (const dir of ['script-src', 'connect-src', 'font-src', 'frame-src', 'img-src', 'style-src', 'worker-src', 'manifest-src', 'child-src']) expect(r, dir).toContain(`in ${dir}:`);
+      expect(ext("default-src 'none'; script-src 'self'")).toEqual([]);
+    });
+    it('(2) bare wss:/ws:, localhost:3000, an IP and a bare scheme in connect-src fail', () => {
+      for (const src of ['wss:', 'ws:', 'localhost:3000', 'http://localhost:3000', '127.0.0.1:8787', 'https:'])
+        expect(ext(`default-src 'none'; connect-src 'self' ${src}`).join('|'), src).toContain('in connect-src:');
+    });
+    it('(3) img-src, style-src, worker-src, manifest-src and form-action are checked', () => {
+      for (const d of ['img-src', 'style-src', 'worker-src', 'manifest-src', 'form-action'])
+        expect(ext(`default-src 'none'; ${d} 'self' https://evil.example`).join('|'), d).toContain(`in ${d}: https://evil.example`);
+    });
+    it('(3) first-party: explicit ebda.app hosts, never a wildcard or a lookalike', () => {
+      for (const ok of ['https://ebda.app', 'https://accounts.ebda.app', "'self'", 'data:', "'nonce-abc'", "'strict-dynamic'"]) expect(isFirstPartySource(ok), ok).toBe(true);
+      for (const bad of ['https://*.ebda.app', '*', 'https:', 'wss:', 'https://ebda.app.evil.com', 'https://notebda.app', 'https://a.b.ebda.app.evil.io', 'localhost:3000']) expect(isFirstPartySource(bad), bad).toBe(false);
+    });
+    it('(4) frame-src and child-src each have their own negative case', () => {
+      expect(ext("default-src 'none'; frame-src https://www.youtube.com").join('|')).toContain('in frame-src: https://www.youtube.com');
+      expect(ext("default-src 'none'; child-src https://www.youtube.com").join('|')).toContain('in child-src: https://www.youtube.com');
+    });
   });
   it('a path-restricted Meta Pixel source (https://www.facebook.com/tr) counts as the origin', () => {
     expect(thirdPartyProblems([parseCsp("default-src 'none'; script-src https://connect.facebook.net; connect-src https://www.facebook.com/tr https://connect.facebook.net; img-src https://www.facebook.com/tr")], ['meta-pixel'], tp)).toEqual([]);
