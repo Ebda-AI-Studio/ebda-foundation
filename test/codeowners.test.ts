@@ -9,7 +9,7 @@ function rules(text: string) {
     .map((l) => l.trim())
     .filter((l) => l && !l.startsWith('#'))
     .map((l) => {
-      const [pattern, ...owners] = l.split(/\s+/);
+      const [pattern = '', ...owners] = l.split(/\s+/);
       return { pattern, owners, re: toRegex(pattern) };
     });
 }
@@ -19,7 +19,7 @@ function toRegex(pat: string): RegExp {
   const body = pat.replace(/^\//, '').replace(/\/$/, '');
   let re = '';
   for (let i = 0; i < body.length; i++) {
-    const c = body[i];
+    const c = body[i] ?? '';
     if (c === '*' && body[i + 1] === '*') {
       if (body[i + 2] === '/') { re += '(?:.*/)?'; i += 2; } else { re += '.*'; i += 1; }
     } else if (c === '*') re += '[^/]*';
