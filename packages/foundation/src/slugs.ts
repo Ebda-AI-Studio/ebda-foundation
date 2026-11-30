@@ -100,3 +100,28 @@ export function slugify(text: string, opts: SlugifyOptions = {}): string {
 export function slugifyWithFallback(text: string, prefix = 'item', opts: SlugifyOptions = {}): string {
   return slugify(text, opts) || `${prefix}-${Date.now().toString(36)}`;
 }
+
+/** Arabic letter -> Latin (UIUX F7). Egyptian reading: ج g, ق q. ء ئ ؤ are dropped; every alef form is `a`. Digits and punctuation are not mapped (slugify drops them). */
+const AR_LATIN: Readonly<Record<string, string>> = {
+  ا: 'a', أ: 'a', إ: 'a', آ: 'a', ٱ: 'a', ب: 'b', ت: 't', ث: 'th', ج: 'g', ح: 'h', خ: 'kh', د: 'd', ذ: 'z', ر: 'r', ز: 'z', س: 's', ش: 'sh', ص: 's', ض: 'd',
+  ط: 't', ظ: 'z', ع: 'a', غ: 'gh', ف: 'f', ق: 'q', ك: 'k', ل: 'l', م: 'm', ن: 'n', ه: 'h', و: 'w', ي: 'y', ة: 'a', ى: 'a', ء: '', ئ: '', ؤ: '',
+};
+
+/** Arabic text to Latin letters: diacritics and tatweel removed, «ال» + letter keeps `al` (the map already yields it), anything else passes through. */
+export function transliterateArabic(text: string): string {
+  const clean = (text ?? '').replace(/[ً-ٰٟـ]/g, '');
+  let out = '';
+  for (const ch of clean) out += AR_LATIN[ch] ?? ch;
+  return out;
+}
+
+/**
+ * Up to 3 store-address suggestions for a store name: base, base-eg, base-store (UIUX F7). `[]` when the base is shorter than 3 characters
+ * (the field stays empty with its hint). Format only: reserved and taken checks stay with the product.
+ */
+export function suggestStoreSlugs(name: string): string[] {
+  const base = slugify(transliterateArabic(name), { ascii: true, max: SLUG_MAX_LENGTH });
+  if (base.length < SLUG_MIN_LENGTH) return [];
+  const withSuffix = (s: string) => slugify(`${base.slice(0, SLUG_MAX_LENGTH - s.length - 1)}-${s}`, { ascii: true });
+  return [base, withSuffix('eg'), withSuffix('store')];
+}

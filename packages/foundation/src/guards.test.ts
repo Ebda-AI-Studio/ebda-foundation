@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { countRule, navIssues } from './guards';
+import { baselineViolations, countRule, iconGlyphIssues, navIssues } from './guards';
 
 describe('design guard rules', () => {
   it('G1 raw palette', () => {
@@ -30,5 +30,27 @@ describe('design guard rules', () => {
     const good = '<Link data-ui="nav" className={navItemClasses({ kind: "rail", active })} />';
     expect(navIssues('a.tsx', bad, ['navItemClasses'])).toEqual(['a.tsx:1']);
     expect(navIssues('a.tsx', good, ['navItemClasses'])).toEqual([]);
+  });
+});
+
+describe('G7 icon glyphs (UIUX F1)', () => {
+  const glyphs = ['↑', '↓', '◉', '◌', '⧉', '✕', '⋮', '▼', '◀', '▶', '↶', '↷'];
+  it('flags every banned glyph in JSX text and in a string child, with its line', () => {
+    for (const g of glyphs) {
+      expect(iconGlyphIssues('a.tsx', `const x = (\n<button>${g}</button>\n);`), g).toEqual(['a.tsx:2']);
+      expect(iconGlyphIssues('a.tsx', `<span>{'${g}'}</span>`), g).toEqual(['a.tsx:1']);
+    }
+  });
+  it('lets lucide icons, prose, comments, attribute strings and data strings through', () => {
+    expect(iconGlyphIssues('a.tsx', '<button><ArrowUp size={16} /></button>')).toEqual([]);
+    expect(iconGlyphIssues('a.tsx', '// ↑ up\n/* ✕ */\n<b>ok</b>')).toEqual([]);
+    expect(iconGlyphIssues('a.tsx', '<b title="↑">x</b>')).toEqual([]);
+    expect(iconGlyphIssues('a.ts', 'const arrow = "↑";')).toEqual([]);
+    expect(iconGlyphIssues('a.tsx', '<p>Orders → shipped</p>')).toEqual([]);
+  });
+  it('a baseline may only shrink: growth and a new file are violations', () => {
+    expect(baselineViolations({ 'a.tsx': 2 }, { 'a.tsx': 3 })).toEqual([]);
+    expect(baselineViolations({ 'a.tsx': 4 }, { 'a.tsx': 3 })).toEqual(['a.tsx: 4 > 3']);
+    expect(baselineViolations({ 'b.tsx': 1 }, {})).toEqual(['b.tsx: 1 > 0']);
   });
 });

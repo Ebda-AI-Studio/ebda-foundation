@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { RESERVED_SLUGS, isDemoShowroomSlug, isReservedSlug, slugFormatError, slugify, slugifyWithFallback } from './slugs';
+import { RESERVED_SLUGS, isDemoShowroomSlug, isReservedSlug, slugFormatError, slugify, slugifyWithFallback, suggestStoreSlugs, transliterateArabic } from './slugs';
 
 const v = JSON.parse(readFileSync(new URL('../../../vectors/slugs.json', import.meta.url), 'utf8'));
 
@@ -27,5 +27,18 @@ describe('slugify (one slugifier, standard docs/standard/slugs.md)', () => {
   });
   it('fallback never empty', () => {
     expect(slugifyWithFallback('مقال', 'post', { ascii: true })).toMatch(/^post-[a-z0-9]+$/);
+  });
+});
+
+describe('transliterateArabic + suggestStoreSlugs (UIUX F7)', () => {
+  it('transliteration vectors', () => {
+    for (const c of v.transliterate) expect(transliterateArabic(c.in), c.in).toBe(c.out);
+  });
+  it('suggestion vectors; every suggestion is a well-formed slug', () => {
+    for (const c of v.suggest) {
+      const got = suggestStoreSlugs(c.in);
+      expect(got, c.in).toEqual(c.out);
+      for (const s of got) expect(slugFormatError(s), s).toBeNull();
+    }
   });
 });

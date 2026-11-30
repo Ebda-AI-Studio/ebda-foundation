@@ -9,6 +9,7 @@
  *   G4  the bare `rounded` class (4px): control, surface or pill radius only
  *   G5  letter-spacing (`tracking-*` other than tracking-normal): it breaks Arabic letter joining
  *   G6  a `data-ui="nav"` item that does not take its classes from the product's nav-class function (`navIssues`)
+ *   G7  a text-glyph icon (↑ ↓ ◉ ◌ ⧉ ✕ ⋮ ▼ ◀ ▶ ↶ ↷) in JSX text: icons are lucide components (`iconGlyphIssues`, UIUX F1)
  */
 const PALETTE = 'gray|slate|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose';
 
@@ -75,4 +76,25 @@ export function navIssues(file: string, src: string, navFns: readonly string[]):
     if (!call.test(classAttr(tag))) out.push(`${file}:${src.slice(0, m.index).split('\n').length}`);
   }
   return out;
+}
+
+/** G7: the characters that must be a lucide icon, never JSX text (UIUX F1). */
+export const ICON_GLYPHS = '\u2191\u2193\u25C9\u25CC\u29C9\u2715\u22EE\u25BC\u25C0\u25B6\u21B6\u21B7';
+
+/** G7: `file:line` of every JSX text node (or `{'...'}` string child) holding one of `ICON_GLYPHS`. Comments are ignored. */
+export function iconGlyphIssues(file: string, src: string): string[] {
+  const code = stripComments(src);
+  const out: string[] = [];
+  const has = new RegExp(`[${ICON_GLYPHS}]`);
+  const text = />([^<>{}]*)(?=<)|>\s*\{\s*(['"`])([^'"`]*)\2\s*\}/g;
+  let m: RegExpExecArray | null;
+  while ((m = text.exec(code))) {
+    if (has.test(m[1] ?? m[3] ?? '')) out.push(`${file}:${code.slice(0, m.index).split('\n').length}`);
+  }
+  return out;
+}
+
+/** The files whose current count is above their baseline, or absent from it: a baseline may only shrink, never grow or gain a file. */
+export function baselineViolations(current: Readonly<Record<string, number>>, baseline: Readonly<Record<string, number>>): string[] {
+  return Object.entries(current).filter(([f, n]) => n > (baseline[f] ?? 0)).map(([f, n]) => `${f}: ${n} > ${baseline[f] ?? 0}`);
 }

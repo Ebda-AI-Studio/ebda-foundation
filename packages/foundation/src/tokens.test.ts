@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { EBDA } from './brand';
-import { CONTROL, FONT, MOTION, RADIUS, ROLES, TOKENS, TYPE, fontFaceCss, isOrange } from './tokens';
+import { CONTROL, FONT, INFO, MOTION, RADIUS, ROLES, TOKENS, TYPE, fontFaceCss, hueSat, isOrange } from './tokens';
 
 const css = readFileSync(new URL('./tokens.css', import.meta.url), 'utf8');
 const cssVar = (name: string) => new RegExp(`--ebda-${name}:\\s*(#[0-9A-Fa-f]{6})`).exec(css)?.[1];
@@ -68,6 +68,25 @@ describe('tokens', () => {
     expect(ratio(ROLES.night.muted, ROLES.night.surface)).toBeGreaterThanOrEqual(4.5);
     expect(ratio(ROLES.cream.ink, ROLES.cream.ground)).toBeGreaterThanOrEqual(4.5);
     expect(ratio(ROLES.cream.muted, ROLES.cream.ground)).toBeGreaterThanOrEqual(4.5);
+  });
+  it('UIUX F2: info is steel; tokens.css equals INFO; ink on the 10% tint passes 4.5:1 light and dark', () => {
+    const v = (n: string) => new RegExp(`--ebda-${n}:\\s*(#[0-9A-Fa-f]{6})`).exec(css)?.[1];
+    expect(v('info')).toBe(INFO.solid);
+    expect(v('info-ink')).toBe(INFO.ink);
+    expect(v('info-dark')).toBe(INFO.dark.solid);
+    expect(v('info-ink-dark')).toBe(INFO.dark.ink);
+    expect(css).toContain(`--ebda-info-tint: color-mix(in srgb, var(--ebda-info) ${INFO.tintAlpha * 100}%, transparent);`);
+    const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+    const over = (solid: string, ground: string) => rgb(solid).map((c, i) => Math.round(c * INFO.tintAlpha + rgb(ground)[i]! * (1 - INFO.tintAlpha)));
+    const lum = (c: number[]) => { const l = c.map((x) => x / 255).map((x) => (x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)); return 0.2126 * l[0]! + 0.7152 * l[1]! + 0.0722 * l[2]!; };
+    const ratio = (a: number[], b: number[]) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x! + 0.05) / (y! + 0.05); };
+    expect(ratio(rgb(INFO.ink), over(INFO.solid, TOKENS.cream))).toBeGreaterThanOrEqual(7.7); // measured 7.76
+    expect(ratio(rgb(INFO.ink), over(INFO.solid, '#FFFFFF'))).toBeGreaterThanOrEqual(4.5); // measured 8.20
+    expect(ratio(rgb(INFO.dark.ink), over(INFO.dark.solid, TOKENS.night))).toBeGreaterThanOrEqual(4.5); // measured 11.12
+    for (const h of [INFO.solid, INFO.ink, INFO.dark.solid, INFO.dark.ink]) {
+      const { hue, sat } = hueSat(h);
+      expect(hue >= 190 && hue <= 230 && sat < 0.3, h).toBe(true); // steel: desaturated blue-grey, nowhere near a saturated blue
+    }
   });
   it('the font stack leads with Plex and fontFaceCss is one block for 400/500/600', () => {
     expect(FONT.stack.startsWith('"IBM Plex Sans Arabic", "IBM Plex Sans"')).toBe(true);
