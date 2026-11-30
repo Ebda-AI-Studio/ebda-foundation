@@ -41,3 +41,13 @@ describe('G8 copy glossary (UIUX F4)', () => {
     for (const c of code) expect(never.has(c), `code only: ${c}`).toBe(true);
   });
 });
+
+describe('glossary matching is linear (CodeQL js/polynomial-redos)', () => {
+  it('100k adversarial characters finish under 100 ms', () => {
+    for (const bad of ['و'.repeat(100_000), 'ال'.repeat(50_000), ' '.repeat(100_000), 'رابط'.repeat(25_000)]) {
+      const t = performance.now();
+      glossaryIssues('a', { login: { x: bad } });
+      expect(performance.now() - t).toBeLessThan(100);
+    }
+  });
+});
