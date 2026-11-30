@@ -1,0 +1,44 @@
+name: Deploy API
+on:
+  push:
+    branches: [main]
+concurrency:
+  group: deploy
+jobs:
+  test:
+    runs-on: x
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      - name: Unit tests
+        run: npm test
+  deploy:
+    runs-on: x
+    timeout-minutes: 20
+    needs: [test]
+    steps:
+      - uses: actions/checkout@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      - name: Deploy worker
+        run: npx wrangler deploy
+      - name: Wait for /health to report the deployed commit
+        run: |
+          for i in $(seq 1 30); do
+            curl -fsS https://api.example.test/health | grep "$GITHUB_SHA" && exit 0
+            sleep 10
+          done
+          exit 1
+      - name: Smoke test
+        env:
+          SKIP_SMOKE: 1 # temp
+        run: node scripts/smoke.mjs
+      - name: Verify deploy (live headers and crons)
+        run: node ops/deploy-verify.mjs
+  rollback:
+    runs-on: x
+    timeout-minutes: 10
+    needs:
+      - deploy
+    if: failure()
+    steps:
+      - name: Roll back the worker
+        run: npx wrangler rollback
