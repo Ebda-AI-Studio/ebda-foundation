@@ -1,0 +1,1 @@
+- UIUX-F3-F4-F5 (design/{components.md,DESIGN.md,copy-glossary.md}, packages/foundation/src/glossary.ts): `AuthShell` spec, copy glossary (auth + onboarding vocabulary, ar + en), guard G8 `glossaryIssues` (banned variants over `messages/*.json`), cookie bar rule (reserves height, never on auth/onboarding routes).
