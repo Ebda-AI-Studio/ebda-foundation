@@ -92,7 +92,12 @@ post_hooks() {   # $1 = worktree, $2 = body exit code. Returns the final exit co
       (cd "$wt" && node_modules/.bin/husky .husky >/dev/null 2>&1) && log "husky hooks re-armed in $wt" || log "WARN: husky re-arm failed in $wt"
       hp_after="$(git_clean -C "$wt" config --local --get core.hooksPath 2>/dev/null || true)"
       if [ "$hp_after" != "$hp_before" ]; then   # husky writes the SHARED config: restore + fail
-        git_clean -C "$wt" config --local core.hooksPath "$hp_before"; log "ERROR: husky changed core.hooksPath ('$hp_before' -> '$hp_after'); restored"; return 1
+        if git_clean -C "$wt" config --local core.hooksPath "$hp_before"; then
+          log "ERROR: husky changed core.hooksPath ('$hp_before' -> '$hp_after'); restored"
+        else
+          log "ERROR: restore of core.hooksPath FAILED (wanted $hp_before; husky left '$hp_after')"
+        fi
+        return 1
       fi
     fi
     if ! "$chk" "$wt" >/dev/null 2>&1; then
