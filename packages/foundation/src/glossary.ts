@@ -1,7 +1,7 @@
 /**
  * Copy glossary guard G8 (UIUX F4, design/copy-glossary.md): the "Never" variants of the auth + onboarding vocabulary.
  * A product's test calls `glossaryIssues(file, messages)` over each `messages/*.json`; strings outside `GLOSSARY_SCOPES` are not read.
- * Matching ignores Arabic diacritics and needs Arabic word edges, so «الدخول» is whole-value only and never hits «تسجيل الدخول».
+ * Matching ignores Arabic diacritics, allows the clitic prefixes و/ب/ل/ال and needs Arabic word edges, so «الدخول» is whole-value only and never hits «تسجيل الدخول».
  */
 export const GLOSSARY_SCOPES = ['login', 'signup', 'forgot', 'reset', 'onboarding.signup', 'onboarding.sent'] as const;
 
@@ -34,11 +34,13 @@ export const GLOSSARY_BANNED: ReadonlyArray<{ phrase: string; exact?: true }> = 
 const MARKS = /[ً-ٰٟـ]/g;
 const norm = (s: string) => s.replace(MARKS, '').replace(/\s+/g, ' ').trim();
 const AR = '\\u0600-\\u06FF';
+/** Optional clitic prefixes: و / ب / ل (up to two) then ال, so «الرابط» and «بكلمة المرور» match while «الرابطة» (a longer word) does not. */
+const CLITIC = '(?:[\\u0648\\u0628\\u0644]{0,2})(?:\\u0627\\u0644)?';
 const ESC = /[.*+?^${}()|[\]\\]/g;
 
 const MATCHERS = GLOSSARY_BANNED.map((b) => {
   const p = norm(b.phrase);
-  return { phrase: b.phrase, test: b.exact ? (s: string) => s === p : (s: string) => new RegExp(`(?<![${AR}])${p.replace(ESC, '\\$&')}(?![${AR}])`).test(s) };
+  return { phrase: b.phrase, test: b.exact ? (s: string) => s === p : (s: string) => new RegExp(`(?<![${AR}])${CLITIC}${p.replace(ESC, '\\$&')}(?![${AR}])`).test(s) };
 });
 
 function walk(node: unknown, path: string[], out: Array<[string, string]>): void {

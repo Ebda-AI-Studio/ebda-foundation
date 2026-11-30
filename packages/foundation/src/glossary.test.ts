@@ -26,11 +26,18 @@ describe('G8 copy glossary (UIUX F4)', () => {
     expect(glossaryIssues('a', { login: { x: 'سَجّل الدخول' } })).toEqual(['a:login.x: "سجّل الدخول"']);
     expect(glossaryIssues('a', { login: { x: 'الرابطة', y: 'المدخول' } })).toEqual([]);
   });
-  it('every Never variant in design/copy-glossary.md is in the code list (no drift)', () => {
+  it('flags clitic-prefixed forms but not longer words', () => {
+    expect(glossaryIssues('a', { login: { x: 'انسخ الرابط' } })).toEqual(['a:login.x: "رابط"']);
+    expect(glossaryIssues('a', { login: { x: 'اكتب بكلمة المرور' } })).toEqual(['a:login.x: "كلمة المرور"']);
+    expect(glossaryIssues('a', { login: { x: 'ولرابط' } })).toEqual(['a:login.x: "رابط"']);
+    expect(glossaryIssues('a', { login: { x: 'الرابطة والرابطات' } })).toEqual([]);
+  });
+  it('the Never column in design/copy-glossary.md and the code list are the same set (two-way, no drift)', () => {
     const rows = md.split('## Page titles')[0]!.split('\n').filter((l) => l.startsWith('| ') && l.split('|').length === 6).slice(1);
-    const never = rows.flatMap((l) => (l.split('|')[4] ?? '').split('،').map((x) => x.trim().replace(/…$/, ''))).filter(Boolean);
+    const never = new Set(rows.flatMap((l) => (l.split('|')[4] ?? '').split('\u060C').map((x) => norm(x.trim().replace(/\u2026$/, '')))).filter(Boolean));
     const code = new Set(GLOSSARY_BANNED.map((b) => norm(b.phrase)));
-    expect(never.length).toBeGreaterThan(15);
-    for (const n of never) expect(code.has(norm(n)), n).toBe(true);
+    expect(never.size).toBeGreaterThan(15);
+    for (const n of never) expect(code.has(n), `md only: ${n}`).toBe(true);
+    for (const c of code) expect(never.has(c), `code only: ${c}`).toBe(true);
   });
 });
