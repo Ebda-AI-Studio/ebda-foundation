@@ -1,1 +1,0 @@
-- main-red fix (test/bump-consumers.test.ts, .github/workflows/pr-quality.yml, ops/workflow-lint.mjs): the bump ops fixture copies the real OPS_FILES set, the pr-quality visual-direction step name is quoted (an unquoted ": " is invalid YAML), and workflow-lint rejects an unquoted ": " in name/if/run values

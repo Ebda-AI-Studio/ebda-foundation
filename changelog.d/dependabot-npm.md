@@ -1,1 +1,0 @@
-- D07-014/D09-058 (.github/dependabot.yml, test/dependabot-coverage.test.ts, docs/dependabot/*): weekly grouped dependabot for npm (root + 4 nested), github-actions, docker; a test that every ecosystem present is covered; templates for ebda-store and ebda-whatsapp
