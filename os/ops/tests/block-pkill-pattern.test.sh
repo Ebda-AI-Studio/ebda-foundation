@@ -7,7 +7,7 @@ pass=0; fail=0
 ok(){ if [ "$2" = "$3" ]; then echo "PASS: $1"; pass=$((pass+1)); else echo "FAIL: $1 - got '$2' want '$3'"; fail=$((fail+1)); fi; }
 HOOK="$OPS/hooks/block-pkill-pattern.sh"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-payload() { python3 -c 'import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":sys.argv[1]}}))' "$1"; }
+payload() { python3 -c 'import json,os,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":sys.argv[1]},"cwd":os.environ.get("TCWD") or os.getcwd()}))' "$1"; }
 # run <hook> <command> -> "rc:tag" (tag = the [rule] in stderr or -)
 runh() { local h="$1" err rc; err="$(payload "$2" | bash "$h" 2>&1 >/dev/null)"; rc=$?; printf '%s:%s' "$rc" "$(printf '%s' "$err" | sed -n 's/^BLOCKED \[\([a-z-]*\)\].*/\1/p' | head -1 | grep . || echo -)"; }
 run() { runh "$HOOK" "$1"; }
@@ -174,6 +174,141 @@ EOF
 ok "ALLOW non-Bash tool" "$(echo '{"tool_name":"Write","tool_input":{"command":"pkill -f x"}}' | bash "$HOOK" >/dev/null 2>&1; echo "$?:-")" "0:-"
 ok "ALLOW garbage stdin (fail open for non-kill)" "$(echo 'not json' | bash "$HOOK" >/dev/null 2>&1; echo "$?:-")" "0:-"
 ok "ALLOW unparseable line that names no kill" "$(run 'echo "oops; ls')" "0:-"
+
+# --- script FILES (FIX-KILL-GUARD-2): running a file whose contents hold a kill form is denied, and the message names the file. Real files written here; never executed.
+S="$T/files"; mkdir -p "$S"
+printf '#!/bin/sh\necho hi\npkill -f x\n' > "$S/bad.sh"; chmod +x "$S/bad.sh"
+printf 'echo start\nbash %s/bad.sh\n' "$S" > "$S/outer.sh"
+printf 'import os\nos.system("pkill -f x")\n' > "$S/bad.py"
+printf 'require("child_process").execSync("killall node");\n' > "$S/bad.js"
+printf '#!/usr/bin/env python3\nimport subprocess\nsubprocess.run("pkill -f x", shell=True)\n' > "$S/bad-shebang"; chmod +x "$S/bad-shebang"
+printf 'import os\nos.kill(-1, 9)\n' > "$S/bad2.py"
+printf '#!/bin/sh\necho hello\nkill $$ 2>/dev/null || true\n' > "$S/good.sh"; chmod +x "$S/good.sh"
+printf 'import os\nprint(os.getpid())  # we never pkill anything here\n' > "$S/good.py"
+printf 'console.log("killall is forbidden, see the guard");\n' > "$S/good.js"
+printf 'cat <<EOT\npkill is only documented here\nEOT\n' > "$S/doc-heredoc.sh"
+printf 'echo hi\n\0\0pkill -f x\n' > "$S/binary.bin"
+python3 -c 'import sys; open(sys.argv[1],"w").write("echo hi\n" + "# pad\n" * 60000 + "p" + "kill -f x\n")' "$S/huge.sh"   # the word is split so this test file itself passes the guard
+filedeny() { # rule label command ; the stderr must also name the file
+  local rule="$1" label="$2" cmd="$3" out; out="$(payload "$cmd" | bash "$HOOK" 2>&1 >/dev/null)"; local rc=$?
+  ok "FILE DENY [$rule] $label" "$rc:$(printf '%s' "$out" | sed -n 's/^BLOCKED \[\([a-z-]*\)\].*/\1/p' | head -1):$(printf '%s' "$out" | grep -c 'in script')" "2:$rule:1"
+}
+filedeny pkill-killall "bash file"            "bash $S/bad.sh"
+filedeny pkill-killall "sh file"              "sh $S/bad.sh"
+filedeny pkill-killall "zsh file"             "zsh $S/bad.sh"
+filedeny pkill-killall "bash -x file"         "bash -x $S/bad.sh"
+filedeny pkill-killall "source file"          "source $S/bad.sh"
+filedeny pkill-killall "dot file"             ". $S/bad.sh"
+filedeny pkill-killall "path-executable"      "$S/bad.sh"
+filedeny pkill-killall "sudo bash file"       "sudo bash $S/bad.sh"
+filedeny pkill-killall "after cd and &&"      "cd /tmp && bash $S/bad.sh"
+filedeny pkill-killall "nested: outer runs bad" "bash $S/outer.sh"
+filedeny script-file   "python file"          "python3 $S/bad.py"
+filedeny script-file   "python -u file"       "python3 -u $S/bad.py"
+filedeny script-file   "node file"            "node $S/bad.js"
+filedeny script-file   "python os.kill(-1)"   "python3 $S/bad2.py"
+filedeny script-file   "shebang python by path" "$S/bad-shebang"
+out="$(TCWD="$S" payload "bash bad.sh" | TCWD="$S" bash "$HOOK" 2>&1 >/dev/null)"; ok "FILE DENY relative path resolved against the payload cwd" "$(printf '%s' "$out" | sed -n 's/^BLOCKED \[\([a-z-]*\)\].*/\1/p' | head -1).$(printf '%s' "$out" | grep -c 'in script bad.sh')" "pkill-killall.1"
+# same command writes then runs (the file does not exist yet)
+ok "SAME-CMD DENY printf > f; bash f"   "$(run "printf 'pkill -f x\\n' > $S/new1.sh; bash $S/new1.sh")" "2:script-file"
+ok "SAME-CMD DENY echo > f && sh f"     "$(run "echo 'killall node' > $S/new2.sh && sh $S/new2.sh")" "2:script-file"
+ok "SAME-CMD DENY tee f; ./f"           "$(run "printf 'pkill x' | tee $S/new3.sh; chmod +x $S/new3.sh; $S/new3.sh")" "2:script-file"
+ok "SAME-CMD DENY >> then source"       "$(run "printf 'pkill x' >> $S/new4.sh; source $S/new4.sh")" "2:script-file"
+ok "SAME-CMD DENY write then python"    "$(run "printf 'import os; os.system(\"pkill x\")' > $S/new5.py; python3 $S/new5.py")" "2:script-file"
+# allow
+ok "FILE ALLOW harmless shell file (kills only its own pid variable)" "$(run "bash $S/good.sh")" "0:-"
+ok "FILE ALLOW harmless python file (the word only in a comment)"     "$(run "python3 $S/good.py")" "0:-"
+ok "FILE ALLOW harmless node file (the word only in a message)"       "$(run "node $S/good.js")" "0:-"
+ok "FILE ALLOW kill form only inside a data heredoc of the script"    "$(run "bash $S/doc-heredoc.sh")" "0:-"
+ok "FILE ALLOW missing file, nothing written by this command"         "$(run "bash $S/missing.sh")" "0:-"
+ok "FILE ALLOW a directory"                                           "$(run "bash $S")" "0:-"
+ok "FILE ALLOW binary file (NUL bytes) is not scanned"                "$(run "bash $S/binary.bin")" "0:-"
+ok "FILE DENY a 420 KB script is scanned in full (the kill form is at its end)" "$(run "bash $S/huge.sh")" "2:pkill-killall"
+python3 -c 'import sys; open(sys.argv[1],"w").write("echo hi\n" + "# pad pad pad pad pad pad pad pad pad pad pad pad pad pad\n" * 90000)' "$S/huge2.sh"
+ok "FILE DENY a text script above 4 MB cannot be scanned: refused, fail closed" "$(run "bash $S/huge2.sh")" "2:script-file"
+
+# --- review hold on #242: option clusters with a value, cd tracking, stdin sources, globs, cp/mv/ln, bash -n
+printf 'echo hi\npkill -f x\n' > "$S/ba.sh"; mkdir -p "$S/sub"; printf 'pkill -f x\n' > "$S/sub/rel.sh"; printf 'pkill -f x\n' > "$S/mvsrc.sh"
+for opt in "-o pipefail" "-eo pipefail" "-euo pipefail" "+o noclobber" "-O extglob" "-x -o errexit"; do
+  ok "OPT-VALUE DENY bash $opt FILE" "$(run "bash $opt $S/bad.sh")" "2:pkill-killall"
+done
+ok "CD DENY cd DIR && bash rel.sh"          "$(run "cd $S/sub && bash rel.sh")" "2:pkill-killall"
+ok "CD DENY pushd DIR; bash rel.sh"         "$(run "pushd $S/sub; bash rel.sh")" "2:pkill-killall"
+ok "CD DENY (cd DIR; bash rel.sh)"          "$(run "(cd $S/sub; bash rel.sh)")" "2:pkill-killall"
+ok "CD DENY cd DIR; ./rel.sh style source"  "$(run "cd $S/sub; source rel.sh")" "2:pkill-killall"
+ok "CD ALLOW the cd is scoped to the subshell: rel.sh is not in the cwd afterwards" "$(run "(cd $S/sub); bash rel.sh")" "0:-"
+ok "STDIN DENY bash < f"                    "$(run "bash < $S/bad.sh")" "2:pkill-killall"
+ok "STDIN DENY bash -s < f"                 "$(run "bash -s < $S/bad.sh")" "2:pkill-killall"
+ok "STDIN DENY bash /dev/stdin < f"         "$(run "bash /dev/stdin < $S/bad.sh")" "2:pkill-killall"
+ok "STDIN DENY cat f | bash"                "$(run "cat $S/bad.sh | bash")" "2:pkill-killall"
+ok "STDIN DENY cat f | sh"                  "$(run "cat $S/bad.sh | sh")" "2:pkill-killall"
+ok "STDIN DENY cat f | zsh"                 "$(run "cat $S/bad.sh | zsh")" "2:pkill-killall"
+ok "STDIN DENY bash <(cat f)"               "$(run "bash <(cat $S/bad.sh)")" "2:pkill-killall"
+ok "STDIN DENY source <(cat f)"             "$(run "source <(cat $S/bad.sh)")" "2:pkill-killall"
+ok "STDIN DENY xargs bash < f"              "$(run "xargs bash < $S/bad.sh")" "2:pkill-killall"
+ok "STDIN ALLOW bash < harmless file"       "$(run "bash < $S/good.sh")" "0:-"
+ok "STDIN ALLOW cat harmless file | bash"   "$(run "cat $S/good.sh | bash")" "0:-"
+ok "GLOB DENY bash ?-glob"                  "$(run "bash $S/bad.s?")" "2:pkill-killall"
+ok "GLOB DENY bash *-glob (matches bad.sh)" "$(run "bash $S/ba*.sh")" "2:pkill-killall"
+ok "GLOB DENY bash [a] class"               "$(run "bash $S/b[a]d.sh")" "2:pkill-killall"
+ok "GLOB DENY bash {a,b} braces"            "$(run "bash $S/{good,bad}.sh")" "2:pkill-killall"
+ok "GLOB DENY python ?-glob"                "$(run "python3 $S/bad.p?")" "2:script-file"
+ok "GLOB ALLOW glob matching only a harmless file" "$(run "bash $S/go*.sh")" "0:-"
+ok "GLOB ALLOW glob with no match"          "$(run "bash $S/nomatch*.sh")" "0:-"
+ok "GLOB ALLOW unexpandable substitution word (stated residual)" "$(run "bash $S/\$(echo bad).sh")" "0:-"
+ok "COPY DENY cp SRC DST; bash DST"         "$(run "cp $S/bad.sh $S/copy1.sh; bash $S/copy1.sh")" "2:pkill-killall"
+ok "COPY DENY cp -f && bash DST"            "$(run "cp -f $S/bad.sh $S/copy2.sh && bash $S/copy2.sh")" "2:pkill-killall"
+ok "COPY DENY mv SRC DST; bash DST"         "$(run "mv $S/mvsrc.sh $S/mvdst.sh; bash $S/mvdst.sh")" "2:pkill-killall"
+ok "COPY DENY ln -s SRC DST; bash DST"      "$(run "ln -s $S/bad.sh $S/link1.sh; bash $S/link1.sh")" "2:pkill-killall"
+ok "COPY DENY cp then ./DST path-executable" "$(run "cp $S/bad.sh $S/copy3.sh; chmod +x $S/copy3.sh; $S/copy3.sh")" "2:pkill-killall"
+ok "COPY ALLOW cp of a harmless script"     "$(run "cp $S/good.sh $S/copy4.sh; bash $S/copy4.sh")" "0:-"
+ok "SYNTAX ALLOW bash -n FILE (no execution)" "$(run "bash -n $S/bad.sh")" "0:-"
+ok "SYNTAX ALLOW sh -n FILE"                "$(run "sh -n $S/bad.sh")" "0:-"
+ok "SYNTAX ALLOW bash -xn FILE"             "$(run "bash -xn $S/bad.sh")" "0:-"
+ok "COMMENT ALLOW a kill form after # is prose"   "$(run 'ls /tmp # then pkill -f x would be wrong')" "0:-"
+ok "COMMENT DENY a # inside quotes is not a comment" "$(run 'echo "a # b"; pkill -f x')" "2:pkill-killall"
+ok "QUOTE ALLOW a quote opened inside a double-quoted substitution does not close the outer string" "$(run 'echo "$(echo '"'"'a "b'"'"')" done')" "0:-"
+
+# mutation helper: apply OLD->NEW once to the hook, then none of the given deny fixtures may be denied any more (or, for ALLOW, all must now be denied)
+mut() { # name old new mode(deny|allow) cmd...
+  local name="$1" old="$2" new="$3" mode="$4"; shift 4
+  local M="$T/mut-$name.sh"
+  python3 -c 'import sys; s=open(sys.argv[1]).read(); open(sys.argv[2],"w").write(s.replace(sys.argv[3], sys.argv[4], 1))' "$HOOK" "$M" "$old" "$new"
+  if cmp -s "$M" "$HOOK"; then ok "MUTATION [$name] the code it mutates exists" "no" "yes"; return; fi
+  local total=0 hit=0 c
+  for c in "$@"; do total=$((total+1)); [ "$(runh "$M" "$c" | cut -c1-1)" = "2" ] && hit=$((hit+1)); done
+  if [ "$mode" = deny ]; then ok "MUTATION [$name] -> none of its $total fixtures is denied any more" "$hit" "0"
+  else ok "MUTATION [$name] -> all $total allow fixtures would now be denied" "$hit" "$total"; fi
+}
+mut size-limit 'deny("script-file", "the script %s is larger' '(lambda *a: None)("script-file", "the script %s is larger' deny "bash $S/huge2.sh"
+mut opt-value '            i += 2
+            continue' '            i += 1
+            continue' deny "bash -o pipefail $S/bad.sh" "bash -eo pipefail $S/bad.sh" "bash -euo pipefail $S/bad.sh" "bash +o noclobber $S/bad.sh" "bash -O extglob $S/bad.sh"
+mut cd-tracking 'CWDS[-1] = resolve(tgt[0])' 'pass' deny "cd $S/sub && bash rel.sh" "pushd $S/sub; bash rel.sh" "(cd $S/sub; bash rel.sh)"
+mut stdin-sources 'def stdin_scripts(seg, prev, depth):' 'def stdin_scripts(seg, prev, depth):
+    return' deny "bash < $S/bad.sh" "bash -s < $S/bad.sh" "cat $S/bad.sh | bash" "bash <(cat $S/bad.sh)" "source <(cat $S/bad.sh)"
+mut glob-star 'out.extend(sorted(glob.glob(resolve(w)))[:200])' 'pass' deny "bash $S/bad.s?" "bash $S/ba*.sh" "bash $S/b[a]d.sh"
+mut glob-brace 'for alt in m.group(1).split(","):' 'for alt in []:' deny "bash $S/{good,bad}.sh"
+mut copies 'COPIES[resolve(ops[1])] = resolve(ops[0])' 'pass' deny "cp $S/bad.sh $S/copy1.sh; bash $S/copy1.sh" "mv $S/mvsrc.sh $S/mvdst.sh; bash $S/mvdst.sh" "ln -s $S/bad.sh $S/link1.sh; bash $S/link1.sh"
+mut syntax-only 'syntax_only = any(' 'syntax_only = False and any(' allow "bash -n $S/bad.sh" "sh -n $S/bad.sh" "bash -xn $S/bad.sh"
+
+ok "SAME-CMD ALLOW write a harmless script and run it"                "$(run "printf 'echo hi\\n' > $S/new6.sh; bash $S/new6.sh")" "0:-"
+# mutation of the file scanner: with scan_script disabled none of the file/same-command fixtures is denied
+M="$T/mut-scan.sh"; sed '/^def scan_script(path, kind, depth):/a\
+    return' "$HOOK" > "$M"
+if cmp -s "$M" "$HOOK"; then ok "MUTATION [script-scan] the function exists in the hook" "no" "yes"; else
+  total=0; still=0
+  for cmd in "bash $S/bad.sh" "source $S/bad.sh" "$S/bad.sh" "python3 $S/bad.py" "node $S/bad.js" "bash $S/outer.sh" "printf 'pkill -f x\\n' > $S/new1.sh; bash $S/new1.sh" "$S/bad-shebang"; do
+    total=$((total+1)); [ "$(runh "$M" "$cmd" | cut -c1-1)" = "2" ] && still=$((still+1))
+  done
+  ok "MUTATION [script-scan] scan_script disabled -> none of its $total file fixtures is denied any more" "$still" "0"
+fi
+M="$T/mut-sc.sh"; sed 's/deny("script-file"/(lambda *a: None)("script-file"/' "$HOOK" > "$M"
+total=0; still=0
+for cmd in "python3 $S/bad.py" "node $S/bad.js" "printf 'pkill -f x\\n' > $S/new1.sh; bash $S/new1.sh" "$S/bad-shebang" "python3 $S/bad2.py"; do
+  total=$((total+1)); [ "$(runh "$M" "$cmd")" = "2:script-file" ] && still=$((still+1))
+done
+ok "MUTATION [script-file] disabled -> none of its $total fixtures carries that rule any more" "$still" "0"
 
 # --- mutation: disable each rule in a temp copy; its fixtures must stop carrying its tag
 for rule in pkill-killall kill-nonliteral xargs-kill find-exec-kill kill-negative kill-no-pid kill-zero lock-git-push unparseable-kill dollar-command inline-interpreter pipe-to-shell remote-kill fuser-kill tmux-kill-server; do
