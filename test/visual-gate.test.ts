@@ -4,7 +4,7 @@ import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 // @ts-expect-error plain .mjs without types
-import { checkVisualPr, visualFiles, globToRegex, loadConfig } from '../ci/pr-quality/visual-gate.mjs';
+import { prose, checkVisualPr, visualFiles, globToRegex, loadConfig } from '../ci/pr-quality/visual-gate.mjs';
 
 const config = loadConfig('ci/pr-quality/visual-paths.json');
 const GOOD = 'x\nDirection: D-GOLD-2\nSide-by-side: https://example.com/sheet/123\n';
@@ -49,7 +49,9 @@ describe('visual-gate (canon M06)', () => {
   });
   it('comments are stripped until stable: a nested/unterminated comment cannot smuggle a Direction (CodeQL incomplete sanitization)', () => {
     const f = ['a.css'];
-    expect(checkVisualPr({ body: '<!<!-- x -->-- Direction: D1 -->\nSide-by-side: https://a.b/c', files: f, config }).join()).toMatch(/Direction/);
+    expect(prose('x<!<!-- a -->-- b -->y')).toBe('xy'); // stable fixpoint: the leftover comment from the first pass is stripped too
+    expect(prose('x<!-- open')).toBe('x');
+    expect(checkVisualPr({ body: '<!<!-- x -->--\nDirection: D1 -->\nSide-by-side: https://a.b/c', files: f, config }).join()).toMatch(/Direction/);
     expect(checkVisualPr({ body: '<!-- never closed\nDirection: D1\nSide-by-side: https://a.b/c', files: f, config }).length).toBe(2);
   });
   it('with an approved-ids list the id must be in it; without one it is format-checked only', () => {

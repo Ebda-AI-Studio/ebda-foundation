@@ -41,11 +41,11 @@ export function visualFiles(files, { paths, exclude = [] }) {
 }
 
 // strip fenced code and HTML comments until stable (a single pass leaves `<!<!-- -->--` behind); an unterminated `<!--` hides the rest of the body
-const prose = (b) => {
+export const prose = (b) => {
   let prev;
   let out = b;
-  do { prev = out; out = out.replace(/```[\s\S]*?```/g, '').replace(/<!--[\s\S]*?-->/g, '').replace(/<!--[\s\S]*$/, ''); } while (out !== prev);
-  return out;
+  do { prev = out; out = out.replace(/```[\s\S]*?```/g, '').replace(/<!--[\s\S]*?-->/g, ''); } while (out !== prev);
+  return out.replace(/<!--[\s\S]*$/, '');
 };
 
 export function checkVisualPr({ body = '', files = [], config, directions = null }) {
