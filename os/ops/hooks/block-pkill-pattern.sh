@@ -11,7 +11,10 @@
 #   find .. -exec kill|pkill ..             same
 #   kill -9 -1, kill -1, kill 0, kill -- -N every process / the whole process group / a group
 # The ONLY kill allowed is  kill [-SIGNAL | -s SIGNAL | -n N] <positive numeric pid> [...]  (also /bin/kill, /usr/bin/kill) and `kill -l`.
-# Seen through: command chains (; && || | & newline), env assignments, sudo/doas/env/command/nohup/time/exec/nice/timeout/setsid wrappers, sh|bash|zsh -c "..",
+# Also refused: fuser -k, killall5, skill, tmux kill-server; a $VAR command word on a line that names or assembles a kill word; inline interpreters
+# (python -c / node -e / perl -e / ruby -e / awk / osascript -e / php -r ..) and shells fed by pipe or here-string whose code names a kill form; and the same words
+# inside ssh / docker exec / su -c / env -S / busybox / parallel / watch / nsenter carriers.
+# Seen through: command chains (; && || | & newline, ( ) { } do/then/else/! keywords), env assignments, sudo/doas/env/command/nohup/time/exec/nice/timeout/setsid wrappers, sh|bash|zsh -c|-lc|-ec "..",
 # eval "..", and $(..) / backtick substitutions anywhere in the line. An unparseable line is NOT waved through: a raw scan for the same words still denies.
 # Also denies `lockf/flock .. git push` (the 2026-10-25 deadlock: a pre-push hook that takes the same lock waits on its own parent for 3600 s).
 # Tokenised with shlex and compared segment by segment, so `git commit -m "pkill -f x"` stays legal.
@@ -19,7 +22,7 @@
 set -uo pipefail
 payload="$(cat 2>/dev/null || true)"
 printf '%s' "$payload" | python3 -I -c '
-import json, re, shlex, sys
+import json, re, sys
 try:
     d = json.load(sys.stdin)
 except Exception:
@@ -27,43 +30,96 @@ except Exception:
 if d.get("tool_name") != "Bash":
     sys.exit(0)
 cmd = (d.get("tool_input") or {}).get("command") or ""
+RAW = cmd
 
 def deny(rule, msg):
     sys.stderr.write("BLOCKED [%s]: %s\n" % (rule, msg))
     sys.exit(2)
 
-KILL_NAMES = ("pkill", "killall")
+KILL_NAMES = ("pkill", "killall", "killall5", "skill")
 KILLERS = KILL_NAMES + ("kill",)
-SEPS = {";", "&&", "||", "|", "&", "|&"}
-# wrapper -> options that take a value (the value token is skipped too)
+SEPS = {";", "&&", "||", "|", "&", "|&", "(", ")"}
 WRAPPERS = {
-    "sudo": {"-u", "-g", "-h", "-p", "-C", "-T", "-D"}, "doas": {"-u", "-C"}, "env": {"-u", "-C", "-S"}, "command": set(), "nohup": set(), "time": {"-f", "-o"},
+    "sudo": {"-u", "-g", "-h", "-p", "-C", "-T", "-D"}, "doas": {"-u", "-C"}, "env": {"-u", "-C"}, "command": set(), "nohup": set(), "time": {"-f", "-o"},
     "exec": {"-a"}, "builtin": set(), "nice": {"-n"}, "ionice": {"-c", "-n", "-p"}, "setsid": set(), "stdbuf": {"-i", "-o", "-e"}, "timeout": {"-s", "-k"},
-    "caffeinate": {"-t", "-w"}, "chrt": set(), "unbuffer": set(), "xcrun": set(),
+    "caffeinate": {"-t", "-w"}, "chrt": set(), "unbuffer": set(), "xcrun": set(), "gtimeout": {"-s", "-k"},
 }
+KEYWORDS = {"do", "then", "else", "elif", "if", "while", "until", "!", "{", "coproc", "}", "done", "fi", "esac"}
 SHELLS = ("sh", "bash", "zsh", "dash", "ksh", "fish")
+# programs that run a COMMAND STRING / code given as arguments: a raw scan of those arguments for kill words
+CARRIERS = ("ssh", "docker", "podman", "kubectl", "su", "busybox", "parallel", "nsenter", "chroot", "watch", "script", "screen", "tmux", "at", "batch", "lima", "limactl", "orb", "multipass")
+INLINE_FLAG = re.compile(r"-[A-Za-z]*[ceEpr][A-Za-z]*$|--eval$|--exec$")
+INTERP = ("python", "python2", "python3", "node", "nodejs", "perl", "ruby", "php", "lua", "osascript", "deno", "bun", "tclsh", "pwsh")
+ALWAYS_INLINE = ("awk", "gawk", "mawk", "gsed", "sed")
+FRAGS = set()
+for w_ in ("pkill", "killall", "kill"):
+    for a in range(len(w_)):
+        for b in range(a + 2, len(w_) + 1):
+            FRAGS.add(w_[a:b])
 
 def base(t):
     return t.rsplit("/", 1)[-1]
 
-def split_lines(s):
-    """newlines outside quotes act like ;"""
-    out, q = [], None
-    for i, c in enumerate(s):
+def danger_text(t):
+    """words that name a kill-by-pattern / kill-all form inside code or a command string"""
+    if re.search(r"(?<![\w-])(pkill|killall5?|skill)(?![\w-])", t): return True
+    if re.search(r"(?<![\w-])fuser\b[^;|&\n]*\s-[A-Za-z]*k", t): return True
+    if re.search(r"tmux\s+kill-server", t): return True
+    if re.search(r"(?<![\w-])kill\b[^;\n|&]{0,60}?(pgrep|(?<![\w.])-1(?![\w.])|(?<![\w.-])0(?![\w.]))", t): return True
+    return False
+
+def tokenize(s):
+    """shell-ish tokens: quotes honoured; ; && || | & ( ) and newline are their own tokens outside quotes (a quoted | stays inside its word); redirect words stay attached"""
+    toks, cur, q, has = [], [], None, False
+    i, n = 0, len(s)
+    def flush():
+        nonlocal cur, has
+        if has or cur:
+            toks.append("".join(cur))
+        cur, has = [], False
+    while i < n:
+        c = s[i]
         if q:
-            if c == q and (q == "\x27" or s[i - 1] != "\\"):
+            if c == q:
                 q = None
-            out.append(c)
+            elif q == "\"" and c == "\\" and i + 1 < n and s[i + 1] in "\"\\$`":
+                cur.append(s[i + 1]); i += 1
+            else:
+                cur.append(c)
+        elif c == "\\" and i + 1 < n:
+            cur.append(s[i + 1]); has = True; i += 1
         elif c in ("\x27", "\""):
-            q = c; out.append(c)
+            q = c; has = True
+        elif c in " \t\r":
+            flush()
         elif c == "\n":
-            out.append(" ; ")
+            flush(); toks.append(";")
+        elif c in ";()":
+            flush(); toks.append(c)
+        elif c == "|":
+            flush()
+            if i + 1 < n and s[i + 1] in "|&":
+                toks.append("|" + s[i + 1]); i += 1
+            else:
+                toks.append("|")
+        elif c == "&":
+            if (i > 0 and s[i - 1] in "<>") or (i + 1 < n and s[i + 1] == ">"):
+                cur.append(c); has = True
+            else:
+                flush()
+                if i + 1 < n and s[i + 1] == "&":
+                    toks.append("&&"); i += 1
+                else:
+                    toks.append("&")
         else:
-            out.append(c)
-    return "".join(out)
+            cur.append(c); has = True
+        i += 1
+    if q:
+        return None
+    flush()
+    return toks
 
 def substitutions(s):
-    """$(...) and `...` bodies (expansion happens inside double quotes and bare, never inside single quotes: over-reading single quotes only over-blocks)"""
     found = []
     i = 0
     while i < len(s):
@@ -80,32 +136,48 @@ def substitutions(s):
         i += 1
     return found
 
+REDIR = re.compile(r"^[0-9]*[<>]{1,3}&?[^\s]*$|^&>[^\s]*$")
+
+def drop_redirects(args):
+    out, skip = [], False
+    for a in args:
+        if skip:
+            skip = False; continue
+        if REDIR.match(a):
+            if re.fullmatch(r"&>>?|[0-9]*[<>]{1,3}&?", a):
+                skip = True
+            continue
+        out.append(a)
+    return out
+
 def check_kill(args):
-    """args = tokens after `kill`. Only literal positive pids (optionally after ONE signal spec) pass."""
-    if args in (["-l"], ["-L"], ["-l", ] ):
+    args = drop_redirects(args)
+    if args in (["-l"], ["-L"]):
         return
     rest = list(args)
     if rest and rest[0] in ("-s", "-n", "--signal"):
         rest = rest[2:]
-    elif rest and rest[0].startswith("-") and rest[0] != "--" and re.fullmatch(r"-[A-Za-z0-9]+", rest[0]):
+    elif rest and rest[0] != "--" and re.fullmatch(r"-[A-Za-z0-9]+", rest[0]):
         rest = rest[1:]
     if rest and rest[0] == "--":
         rest = rest[1:]
     if not rest:
         deny("kill-no-pid", "kill with no literal pid (kill -1 / kill -9 style calls hit every process). Use: kill <numeric pid>.")
     for p in rest:
-        if re.fullmatch(r"-[0-9]+", p) or p.startswith("-"):
+        if p.startswith("-"):
             deny("kill-negative", "kill with a negative pid or group (%s) ends a whole process group or every process. Use: kill <numeric pid>." % p)
         if p == "0":
             deny("kill-zero", "kill 0 signals the whole process group. Use: kill <numeric pid>.")
         if not re.fullmatch(r"[1-9][0-9]*", p):
             deny("kill-nonliteral", "kill needs a literal numeric pid you started, not %r (a variable or substitution may hold pids you do not own). Use: kill <numeric pid>." % p[:30])
 
-def strip_wrappers(seg):
+def strip_wrappers(seg, depth):
     seg = list(seg)
     while seg:
         t = seg[0]
-        if "=" in t and not t.startswith("-") and re.match(r"[A-Za-z_][A-Za-z0-9_]*=", t):
+        if re.match(r"[A-Za-z_][A-Za-z0-9_]*=", t):
+            seg = seg[1:]; continue
+        if t in KEYWORDS:
             seg = seg[1:]; continue
         w = base(t)
         if w in WRAPPERS:
@@ -113,79 +185,99 @@ def strip_wrappers(seg):
             takes = WRAPPERS[w]
             while seg and seg[0].startswith("-") and seg[0] != "--":
                 o = seg[0]; seg = seg[1:]
+                if w == "env" and o in ("-S", "--split-string") and seg:
+                    if depth < 6: analyse(seg[0], depth + 1)
+                    seg = seg[1:]; continue
                 if o in takes and seg:
                     seg = seg[1:]
             if seg and seg[0] == "--":
                 seg = seg[1:]
-            if w == "timeout" and seg and re.fullmatch(r"[0-9.]+[smhd]?", seg[0]):
+            if w in ("timeout", "gtimeout") and seg and re.fullmatch(r"[0-9.]+[smhd]?", seg[0]):
                 seg = seg[1:]
             continue
         break
     return seg
 
-def check_segment(seg, depth):
-    seg = strip_wrappers(seg)
+def shell_code(args):
+    """the argument after a short-option cluster that contains c (-c, -lc, -ec, -xc ..)"""
+    for i, a in enumerate(args):
+        if re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", a) and i + 1 < len(args):
+            return args[i + 1]
+    return None
+
+def check_segment(seg, depth, prev):
+    seg = strip_wrappers(seg, depth)
     if not seg:
         return
     prog = base(seg[0])
-    args = seg[1:]
+    args = drop_redirects(seg[1:])
+    if seg[0].startswith("$"):
+        frag = any(v.strip("\x27\"") in FRAGS for v in re.findall(r"=([^\s;&|]*)", RAW))
+        if danger_text(RAW) or frag:
+            deny("dollar-command", "a variable as the command word on a line that names or assembles a kill word (P=pkill; $P x): refused. Write the real command.")
     if prog in KILL_NAMES:
         deny("pkill-killall", "%s kills by name or pattern and can end other sessions processes (CI runners, MCP servers, shells). Kill only PIDs you started: kill <numeric pid>." % prog)
     if prog == "kill":
         check_kill(args)
+    if prog == "fuser" and any(re.fullmatch(r"-[A-Za-z]*k[A-Za-z]*", a) for a in args):
+        deny("fuser-kill", "fuser -k kills whatever holds a file or port, not a pid you started. Look the owner up with fuser/lsof, then kill <numeric pid> of YOUR process.")
+    if prog == "tmux" and "kill-server" in args:
+        deny("tmux-kill-server", "tmux kill-server ends every agent session on the host.")
     if prog == "xargs":
-        # xargs [opts] cmd ..: the pids arrive on stdin and are unknown to the caller
         rest = args
         takes = {"-n", "-I", "-P", "-L", "-d", "-E", "-s", "-a", "-J"}
         while rest and rest[0].startswith("-"):
             o = rest[0]; rest = rest[1:]
             if o in takes and rest:
                 rest = rest[1:]
-        inner = strip_wrappers(rest)
+        inner = strip_wrappers(rest, depth)
         if inner and base(inner[0]) in KILLERS:
             deny("xargs-kill", "xargs %s kills pids nobody checked (pgrep ... | xargs kill ends other agents processes). Kill only PIDs you started: kill <numeric pid>." % base(inner[0]))
         if inner:
-            check_segment(inner, depth + 1)
+            check_segment(inner, depth + 1, None)
     if prog == "find" and any(a in ("-exec", "-execdir", "-ok", "-okdir") for a in args):
         for i, a in enumerate(args):
             if a in ("-exec", "-execdir", "-ok", "-okdir") and i + 1 < len(args) and base(args[i + 1]) in KILLERS:
                 deny("find-exec-kill", "find -exec %s kills by match. Kill only PIDs you started: kill <numeric pid>." % base(args[i + 1]))
-    if prog in SHELLS and "-c" in args and depth < 6:
-        i = args.index("-c")
-        if i + 1 < len(args):
-            analyse(args[i + 1], depth + 1)
+    if prog in SHELLS and depth < 6:
+        code = shell_code(args)
+        if code is not None:
+            analyse(code, depth + 1)
+        if "<<<" in seg:
+            j = seg.index("<<<")
+            if j + 1 < len(seg): analyse(seg[j + 1], depth + 1)
+        if code is None and prev and all(a.startswith("-") for a in args) and danger_text(" ".join(prev)):
+            deny("pipe-to-shell", "a shell fed by a pipe whose text names a kill-by-pattern form: refused.")
     if prog == "eval" and depth < 6:
         analyse(" ".join(args), depth + 1)
+    inline = (prog in INTERP and any(INLINE_FLAG.match(a) for a in args)) or prog in ALWAYS_INLINE or (prog == "deno" and "eval" in args)
+    if inline and danger_text(" ".join(args)):
+        deny("inline-interpreter", "inline %s code that names a kill-by-pattern / kill-all form: refused. Kill only PIDs you started: kill <numeric pid>." % prog)
+    if prog in CARRIERS and danger_text(" ".join(args)):
+        deny("remote-kill", "%s carries a command that names a kill-by-pattern / kill-all form: refused. Kill only PIDs you started: kill <numeric pid>." % prog)
     if prog in ("lockf", "flock") and "git" in seg and "push" in seg[seg.index("git"):]:
         deny("lock-git-push", "wrapping git push in a lock deadlocks when the pre-push hook takes the same lock (3600 s). Run a plain git push.")
 
-RAW_KILL = re.compile(r"(^|[\s;&|(`$])(pkill|killall)(\s|$)|(^|[\s;&|(`$])kill\s+(-[A-Za-z0-9]+\s+)?(-1|0|\$\(|`)")
-
 def analyse(c, depth=0):
-    c = split_lines(c)
     for sub in substitutions(c):
         analyse(sub, depth + 1)
-    try:
-        tokens = shlex.split(c, comments=False)
-    except ValueError:
-        if RAW_KILL.search(c):
+    tokens = tokenize(c)
+    if tokens is None:
+        if danger_text(c):
             deny("unparseable-kill", "unparseable command that names pkill/killall/kill-by-pattern: denied (fail closed for kills).")
         return
     segs, cur = [], []
     for t in tokens:
-        # shlex does not split `a;b` or `a&&b` written without spaces: split attached separators on tokens that are not quoted words
-        parts = re.split(r"(;|&&|\|\||\|&|\||&)", t) if re.search(r"[;&|]", t) and not re.search(r"\s", t) else [t]
-        for p in parts:
-            if p == "":
-                continue
-            if p in SEPS:
-                if cur: segs.append(cur)
-                cur = []
-            else:
-                cur.append(p)
+        if t in SEPS:
+            if cur: segs.append(cur)
+            cur = []
+        else:
+            cur.append(t)
     if cur: segs.append(cur)
+    prev = None
     for seg in segs:
-        check_segment(seg, depth)
+        check_segment(seg, depth, prev)
+        prev = seg
 
 analyse(cmd)
 sys.exit(0)

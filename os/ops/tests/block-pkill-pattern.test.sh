@@ -63,6 +63,49 @@ kill-no-pid	kill -s KILL
 kill-zero	kill 0
 kill-zero	kill -9 0
 kill-zero	/bin/kill 0
+pkill-killall	bash -lc "killall node"
+pkill-killall	sh -ec 'pkill x'
+pkill-killall	zsh -xc "killall node"
+pkill-killall	sudo bash -lc "pkill -f x"
+pkill-killall	bash <<< "pkill -f x"
+pkill-killall	env -S "pkill x"
+pkill-killall	{ pkill x; }
+pkill-killall	(pkill x)
+pkill-killall	if true; then pkill x; fi
+pkill-killall	! pkill x
+pkill-killall	while true; do killall node; done
+pkill-killall	time pkill x
+pkill-killall	killall5
+pkill-killall	skill -9 node
+kill-nonliteral	for p in $(pgrep x); do kill $p; done
+kill-nonliteral	pgrep x | while read p; do kill $p; done
+dollar-command	P=pkill; $P x
+dollar-command	P=pkill; ${P} x
+dollar-command	a=pk; b=ill; $a$b x
+dollar-command	P=pkill; "$P" x
+inline-interpreter	python3 -c "import os; os.system('pkill -f x')"
+inline-interpreter	node -e "require('child_process').execSync('killall node')"
+inline-interpreter	perl -e 'system("pkill x")'
+inline-interpreter	ruby -e 'system "killall node"'
+inline-interpreter	awk 'BEGIN{system("pkill x")}'
+inline-interpreter	osascript -e 'do shell script "killall node"'
+inline-interpreter	python3 -c "import os; os.kill(-1, 9)"
+inline-interpreter	python3 -c "import os;os.kill(0, 9)"
+inline-interpreter	python3 -c "import subprocess; subprocess.run('kill -9 $(pgrep node)', shell=True)"
+pipe-to-shell	echo "pkill -f x" | sh
+pipe-to-shell	echo killall node | bash
+pipe-to-shell	printf 'kill $(pgrep x)' | zsh
+remote-kill	ssh host "pkill -f x"
+remote-kill	docker exec c pkill x
+remote-kill	su -c "killall node"
+remote-kill	parallel pkill ::: x
+remote-kill	busybox pkill x
+remote-kill	sudo su -c 'pkill x'
+remote-kill	kubectl exec p -- killall node
+fuser-kill	fuser -k 3000/tcp
+fuser-kill	fuser -km /dev/x
+fuser-kill	sudo fuser -k 80/tcp
+tmux-kill-server	tmux kill-server
 lock-git-push	lockf -k /tmp/heavy-test.lock git push origin main
 lock-git-push	flock /tmp/x.lock git -C repo push
 EOF
@@ -103,13 +146,37 @@ ps aux | grep node
 xargs echo hi
 find /tmp -name x -exec rm {} +
 bash -c "echo hello"
+grep -E "pkill|killall" file
+rg 'pkill|killall' .
+grep -rn "killall" os | head
+python3 script.py
+python3 -c "print('hi')"
+node scripts/pkill.js
+node -e "console.log(1)"
+awk '{print $1}' file
+ssh host ls
+docker exec c ls
+kill 123 2>/dev/null
+kill -9 123 > /dev/null 2>&1
+kill 123 &> /dev/null
+echo "a | b"
+for i in 1 2; do echo $i; done
+(cd /tmp && ls)
+{ echo hi; }
+tmux ls
+tmux kill-session -t mine
+fuser 3000/tcp
+echo hi | sh
+printf 'echo hi' | bash
+bash -lc "echo hello"
+P=ls; $P /tmp
 EOF
 ok "ALLOW non-Bash tool" "$(echo '{"tool_name":"Write","tool_input":{"command":"pkill -f x"}}' | bash "$HOOK" >/dev/null 2>&1; echo "$?:-")" "0:-"
 ok "ALLOW garbage stdin (fail open for non-kill)" "$(echo 'not json' | bash "$HOOK" >/dev/null 2>&1; echo "$?:-")" "0:-"
 ok "ALLOW unparseable line that names no kill" "$(run 'echo "oops; ls')" "0:-"
 
 # --- mutation: disable each rule in a temp copy; its fixtures must stop carrying its tag
-for rule in pkill-killall kill-nonliteral xargs-kill find-exec-kill kill-negative kill-no-pid kill-zero lock-git-push unparseable-kill; do
+for rule in pkill-killall kill-nonliteral xargs-kill find-exec-kill kill-negative kill-no-pid kill-zero lock-git-push unparseable-kill dollar-command inline-interpreter pipe-to-shell remote-kill fuser-kill tmux-kill-server; do
   M="$T/mut-$rule.sh"
   sed "s/deny(\"$rule\"/(lambda *a: None)(\"$rule\"/" "$HOOK" > "$M"
   if cmp -s "$M" "$HOOK"; then ok "MUTATION [$rule] the rule exists in the hook" "no" "yes"; continue; fi
