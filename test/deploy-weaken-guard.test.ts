@@ -32,6 +32,28 @@ const VARIANTS: Array<[string, string, RegExp]> = [
   ['rollback job switched off at job level', sub(BASE, '    if: failure()\n', '    if: false\n'), /^rollback \(switched off/],
   ['the deploy workflow is deleted', '', /^workflow/],
   ['verify step replaced by an echo', sub(BASE, 'run: node ops/deploy-verify.mjs', 'run: echo ok').replace('- name: Verify deploy (live headers and crons)', '- name: Done'), /^verify \(removed/],
+  // review round 1 (reviewer HOLD on #237): bypasses that returned []
+  ['verify step commented out', sub(BASE, '      - name: Verify deploy (live headers and crons)\n        run: node ops/deploy-verify.mjs\n', '      # - name: Verify deploy (live headers and crons)\n      #   run: node ops/deploy-verify.mjs\n'), /^verify \(removed from job deploy/],
+  ['rollback step commented out', sub(BASE, '      - name: Roll back the worker\n        run: npx wrangler rollback\n', '      # - name: Roll back the worker\n      #   run: npx wrangler rollback\n      - run: echo nothing\n'), /^rollback \(removed from job rollback/],
+  ['verify command gutted with || true', sub(BASE, 'run: node ops/deploy-verify.mjs', 'run: node ops/deploy-verify.mjs || true'), /^gutted command \(\|\| true/],
+  ['smoke command gutted with || true', sub(BASE, 'run: node scripts/smoke.mjs', 'run: node scripts/smoke.mjs || true'), /^gutted command \(\|\| true/],
+  ['rollback command gutted with || true', sub(BASE, 'run: npx wrangler rollback', 'run: npx wrangler rollback || true'), /^gutted command \(\|\| true/],
+  ["verify command replaced by run: 'true'", sub(BASE, 'run: node ops/deploy-verify.mjs', "run: 'true'"), /^gutted command \(a control step now only runs/],
+  ['smoke command replaced by echo skipped', sub(BASE, 'run: node scripts/smoke.mjs', 'run: echo skipped'), /^gutted command \(a control step now only runs/],
+  ['health loop ends exit 0 instead of exit 1', sub(BASE, '          exit 1\n', '          exit 0\n'), /^gutted command \(exit 1 turned into exit 0/],
+  ["verify step gains a non-literal skip condition", sub(BASE, '      - name: Verify deploy (live headers and crons)\n', "      - name: Verify deploy (live headers and crons)\n        if: github.ref == 'refs/heads/never'\n"), /^verify \(switched off or conditioned/],
+  ['smoke step gains an if: on the event name', sub(BASE, '      - name: Smoke test\n', "      - name: Smoke test\n        if: github.event_name == 'workflow_dispatch'\n"), /^smoke \(switched off or conditioned/],
+  ['rollback if: failure() becomes cancelled()', sub(BASE, '    if: failure()\n', '    if: cancelled()\n'), /^rollback \(switched off or conditioned/],
+  ['a control if: is reworded (any diff on the if is flagged)', sub(BASE, '    if: failure()\n', "    if: failure() && github.ref == 'refs/heads/main'\n"), /^rollback \(switched off or conditioned/],
+  ['verify moved into a new job with no needs', sub(cut(BASE, '- name: Verify deploy', '  rollback:'), '  rollback:', '  late-check:\n    runs-on: x\n    timeout-minutes: 5\n    steps:\n      - name: Verify deploy (live headers and crons)\n        run: node ops/deploy-verify.mjs\n  rollback:'), /^verify \(job late-check carries it but does not depend on the deploy job/],
+  ['verify moved into a new job that needs the deploy (it still left its job)', sub(cut(BASE, '- name: Verify deploy', '  rollback:'), '  rollback:', '  late-check:\n    runs-on: x\n    timeout-minutes: 5\n    needs: [deploy]\n    steps:\n      - name: Verify deploy (live headers and crons)\n        run: node ops/deploy-verify.mjs\n  rollback:'), /^verify \(removed from job deploy/],
+  ['deploy trigger push removed', sub(BASE, '  push:\n    branches: [main]\n', '  workflow_dispatch:\n'), /^trigger \(on: lost push/],
+  ['--dry-run added to the deploy command', sub(BASE, 'npx wrangler deploy', 'npx wrangler deploy --dry-run'), /^deploy command \(--dry-run added/],
+  ['timeout decreased', sub(BASE, 'timeout-minutes: 20', 'timeout-minutes: 2'), /^timeout \(job deploy: 20 -> 2/],
+  ['timeout deleted', sub(BASE, '    timeout-minutes: 20\n', ''), /^timeout \(job deploy: 20 -> none/],
+  ['runs-on changed', sub(BASE, '  deploy:\n    runs-on: x', '  deploy:\n    runs-on: y'), /^runs-on \(job deploy changed/],
+  ['concurrency deleted', sub(BASE, 'concurrency:\n  group: deploy\n', ''), /^concurrency/],
+  ['CRLF file with the verify step removed', cut(BASE, '- name: Verify deploy', '  rollback:').replace(/\n/g, '\r\n'), /^verify \(removed/],
 ];
 
 describe('weaken guard: every deploy control, once removed or switched off, is flagged (canon D07-008/D07-011)', () => {
@@ -63,6 +85,9 @@ describe('weaken guard: benign edits are not flagged', () => {
     ['comments and whitespace only', `# a note\n${BASE}\n\n`],
     ['an unrelated step switched off (checkout step with if: false in test job)', sub(BASE, '  test:\n    runs-on: x\n    timeout-minutes: 10\n    steps:\n      - uses', '  test:\n    runs-on: x\n    timeout-minutes: 10\n    steps:\n      - if: false\n        uses')],
     ['a brand new workflow (no base)', BASE],
+    ['the whole file converted to CRLF', BASE.replace(/\n/g, '\r\n')],
+    ['a trigger ADDED', sub(BASE, '  push:\n    branches: [main]\n', '  push:\n    branches: [main]\n  workflow_dispatch:\n')],
+    ['timeout increased and a commented-out old step added', sub(sub(BASE, 'timeout-minutes: 20', 'timeout-minutes: 40'), '      - name: Deploy worker\n', '      # - name: Old verify\n      #   run: node ops/deploy-verify.mjs\n      - name: Deploy worker\n')],
   ];
   for (const [name, after] of BENIGN) it(`passes: ${name}`, () => expect(weakened(name.startsWith('a brand new') ? '' : BASE, after)).toEqual([]));
 });
