@@ -44,13 +44,16 @@ describe('transliterateArabic + suggestStoreSlugs (UIUX F7)', () => {
 });
 
 describe('slugify is linear (CodeQL js/polynomial-redos)', () => {
-  it('100k hyphens, spaces and mixed separators finish under 100 ms', () => {
+  it('100k hyphens, spaces and mixed separators finish under 100 ms; 1M chars under 1 s (a quadratic scan takes minutes there)', () => {
     for (const bad of ['-'.repeat(100_000), ' '.repeat(100_000), 'a' + '- '.repeat(50_000) + '!', '-'.repeat(100_000) + 'a']) {
       const t = performance.now();
       slugify(bad, { ascii: true });
       slugify(bad, { keepTrailingHyphen: true, max: 40 });
       expect(performance.now() - t).toBeLessThan(100);
     }
+    const t1M = performance.now();
+    expect(slugify('a- '.repeat(333_333) + '!', { ascii: true }).length).toBe(333_333 * 2 - 1);
+    expect(performance.now() - t1M).toBeLessThan(1000);
     expect(slugify('-'.repeat(100_000) + 'a ' + '- '.repeat(1000))).toBe('a');
   });
 });
