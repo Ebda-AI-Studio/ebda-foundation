@@ -25,7 +25,7 @@
 set -uo pipefail
 payload="$(cat 2>/dev/null || true)"
 printf '%s' "$payload" | python3 -I -c '
-import json, os, re, sys
+import glob, json, os, re, sys
 try:
     d = json.load(sys.stdin)
 except Exception:
@@ -40,7 +40,9 @@ FILE_MODE = [False]
 # inside a SCRIPT FILE only the by-pattern / kill-all forms are refused: a script that kills a pid variable it started is the policy-compliant way to stop its own child
 FILE_SOFT = {"kill-nonliteral", "kill-no-pid", "unparseable-kill", "dollar-command"}
 FILES_SEEN = set()
-MAX_FILE = 256 * 1024
+MAX_FILE = 4 * 1024 * 1024
+CWDS = [CWD]
+COPIES = {}
 
 def deny(rule, msg):
     if FILE_MODE[0] and rule in FILE_SOFT:
@@ -119,6 +121,18 @@ def tokenize(s):
                 q = None
             elif q == "\"" and c == "\\" and i + 1 < n and s[i + 1] in "\"\\$`":
                 cur.append(s[i + 1]); i += 1
+            elif q == "\"" and c == "$" and i + 1 < n and s[i + 1] == "(":
+                # a $( .. ) inside double quotes is one opaque piece of the word (its own quotes must not close ours); substitutions() analyses its body separately
+                depth, j, iq = 1, i + 2, None
+                while j < n and depth:
+                    ch = s[j]
+                    if iq:
+                        if ch == iq: iq = None
+                    elif ch in ("\x27", "\""): iq = ch
+                    elif ch == "(": depth += 1
+                    elif ch == ")": depth -= 1
+                    j += 1
+                cur.append(s[i:j]); i = j - 1
             else:
                 cur.append(c)
         elif c == "\\" and i + 1 < n:
@@ -268,6 +282,10 @@ def check_segment(seg, depth, prev):
         inner = strip_wrappers(rest, depth)
         if inner and base(inner[0]) in KILLERS:
             deny("xargs-kill", "xargs %s kills pids nobody checked (pgrep ... | xargs kill ends other agents processes). Kill only PIDs you started: kill <numeric pid>." % base(inner[0]))
+        if inner and base(inner[0]) in SHELLS + INTERP and depth < 6:
+            for f in redirect_sources(seg)[:20]:
+                for g in expand_paths(f):
+                    scan_script(g, "shell", depth)
         if inner:
             check_segment(inner, depth + 1, None)
     if prog == "find" and any(a in ("-exec", "-execdir", "-ok", "-okdir") for a in args):
@@ -290,23 +308,82 @@ def check_segment(seg, depth, prev):
         deny("inline-interpreter", "inline %s code that names a kill-by-pattern / kill-all form: refused. Kill only PIDs you started: kill <numeric pid>." % prog)
     if prog in CARRIERS and danger_text(" ".join(args)):
         deny("remote-kill", "%s carries a command that names a kill-by-pattern / kill-all form: refused. Kill only PIDs you started: kill <numeric pid>." % prog)
-    # a segment that runs a FILE
+    # a segment that runs a FILE (or reads script text from stdin)
     if depth < 6:
-        if prog in SHELLS and shell_code(args) is None and "<<<" not in seg:
-            fa = [a for a in args if not a.startswith("-")]
-            if fa: scan_script(fa[0], "shell", depth)
+        if prog in SHELLS:
+            syntax_only = any(re.fullmatch(r"-[A-Za-z]*n[A-Za-z]*", a) for a in args)
+            fa = shell_file_arg(args)
+            if shell_code(args) is not None or "<<<" in seg or syntax_only:
+                pass
+            elif fa is not None and fa not in ("-s", "-", "/dev/stdin"):
+                for f in expand_paths(fa): scan_script(f, "shell", depth)
+            else:
+                stdin_scripts(seg, prev, depth)
         elif prog in ("source", "."):
-            if args: scan_script(args[0], "shell", depth)
+            if args:
+                for f in expand_paths(args[0]): scan_script(f, "shell", depth)
+            else:
+                stdin_scripts(seg, prev, depth)
         elif (prog in INTERP or prog in ("awk",)) and not inline:
             fa = [a for a in args if not a.startswith("-")]
-            if fa and prog != "awk": scan_script(fa[0], "interp", depth)
+            if fa and prog != "awk":
+                for f in expand_paths(fa[0]): scan_script(f, "interp", depth)
         elif "/" in seg[0] and prog not in KILLERS:
-            scan_script(seg[0], "auto", depth)
+            for f in expand_paths(seg[0]): scan_script(f, "auto", depth)
     if prog in ("lockf", "flock") and "git" in seg and "push" in seg[seg.index("git"):]:
         deny("lock-git-push", "wrapping git push in a lock deadlocks when the pre-push hook takes the same lock (3600 s). Run a plain git push.")
 
 def resolve(path):
-    return os.path.normpath(os.path.join(CWD, os.path.expanduser(path)))
+    return os.path.normpath(os.path.join(CWDS[-1], os.path.expanduser(path)))
+
+def brace_expand(w):
+    m = re.search(r"\{([^{}]*,[^{}]*)\}", w)
+    if not m:
+        return [w]
+    out = []
+    for alt in m.group(1).split(","):
+        out.extend(brace_expand(w[:m.start()] + alt + w[m.end():]))
+    return out[:200]
+
+def expand_paths(arg):
+    """a script argument with * ? [ or {a,b}: every match (capped). An argument built by a substitution or variable cannot be expanded: not scanned (residual)."""
+    if "$" in arg or "`" in arg:
+        return []
+    if not re.search(r"[*?\[{]", arg):
+        return [arg]
+    out = []
+    for w in brace_expand(arg):
+        if re.search(r"[*?\[]", w):
+            out.extend(sorted(glob.glob(resolve(w)))[:200])
+        else:
+            out.append(w)
+    return out[:200]
+
+def shell_file_arg(args):
+    """the script a shell runs: skip options, including those that take a value (-o NAME, -eo pipefail, +o, -O shopt)"""
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--":
+            return args[i + 1] if i + 1 < len(args) else None
+        if a in ("-o", "+o", "-O", "+O") or re.fullmatch(r"[-+][A-Za-z]*[oO]", a):
+            i += 2
+            continue
+        if a.startswith("-") or a.startswith("+"):
+            i += 1
+            continue
+        return a
+    return None
+
+def redirect_sources(seg):
+    out = []
+    for i, t in enumerate(seg):
+        m = re.fullmatch(r"[0-9]*<([^<&(].*)", t)
+        if m:
+            out.append(m.group(1))
+        elif re.fullmatch(r"[0-9]*<", t) and i + 1 < len(seg):
+            out.append(seg[i + 1])
+    return out
 
 def written_targets(tokens):
     out = set()
@@ -322,6 +399,17 @@ def written_targets(tokens):
                 if not a.startswith("-"): out.add(resolve(a))
     return out
 
+def stdin_scripts(seg, prev, depth):
+    """bash < f, bash -s < f, bash /dev/stdin < f, cat f | bash, bash <(cat f): the text arrives on stdin, so read its source"""
+    srcs = list(redirect_sources(seg))
+    if prev and base(prev[0]) == "cat":
+        srcs += [a for a in prev[1:] if not a.startswith("-")]
+    for m in re.finditer(r"<\(\s*cat\s+([^\s)]+)", RAW):
+        srcs.append(m.group(1))
+    for f in srcs[:20]:
+        for g in expand_paths(f):
+            scan_script(g, "shell", depth)
+
 def scan_script(path, kind, depth):
     """kind: shell | interp | auto (shebang decides). Existing small text file: scan its content with the same rules. Missing file: judged from the text of this command."""
     p = resolve(path)
@@ -329,25 +417,33 @@ def scan_script(path, kind, depth):
         return
     FILES_SEEN.add(p)
     if not os.path.isfile(p):
+        if p in COPIES:
+            FILES_SEEN.discard(p)
+            scan_script(COPIES[p], kind, depth + 1)
+            return
         if p in WRITTEN:
             if danger_text(RAW):
                 deny("script-file", "this command writes %s and runs it, and its text names a kill-by-pattern / kill-all form: refused." % path)
         return
     try:
-        if os.path.getsize(p) > MAX_FILE:
-            return
+        size = os.path.getsize(p)
         with open(p, "rb") as fh:
             raw = fh.read(MAX_FILE + 1)
     except OSError:
         return
+    if kind == "auto" and not os.access(p, os.X_OK):
+        return
     if b"\x00" in raw[:2048]:
         return
+    if size > MAX_FILE:
+        deny("script-file", "the script %s is larger than %d MB and cannot be scanned for kill forms: refused (fail closed). Split it or run a smaller file." % (path, MAX_FILE // (1024 * 1024)))
     text = raw.decode("utf-8", "ignore")
     if kind == "auto":
         first = text.split("\n", 1)[0]
         kind = "interp" if re.match(r"#!.*\b(python[0-9.]*|node|nodejs|perl|ruby|php|lua|deno|bun)\b", first) else "shell"
     prev_file = CURRENT_FILE[0]
     prev_mode = FILE_MODE[0]
+    prev_cwds = list(CWDS)
     CURRENT_FILE[0] = path
     try:
         FILE_MODE[0] = True
@@ -359,10 +455,50 @@ def scan_script(path, kind, depth):
     finally:
         CURRENT_FILE[0] = prev_file
         FILE_MODE[0] = prev_mode
+        CWDS[:] = prev_cwds
 
 WRITTEN = set()
 
+def track_effects(seg):
+    """cd / pushd change where later relative script paths resolve; cp / mv / ln make a destination that does not exist yet stand for its source"""
+    w = strip_wrappers(seg, 99)
+    if not w:
+        return
+    prog, args = base(w[0]), drop_redirects(w[1:])
+    if prog in ("cd", "pushd"):
+        tgt = [a for a in args if not a.startswith("-")]
+        if tgt and "$" not in tgt[0] and "`" not in tgt[0] and tgt[0] != "-":
+            CWDS[-1] = resolve(tgt[0])
+    elif prog in ("cp", "mv", "ln"):
+        ops = [a for a in args if not a.startswith("-")]
+        if len(ops) == 2:
+            COPIES[resolve(ops[1])] = resolve(ops[0])
+
+def strip_comments(c):
+    """a # that starts a word (outside quotes) is a comment to end of line: its words and backticks are prose, not commands"""
+    out = []
+    for line in c.split("\n"):
+        q, i, cut = None, 0, None
+        while i < len(line):
+            ch = line[i]
+            if q:
+                if ch == q:
+                    q = None
+                elif ch == "\\" and q == "\"":
+                    i += 1
+            elif ch == "\\":
+                i += 1
+            elif ch in ("\x27", "\""):
+                q = ch
+            elif ch == "#" and (i == 0 or line[i - 1] in " \t;&|("):
+                cut = i
+                break
+            i += 1
+        out.append(line if cut is None else line[:cut])
+    return "\n".join(out)
+
 def analyse(c, depth=0):
+    c = strip_comments(c)
     for sub in substitutions(c):
         analyse(sub, depth + 1)
     tokens = tokenize(c)
@@ -377,12 +513,21 @@ def analyse(c, depth=0):
         if t in SEPS:
             if cur: segs.append(cur)
             cur = []
+            if t in ("(", ")"):
+                segs.append([t])
         else:
             cur.append(t)
     if cur: segs.append(cur)
     prev = None
+    scope = []
     for seg in segs:
+        if seg == ["("]:
+            scope.append(CWDS[-1]); continue
+        if seg == [")"]:
+            if scope: CWDS[-1] = scope.pop()
+            continue
         check_segment(seg, depth, prev)
+        track_effects(seg)
         prev = seg
 
 analyse(cmd)
