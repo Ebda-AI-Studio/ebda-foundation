@@ -40,7 +40,7 @@ the face. Numbers and Latin runs inside Arabic stay LTR (`<bdi>` / `dir="ltr"`).
 ### Icons (UIUX F1)
 
 Icon set = `lucide-react`, 16px in 32px controls and 20px in 40/44px controls, stroke 1.75. Never a text glyph (`↑ ↓ ◉ ◌ ⧉ ✕ ⋮ ▼ ◀ ▶ ↶ ↷`); guard G7 (`iconGlyphIssues`) fails on them in JSX text, baseline may only shrink.
-Icon-only buttons are `IconButton` (components.md) and carry `aria-label`. Directional icons (chevrons, arrows, back, panel open/close) mirror in RTL (`rtl:-scale-x-100`); eye, trash and grip do not.
+Icon-only buttons are `IconButton` (components.md) and carry `aria-label`. Only chevrons mirror in RTL (`rtl:-scale-x-100`); back and panel icons are swapped by direction (the table), not mirrored; eye, trash and grip never change.
 
 | Action | Icon |
 |---|---|

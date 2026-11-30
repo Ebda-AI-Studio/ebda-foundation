@@ -81,15 +81,16 @@ export function navIssues(file: string, src: string, navFns: readonly string[]):
 /** G7: the characters that must be a lucide icon, never JSX text (UIUX F1). */
 export const ICON_GLYPHS = '\u2191\u2193\u25C9\u25CC\u29C9\u2715\u22EE\u25BC\u25C0\u25B6\u21B6\u21B7';
 
-/** G7: `file:line` of every JSX text node (or `{'...'}` string child) holding one of `ICON_GLYPHS`. Comments are ignored. */
+/** G7: `file:line` of every JSX text run (text, mixed text + `{label}`, or a string literal inside `{...}`) holding one of `ICON_GLYPHS`. Comments and attribute strings are ignored. */
 export function iconGlyphIssues(file: string, src: string): string[] {
   const code = stripComments(src);
   const out: string[] = [];
   const has = new RegExp(`[${ICON_GLYPHS}]`);
-  const text = />([^<>{}]*)(?=<)|>\s*\{\s*(['"`])([^'"`]*)\2\s*\}/g;
+  const run = />([^<>]*)(?=<)/g;
   let m: RegExpExecArray | null;
-  while ((m = text.exec(code))) {
-    if (has.test(m[1] ?? m[3] ?? '')) out.push(`${file}:${code.slice(0, m.index).split('\n').length}`);
+  while ((m = run.exec(code))) {
+    const at = (m[1] ?? '').search(has);
+    if (at >= 0) out.push(`${file}:${code.slice(0, m.index + 1 + at).split('\n').length}`);
   }
   return out;
 }

@@ -41,6 +41,12 @@ describe('G7 icon glyphs (UIUX F1)', () => {
       expect(iconGlyphIssues('a.tsx', `<span>{'${g}'}</span>`), g).toEqual(['a.tsx:1']);
     }
   });
+  it('flags mixed text and string literals inside JSX expressions', () => {
+    expect(iconGlyphIssues('a.tsx', '<b>\u2715 {label}</b>')).toEqual(['a.tsx:1']);
+    expect(iconGlyphIssues('a.tsx', '<b>{label} \u2191</b>')).toEqual(['a.tsx:1']);
+    expect(iconGlyphIssues('a.tsx', '<b>{open ? "\u25BC" : "\u25B6"}</b>')).toEqual(['a.tsx:1']);
+    expect(iconGlyphIssues('a.tsx', '<b>\n  {label}\n  \u22EE\n</b>')).toEqual(['a.tsx:3']);
+  });
   it('lets lucide icons, prose, comments, attribute strings and data strings through', () => {
     expect(iconGlyphIssues('a.tsx', '<button><ArrowUp size={16} /></button>')).toEqual([]);
     expect(iconGlyphIssues('a.tsx', '// ↑ up\n/* ✕ */\n<b>ok</b>')).toEqual([]);
