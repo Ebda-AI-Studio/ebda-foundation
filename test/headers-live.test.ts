@@ -173,3 +173,22 @@ describe('review round: real third parties must not fail', () => {
     }
   });
 });
+
+describe('review round 3: script-src-elem / script-src-attr and TLD wildcards', () => {
+  const base = "object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+  it('script-src-elem and script-src-attr are held to the same rules', () => {
+    expect(strictCspProblems(parseCsp(`script-src 'nonce-a'; script-src-elem 'nonce-a'; script-src-attr 'none'; ${base}`))).toEqual([]);
+    expect(strictCspProblems(parseCsp(`script-src 'nonce-a'; script-src-elem 'unsafe-eval' 'self'; ${base}`))[0]).toMatch(/script-src-elem has 'unsafe-eval'/);
+    expect(strictCspProblems(parseCsp(`script-src 'nonce-a'; script-src-attr 'unsafe-inline'; ${base}`))[0]).toMatch(/script-src-attr has 'unsafe-inline'/);
+    expect(strictCspProblems(parseCsp(`script-src 'self'; script-src-elem https:; ${base}`))[0]).toMatch(/script-src-elem allows https:/);
+  });
+  it('a script need is judged on script-src-elem when present', () => {
+    const tp = policy.thirdParties;
+    expect(thirdPartyProblems([parseCsp("script-src 'self' https://us-assets.i.posthog.com; script-src-elem 'self'; connect-src https://us.i.posthog.com")], ['posthog'], tp)[0]).toMatch(/posthog: script-src blocks/);
+    expect(thirdPartyProblems([parseCsp("script-src 'self'; script-src-elem 'self' https://us-assets.i.posthog.com; connect-src https://us.i.posthog.com")], ['posthog'], tp)).toEqual([]);
+  });
+  it('TLD-style wildcard sources are rejected in script directives', () => {
+    for (const w of ['https://*.com', '*.io', 'https://*.co.uk', '*.com.eg']) expect(strictCspProblems(parseCsp(`script-src 'self' ${w}; ${base}`))[0], w).toMatch(/TLD wildcard/);
+    expect(strictCspProblems(parseCsp(`script-src 'self' https://*.posthog.com; ${base}`))).toEqual([]);
+  });
+});

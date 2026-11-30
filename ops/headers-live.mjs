@@ -31,7 +31,7 @@ export function parseCsp(policy) {
 export const splitPolicies = (value) => String(value ?? '').split(',').map((s) => s.trim()).filter(Boolean).map(parseCsp);
 
 const FALLBACK = {
-  'script-src': ['default-src'], 'style-src': ['default-src'], 'img-src': ['default-src'], 'font-src': ['default-src'], 'connect-src': ['default-src'],
+  'script-src': ['default-src'], 'script-src-elem': ['script-src', 'default-src'], 'script-src-attr': ['script-src', 'default-src'], 'style-src': ['default-src'], 'img-src': ['default-src'], 'font-src': ['default-src'], 'connect-src': ['default-src'],
   'frame-src': ['child-src', 'default-src'], 'worker-src': ['child-src', 'script-src', 'default-src'], 'object-src': ['default-src'],
 };
 
@@ -70,20 +70,27 @@ export function admits(sources, need) {
   return false;
 }
 
-/** Strictness problems of one enforced policy (strings; empty = strict). */
+const TRUST = /^'(?:nonce-|sha(?:256|384|512)-)/;
+const TLD_WILDCARD = /^(?:[a-z][a-z0-9+.-]*:\/\/)?\*\.(?:[a-z0-9-]+|co\.uk|com\.eg|org\.eg|gov\.eg|edu\.eg|com\.sa|com\.kw)(?::\d+)?$/;
+
+/** Strictness problems of one enforced policy (strings; empty = strict). Checks script-src and, when present, script-src-elem and script-src-attr (each after its own fallback). */
 export function strictCspProblems(csp) {
   const p = [];
   if (!csp.has('default-src') && !csp.has('script-src')) p.push('no default-src or script-src');
-  const script = effective(csp, 'script-src') ?? [];
-  const low = script.map((s) => s.toLowerCase());
-  if (low.includes("'unsafe-eval'")) p.push("script-src has 'unsafe-eval'");
-  const trust = low.some((x) => /^'(?:nonce-|sha(?:256|384|512)-)/.test(x)) || low.includes("'strict-dynamic'");
-  // CSP3 browsers ignore 'unsafe-inline', host sources, * and scheme sources once a nonce/hash/'strict-dynamic' is present; they stay as the CSP2 fallback (`'nonce-x' 'strict-dynamic' https: 'unsafe-inline'`).
-  if (low.includes("'unsafe-inline'") && !trust) p.push("script-src has 'unsafe-inline' without a nonce/hash/'strict-dynamic'");
-  if (!trust) for (const wild of ['*', 'https:', 'http:', 'data:']) if (low.includes(wild)) p.push(`script-src allows ${wild}`);
-  if (low.includes("'strict-dynamic'") && !low.some((x) => /^'(?:nonce-|sha(?:256|384|512)-)/.test(x))) p.push("script-src has 'strict-dynamic' with no nonce/hash: it trusts nothing");
+  for (const dir of ['script-src', 'script-src-elem', 'script-src-attr']) {
+    if (dir !== 'script-src' && !csp.has(dir)) continue;
+    const low = (effective(csp, dir) ?? []).map((x) => x.toLowerCase());
+    if (low.includes("'unsafe-eval'")) p.push(`${dir} has 'unsafe-eval'`);
+    const hasTrust = low.some((x) => TRUST.test(x));
+    const trust = hasTrust || low.includes("'strict-dynamic'");
+    // CSP3 browsers ignore 'unsafe-inline', host sources, * and scheme sources once a nonce/hash/'strict-dynamic' is present; they stay as the CSP2 fallback (`'nonce-x' 'strict-dynamic' https: 'unsafe-inline'`).
+    if (low.includes("'unsafe-inline'") && !trust) p.push(`${dir} has 'unsafe-inline' without a nonce/hash/'strict-dynamic'`);
+    if (!trust) for (const wild of ['*', 'https:', 'http:', 'data:']) if (low.includes(wild)) p.push(`${dir} allows ${wild}`);
+    if (!trust) for (const src of low) if (TLD_WILDCARD.test(src)) p.push(`${dir} allows the TLD wildcard ${src}`);
+    if (low.includes("'strict-dynamic'") && !hasTrust) p.push(`${dir} has 'strict-dynamic' with no nonce/hash: it trusts nothing`);
+  }
   const obj = effective(csp, 'object-src');
-  if (!obj || !obj.map((s) => s.toLowerCase()).includes("'none'")) p.push("object-src is not 'none'");
+  if (!obj || !obj.map((x) => x.toLowerCase()).includes("'none'")) p.push("object-src is not 'none'");
   for (const d of ['base-uri', 'frame-ancestors']) if (!csp.has(d)) p.push(`no ${d}`);
   return p;
 }
@@ -102,8 +109,10 @@ export function thirdPartyProblems(policies, uses, thirdParties) {
     if (!tp) { out.push(`${name}: not in the third-party allowlist (policy file)`); continue; }
     for (const need of tp.needs) {
       // 'strict-dynamic' + nonce/hash: browsers ignore host sources in script-src, so a script need is met by the nonce'd bootstrap, never by a host listed beside it.
-      const dynamic = (csp) => need.directive === 'script-src' && (effective(csp, 'script-src') ?? []).some((x) => x.toLowerCase() === "'strict-dynamic'");
-      const blockedBy = policies.filter((csp) => (dynamic(csp) ? !trustsDynamically(effective(csp, 'script-src')) : !need.anyOf.some((o) => admits(effective(csp, need.directive), o))));
+      // external <script src> is governed by script-src-elem (falling back to script-src, then default-src)
+      const dir = need.directive === 'script-src' ? 'script-src-elem' : need.directive;
+      const dynamic = (csp) => need.directive === 'script-src' && (effective(csp, dir) ?? []).some((x) => x.toLowerCase() === "'strict-dynamic'");
+      const blockedBy = policies.filter((csp) => (dynamic(csp) ? !trustsDynamically(effective(csp, dir)) : !need.anyOf.some((o) => admits(effective(csp, dir), o))));
       if (blockedBy.length) out.push(`${name}: ${need.directive} blocks ${need.anyOf[0]}${need.anyOf.length > 1 ? ` (or ${need.anyOf.length - 1} alternative(s))` : ''}`);
     }
   }
