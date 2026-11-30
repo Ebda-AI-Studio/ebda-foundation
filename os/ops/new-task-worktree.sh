@@ -75,7 +75,7 @@ DEF="$(git -C "$ROOT" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/d
 if [ -z "$DEF" ]; then for b in main master; do git -C "$ROOT" show-ref --verify --quiet "refs/remotes/origin/$b" && { DEF="$b"; break; }; done; fi
 [ -z "$DEF" ] && DEF="main"
 if grep -qx "worktree $WT" < <(git -C "$ROOT" worktree list --porcelain); then
-  echo "already exists: $WT"; exit 0
+  echo "already exists: $WT"; bash "$(dirname "$0")/hooks-installed-check.sh" "$WT" || exit 1; exit 0
 fi
 # Reuse the branch if it already exists (e.g. resuming), else create off fresh default.
 if git -C "$ROOT" show-ref --verify --quiet "refs/heads/$BRANCH"; then
@@ -91,6 +91,12 @@ fi
 # Deps via the shared APFS-clone cache (near-zero disk). Non-fatal; WT_SKIP_DEPS=1 to skip.
 if [ "${WT_SKIP_DEPS:-0}" != "1" ] && [ -f "$WT/package.json" ] && [ -x "$(dirname "$0")/wt-deps.sh" ]; then
   bash "$(dirname "$0")/wt-deps.sh" "$WT" || echo "WARN: wt-deps failed - run: wt-deps.sh $WT" >&2
+fi
+# Hooks gate (2026-11-30): a repo that declares core.hooksPath (husky -> .husky/_) but has no such dir in the new worktree runs
+# NO pre-push hook, silently (ebda-store: three ungated pushes). wt-deps.sh repairs it; this refuses to report success otherwise.
+# Runs even with WT_SKIP_DEPS=1 / no package.json: skipping deps never excuses a fail-open gate.
+if ! bash "$(dirname "$0")/hooks-installed-check.sh" "$WT"; then
+  echo "ERROR: worktree $WT was created but its git hooks are not installed - do NOT push from it until fixed." >&2; exit 1
 fi
 echo "✅ worktree: $WT"
 echo "   branch:   $BRANCH (off origin/$DEF)"
