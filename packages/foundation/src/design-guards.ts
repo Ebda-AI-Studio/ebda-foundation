@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { BRAND_ASSET_SHA256 } from './brand-assets';
-import { COOKIE_BAR } from './tokens';
+import { COOKIE_BAR, isOrange } from './tokens';
 
 /**
  * Design language v2.1 guards (docs: design/DESIGN.md "Banned" + "Guards"). Pure functions over source text; a product's unit test walks its CSS / TS / HTML
@@ -13,6 +13,9 @@ import { COOKIE_BAR } from './tokens';
  *   demo-raster                                       raster screenshot of a demo store on a marketing/company page (demoRasterIssues)
  *   cookie-bar                                        measured cookie bar geometry (cookieBarIssues)
  *   link                                              dead "#", admin hosts, coming-soon linked as live (linkIssues)
+ *   target-size                                       interactive target under 44 px (48 px in a `merchant-flow`), Decision 40 / D12-016 (targetSizeIssues)
+ *   font-family                                       any family outside the Plex pair (fontFamilyIssues, D12-002)
+ *   orange                                            an orange-hue colour in an Ebda surface (orangeIssues, D12-002)
  */
 export interface Issue { rule: string; line: number; text: string }
 
@@ -174,4 +177,144 @@ export function cookieBarIssues(box: { top: number; bottom: number; left: number
   if (box.left > 1 || Math.abs(box.right - vp.width) > 1) bad.push('not full width');
   if (vp.width >= COOKIE_BAR.desktopMinWidth && box.height > COOKIE_BAR.maxHeightDesktop) bad.push(`height ${box.height} > ${COOKIE_BAR.maxHeightDesktop} on desktop`);
   return bad.map((text) => ({ rule: 'cookie-bar', line: 0, text }));
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------
+// Decision 40 / D12-016: tap targets >= 44 px everywhere, >= 48 px on one-handed merchant flows. D12-002: one type family (the Plex pair), no orange.
+
+export const TARGET_MIN_PX = 44;
+export const TARGET_MERCHANT_MIN_PX = 48;
+
+const INTERACTIVE_SEL = /(?:^|[\s,>+~])(?:button|a|input|select|summary)(?![\w-])|\[role\s*=\s*["']?(?:button|link|tab|menuitem|switch|checkbox|radio)|[.#][\w-]*(?:btn|button)[\w-]*/i;
+const INTERACTIVE_TAG = /^(?:button|a|input|select|summary)$/i;
+const MERCHANT_MARK = /merchant-flow/;
+
+/** px value of a CSS length (px, or rem/em at 16px); undefined for var()/%/auto/calc. */
+function px(v: string): number | undefined {
+  const m = /^(-?\d*\.?\d+)(px|rem|em)?$/.exec(v.trim());
+  if (!m) return undefined;
+  const n = Number(m[1]);
+  return m[2] === 'rem' || m[2] === 'em' ? n * 16 : n;
+}
+
+/** Tailwind spacing class value in px: `h-11` = 44, `h-[40px]` = 40; undefined if not a plain size. */
+function twPx(v: string): number | undefined {
+  const arb = /^\[(.+)\]$/.exec(v);
+  if (arb) return px(arb[1]!);
+  return /^\d*\.?\d+$/.test(v) ? Number(v) * 4 : undefined;
+}
+
+/**
+ * Interactive targets below the floor. Floor = 44 px; 48 px when the element or rule carries the `merchant-flow` marker (a class, a selector, or the whole file via
+ * `opts.merchantFlow`). Checks (a) CSS rules on interactive selectors with an explicit height/width (px/rem; var() is trusted), (b) Tailwind `h-/w-/size-/min-h-/min-w-`
+ * (and `[Npx]`) on <button>/<a>/<input>/<select>/<summary> or role=button tags. Effective size = max(min-*, fixed). Allow: `design-allow: target-size - <why>`.
+ */
+export function targetSizeIssues(src: string, opts: { merchantFlow?: boolean } = {}): Issue[] {
+  const out: Issue[] = [];
+  const lines = src.split('\n');
+  const lineOf = (index: number) => src.slice(0, index).split('\n').length;
+  const floorFor = (marked: boolean) => (opts.merchantFlow || marked ? TARGET_MERCHANT_MIN_PX : TARGET_MIN_PX);
+  const push = (index: number, text: string) => {
+    const line = lineOf(index);
+    if (!allowed(lines, line - 1, 'target-size')) out.push({ rule: 'target-size', line, text: text.slice(0, 140) });
+  };
+
+  for (const b of cssBlocks(src)) {
+    if (!INTERACTIVE_SEL.test(b.selector)) continue;
+    const floor = floorFor(MERCHANT_MARK.test(b.selector) || MERCHANT_MARK.test(lines[lineOf(b.index) - 2] ?? ''));
+    for (const axis of [['height', 'block-size'], ['width', 'inline-size']] as const) {
+      const val = (names: readonly string[], prefix: string) => {
+        for (const n of names) {
+          const m = new RegExp(`(?:^|[;{\\s])${prefix}${n}\\s*:\\s*([^;}]+)`).exec(b.body);
+          if (m) return px(m[1]!);
+        }
+        return undefined;
+      };
+      const fixed = val(axis, '');
+      const min = val(axis, 'min-');
+      if (fixed === undefined && min === undefined) continue;
+      const eff = Math.max(fixed ?? 0, min ?? 0);
+      if (eff < floor) push(b.index + b.selector.length, `${b.selector.trim()} { ${axis[0]} ${eff}px } < ${floor}px`);
+    }
+  }
+
+  for (const m of src.matchAll(/<(\w+)\b((?:[^<>"'`]|"[^"]*"|'[^']*'|`[^`]*`|\{[^{}]*\})*)>/g)) {
+    const tag = m[1]!, attrs = m[2]!;
+    if (!INTERACTIVE_TAG.test(tag) && !/role\s*=\s*["']button["']/.test(attrs)) continue;
+    if (/type\s*=\s*["'](?:hidden|checkbox|radio)["']/.test(attrs) && tag === 'input') continue;
+    const cls = /(?:className|class)\s*=\s*(?:"([^"]*)"|'([^']*)'|\{`([^`]*)`\})/.exec(attrs);
+    if (!cls) continue;
+    const classes = (cls[1] ?? cls[2] ?? cls[3] ?? '').split(/\s+/).map((c) => c.replace(/^(?:[\w-]+:)+/, ''));
+    const floor = floorFor(MERCHANT_MARK.test(attrs));
+    for (const [fixedP, minP] of [['h', 'min-h'], ['w', 'min-w']] as const) {
+      let fixed: number | undefined, min: number | undefined;
+      for (const c of classes) {
+        const mm = /^(h|w|size|min-h|min-w)-(.+)$/.exec(c);
+        if (!mm) continue;
+        const v = twPx(mm[2]!);
+        if (v === undefined) continue;
+        if (mm[1] === fixedP || mm[1] === 'size') fixed = Math.max(fixed ?? 0, v);
+        else if (mm[1] === minP) min = Math.max(min ?? 0, v);
+      }
+      if (fixed === undefined && min === undefined) continue;
+      const eff = Math.max(fixed ?? 0, min ?? 0);
+      if (eff < floor) { push(m.index!, `<${tag}> ${fixedP === 'h' ? 'height' : 'width'} ${eff}px < ${floor}px`); break; }
+    }
+  }
+  return out;
+}
+
+/** The Plex pair (FONT.stack) plus generic/system fallbacks. Anything else in a font-family is a second family. */
+export const ALLOWED_FONT_FAMILIES: readonly string[] = ['ibm plex sans arabic', 'ibm plex sans', 'system-ui', '-apple-system', 'blinkmacsystemfont', 'segoe ui', 'sans-serif', 'ui-sans-serif', 'inherit', 'initial', 'unset', 'revert'];
+
+/**
+ * One font family (D12-002, DS-FONT-1): every CSS `font-family` / `font` shorthand and Tailwind `font-serif|font-mono|font-[...]` must resolve to the Plex pair.
+ * `var(...)` is trusted (tokens are checked at the token). Merchant storefront looks keep their own fonts: `design-allow: font-family - <why>`.
+ */
+export function fontFamilyIssues(src: string): Issue[] {
+  const out: Issue[] = [];
+  const lines = src.split('\n');
+  const bad = (list: string): string | undefined => {
+    for (const raw of list.split(',')) {
+      const fam = raw.trim().replace(/^["']|["']$/g, '').replace(/\s*!important$/, '').toLowerCase();
+      if (!fam || /^var\(/.test(fam)) continue;
+      if (!ALLOWED_FONT_FAMILIES.includes(fam)) return raw.trim();
+    }
+    return undefined;
+  };
+  lines.forEach((text, i) => {
+    const add = (what: string) => { if (!allowed(lines, i, 'font-family')) out.push({ rule: 'font-family', line: i + 1, text: what.slice(0, 120) }); };
+    for (const m of text.matchAll(/(?<![\w-])font-family\s*:\s*([^;}]+)/g)) { const b = bad(m[1]!); if (b) add(`font-family: ${b}`); }
+    for (const m of text.matchAll(/(?<![\w-])font\s*:\s*([^;}]+)/g)) {
+      const after = /\d(?:px|rem|em|%)?(?:\/[\d.]+[a-z%]*)?\s+(.+)$/.exec(m[1]!.trim());
+      if (after && !/var\(/.test(m[1]!)) { const b = bad(after[1]!); if (b) add(`font: ${b}`); }
+    }
+    for (const m of text.matchAll(/(?<![\w-])font-(serif|mono|\[[^\]]+\])(?![\w-])/g)) if (!/^\[\s*\d/.test(m[1]!) && !/^\[(?:length|weight|color):/.test(m[1]!)) add(`tailwind font-${m[1]}`);
+  });
+  return out;
+}
+
+const hex6 = (h: string) => (h.length === 4 ? `#${h[1]}${h[1]}${h[2]}${h[2]}${h[3]}${h[3]}` : h);
+const toHex = (r: number, g: number, b: number) => `#${[r, g, b].map((n) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0')).join('')}`;
+function hslToHex(h: number, s: number, l: number): string {
+  const a = s * Math.min(l, 1 - l);
+  const f = (n: number) => { const k = (n + h / 30) % 12; return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); };
+  return toHex(f(0) * 255, f(8) * 255, f(4) * 255);
+}
+
+/**
+ * No orange hue in any Ebda surface (D12-002; merchants choose their own colours inside their storefront). Detects `#rgb`, `#rrggbb`, `rgb()` and `hsl()` whose
+ * colour `isOrange` (hue 20-40 deg, saturation > 0.8; brass/gold #B08D57 is metal and passes, Ruling METAL-1). Allow: `design-allow: orange - <why>`.
+ */
+export function orangeIssues(src: string): Issue[] {
+  const out: Issue[] = [];
+  const lines = src.split('\n');
+  lines.forEach((text, i) => {
+    const hits: string[] = [];
+    for (const m of text.matchAll(/#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})(?![0-9a-zA-Z])/g)) if (isOrange(hex6(m[0]))) hits.push(m[0]);
+    for (const m of text.matchAll(/rgba?\(\s*(\d{1,3})[\s,]+(\d{1,3})[\s,]+(\d{1,3})/g)) { const h = toHex(+m[1]!, +m[2]!, +m[3]!); if (isOrange(h)) hits.push(m[0] + ')'); }
+    for (const m of text.matchAll(/hsla?\(\s*(-?[\d.]+)(?:deg)?[\s,]+([\d.]+)%[\s,]+([\d.]+)%/g)) { const h = hslToHex(((+m[1]! % 360) + 360) % 360, +m[2]! / 100, +m[3]! / 100); if (isOrange(h)) hits.push(m[0] + ')'); }
+    for (const hit of hits) if (!allowed(lines, i, 'orange')) out.push({ rule: 'orange', line: i + 1, text: hit });
+  });
+  return out;
 }

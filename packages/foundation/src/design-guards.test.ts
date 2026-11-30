@@ -165,3 +165,80 @@ describe('product panel', () => {
     expect(chatExchangeHtml({ label: 'l', customer: '<b>', ai: 'a', aiTag: 't' })).toContain('&lt;b&gt;');
   });
 });
+
+import { fontFamilyIssues, orangeIssues, targetSizeIssues } from './design-guards';
+
+describe('target size (Decision 40, D12-016)', () => {
+  it('flags CSS targets under 44 px, accepts 44 and var()', () => {
+    expect(targetSizeIssues('.ebda-btn{min-block-size:40px}').map((i) => i.rule)).toEqual(['target-size']);
+    expect(targetSizeIssues('button{height:32px}')).toHaveLength(1);
+    expect(targetSizeIssues('a.cta{min-height:2.5rem}')).toHaveLength(1);
+    expect(targetSizeIssues('.ebda-btn{min-block-size:44px;inline-size:100%}')).toEqual([]);
+    expect(targetSizeIssues('button{min-height:var(--ebda-control-height)}')).toEqual([]);
+    expect(targetSizeIssues('.card{height:20px}')).toEqual([]);
+  });
+  it('48 px on a merchant-flow (selector, tag marker, or file option)', () => {
+    expect(targetSizeIssues('.merchant-flow button{min-height:44px}')).toHaveLength(1);
+    expect(targetSizeIssues('.merchant-flow button{min-height:48px}')).toEqual([]);
+    expect(targetSizeIssues('<button className="merchant-flow min-h-11">x</button>')).toHaveLength(1);
+    expect(targetSizeIssues('<button className="merchant-flow min-h-12">x</button>')).toEqual([]);
+    expect(targetSizeIssues('.ebda-btn{min-height:44px}', { merchantFlow: true })).toHaveLength(1);
+    expect(targetSizeIssues('.ebda-btn{min-height:44px}')).toEqual([]);
+  });
+  it('Tailwind classes: h-10 fails, h-11 and min-h-11 pass, min-h wins over small h, variants are stripped, non-interactive ignored', () => {
+    expect(targetSizeIssues('<button className="h-10 px-3">x</button>')).toHaveLength(1);
+    expect(targetSizeIssues('<a href="/x" class="size-8">x</a>')).toHaveLength(1);
+    expect(targetSizeIssues('<button className="h-[32px]">x</button>')).toHaveLength(1);
+    expect(targetSizeIssues('<button className="h-11">x</button>')).toEqual([]);
+    expect(targetSizeIssues('<button className="h-8 min-h-11">x</button>')).toEqual([]);
+    expect(targetSizeIssues('<button className="md:h-6">x</button>')).toHaveLength(1);
+    expect(targetSizeIssues('<div className="h-4 w-4">x</div>')).toEqual([]);
+    expect(targetSizeIssues('<button className="px-3">x</button>')).toEqual([]);
+  });
+  it('the allow-list needs a reason', () => {
+    expect(targetSizeIssues('/* design-allow: target-size - dense admin table */\nbutton{height:32px}')).toEqual([]);
+    expect(targetSizeIssues('/* design-allow: target-size */\nbutton{height:32px}')).toHaveLength(1);
+  });
+  it('the foundation components.css itself passes', () => {
+    expect(targetSizeIssues(readFileSync(new URL('./components.css', import.meta.url), 'utf8'))).toEqual([]);
+  });
+});
+
+describe('one font family (D12-002)', () => {
+  it('accepts the Plex pair, the token stack and var()', () => {
+    expect(fontFamilyIssues('body{font-family:"IBM Plex Sans Arabic","IBM Plex Sans",system-ui,sans-serif}\n.a{font-family:var(--ebda-font-ui)}\n.b{font:500 1rem/1.5 var(--ebda-font-ui)}')).toEqual([]);
+  });
+  it('flags a second family, in font-family, font shorthand and Tailwind', () => {
+    expect(fontFamilyIssues('body{font-family:Inter,sans-serif}').map((i) => i.rule)).toEqual(['font-family']);
+    expect(fontFamilyIssues('.a{font-family:"Playfair Display",serif}')).toHaveLength(1);
+    expect(fontFamilyIssues('.a{font:500 16px/1.5 Georgia,serif}')).toHaveLength(1);
+    expect(fontFamilyIssues('<p className="font-serif">x</p>')).toHaveLength(1);
+    expect(fontFamilyIssues('<p className="font-mono">x</p>')).toHaveLength(1);
+    expect(fontFamilyIssues(`<p className="font-['Lora']">x</p>`)).toHaveLength(1);
+    expect(fontFamilyIssues('<p className="font-semibold font-[600]">x</p>')).toEqual([]);
+  });
+  it('allow needs a reason; the foundation CSS passes', () => {
+    expect(fontFamilyIssues('/* design-allow: font-family - merchant storefront look */\n.a{font-family:Lora}')).toEqual([]);
+    expect(fontFamilyIssues(readFileSync(new URL('./components.css', import.meta.url), 'utf8'))).toEqual([]);
+    expect(fontFamilyIssues(readFileSync(new URL('./tokens.css', import.meta.url), 'utf8'))).toEqual([]);
+  });
+});
+
+describe('no orange hue (D12-002)', () => {
+  it('flags #ff6e01 in hex, 3-digit hex, rgb and hsl forms', () => {
+    expect(orangeIssues('.a{color:#ff6e01}').map((i) => i.rule)).toEqual(['orange']);
+    expect(orangeIssues('.a{color:#F60}')).toHaveLength(1);
+    expect(orangeIssues('.a{color:rgb(255,110,1)}')).toHaveLength(1);
+    expect(orangeIssues('.a{color:rgba(255 110 1 / .5)}')).toHaveLength(1);
+    expect(orangeIssues('.a{color:hsl(26 100% 50%)}')).toHaveLength(1);
+  });
+  it('gold, brass, night, white pass (METAL-1)', () => {
+    expect(orangeIssues('.a{color:#B08D57;background:#0b0f1a;border:1px solid #fff;fill:rgb(176,141,87);stroke:hsl(38 35% 50%)}')).toEqual([]);
+  });
+  it('allow needs a reason; foundation CSS and tokens pass', () => {
+    expect(orangeIssues('/* design-allow: orange - merchant preview swatch */\n.a{color:#ff6e01}')).toEqual([]);
+    expect(orangeIssues('.a{color:#ff6e01} /* design-allow: orange */')).toHaveLength(1);
+    expect(orangeIssues(readFileSync(new URL('./tokens.css', import.meta.url), 'utf8'))).toEqual([]);
+    expect(orangeIssues(readFileSync(new URL('./components.css', import.meta.url), 'utf8'))).toEqual([]);
+  });
+});
