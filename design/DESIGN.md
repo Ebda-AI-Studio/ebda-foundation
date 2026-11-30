@@ -12,7 +12,9 @@ Derived from the 2026-11-11 Store admin audit and the storefront/Chat/shell audi
 
 Night `#0A0B0C` and Ebda gold `#B08D57` (lift `#CBA873`, cream `#FAF8F3`); brass and moon silver are metals and allowed (METAL-1). No orange, no blue
 or violet chrome. Status roles: success, warning (brass, not amber), info, destructive, each as solid + 10% tint + an `-ink` text colour that passes 4.5:1 on its
-tint (gold as text on light is `primary-ink`, never the raw gold: 3.1:1). Deep grounds with a light or metallic accent; never flat SaaS grey.
+tint (gold as text on light is `primary-ink`, never the raw gold: 3.1:1). `info` is steel, not blue (UIUX F2): solid `#4A6076`, tint 10% of it, `info-ink` `#33485C` (dark: solid `#8FA5B8`, ink `#C3D0DB`;
+`--ebda-info`, `--ebda-info-ink`, `INFO` in `tokens.ts`; ink on the tint measured 7.76:1 on cream, 8.20:1 on white, 11.12:1 dark on night). Info is for messages only: identity and role chrome
+(who you are, which store) use neutral surfaces. Deep grounds with a light or metallic accent; never flat SaaS grey.
 
 ## Type (DS-FONT-1)
 
@@ -35,6 +37,24 @@ the face. Numbers and Latin runs inside Arabic stay LTR (`<bdi>` / `dir="ltr"`).
 - Loading: a skeleton that holds the final layout height replaces any bare "..." or spinner on a region (lists, cards, panels, screens). A spinner is only for an action already in flight on a button. Skeleton pulse is opacity only, respects reduced motion, and the region carries `role="status"` with an `aria-label`.
 - Elevation tokens: `--elev-2` menus and popovers, `--elev-3` toasts, drawers and modals; no other literal `box-shadow`.
 
+### Icons (UIUX F1)
+
+Icon set = `lucide-react`, 16px in 32px controls and 20px in 40/44px controls, stroke 1.75. Never a text glyph (`↑ ↓ ◉ ◌ ⧉ ✕ ⋮ ▼ ◀ ▶ ↶ ↷`); guard G7 (`iconGlyphIssues`) fails on them in JSX text, baseline may only shrink.
+Icon-only buttons are `IconButton` (components.md) and carry `aria-label`. Only chevrons mirror in RTL (`rtl:-scale-x-100`); back and panel icons are swapped by direction (the table), not mirrored; eye, trash and grip never change.
+
+| Action | Icon |
+|---|---|
+| move up / down | `ArrowUp` / `ArrowDown` |
+| show / hide | `Eye` / `EyeOff` |
+| duplicate | `Copy` |
+| delete | `Trash2` |
+| more | `MoreVertical` |
+| drag | `GripVertical` |
+| collapse pane | `PanelRightClose` / `PanelLeftClose` |
+| expand pane | `PanelRightOpen` / `PanelLeftOpen` |
+| locked | `Lock` |
+| back | `ArrowRight` in RTL / `ArrowLeft` in LTR |
+
 ## Arabic and RTL (non-negotiable)
 
 RTL first, mirrored logically (`ms-/me-/ps-/pe-/start-/end-`, never `ml-/mr-/left-/right-`). Egyptian Arabic in full sentences, neutral short buttons, no emoji. Never negative
@@ -50,6 +70,12 @@ Points, money deltas, stock adjustments, refunds, discounts and percentage chang
 - Minus is U+2212, not a hyphen. Plus shows only where the direction is the meaning (earned, credit).
 - Where meaning matters, prefer a word to a sign ("owed", "refunded", "used"); the sign is the fallback, not the label.
 - Guard: a product test fails on a hand-built sign prefix in UI source (ebda-store `tests/unit/signed-number-guard.test.ts`).
+
+### Change figures (UIUX F6)
+
+A percentage change is shown only when the previous period's base is at least 10 (orders, visits) and the change is at most 999%; otherwise show the two real numbers in words ("from 1 to 3" / «من 1 لـ 3»).
+A rate (conversion) is shown only when its denominator is at least 30; otherwise the raw counts ("3 of 20"). One helper per rule, signs per SIGN-1: `formatChange(prev, curr, locale)` and `formatRate(numerator, denominator, locale)` in `@ebda/foundation/change`;
+vectors `vectors/change.json` (1 to 3 words, 100 to 150 +50%, 3 to 66 words).
 
 ## Design language v2.1 (2026-11-30)
 
@@ -120,6 +146,8 @@ Escape hatch, reason required: `/* design-allow: <rule> - <why> */` on the same 
 - A plan-gated feature shows an upgrade card (what it unlocks, which plan, an upgrade button), a lock badge in the nav, never an error and never a retry.
 - Every empty / loading / error / locked state is designed; a real crash keeps the shell and never prints a JS message.
 - Icon-only buttons carry `aria-label` and the icon set (no glyph characters); every switch and input has a programmatic label.
+- An empty state the owner sees teaches the next step; a visitor never sees an empty section.
+- A hidden thing looks muted, never struck through.
 
 ## Don't
 
@@ -140,5 +168,5 @@ Escape hatch, reason required: `/* design-allow: <rule> - <why> */` on the same 
 
 ## Guard rules
 
-`src/guards.ts` exports G1-G6 (raw palette, one-off sizes, hex, bare `rounded`, letter-spacing, self-styled nav items). A product runs them over its UI source in a unit test with a per-file
+`src/guards.ts` exports G1-G7 (raw palette, one-off sizes, hex, bare `rounded`, letter-spacing, self-styled nav items, text-glyph icons via `iconGlyphIssues`; `baselineViolations` checks a shrink-only baseline). A product runs them over its UI source in a unit test with a per-file
 baseline that may only shrink; an empty baseline is the exit gate. Reference implementation: ebda-store `tests/unit/admin-design-tokens.test.ts`.

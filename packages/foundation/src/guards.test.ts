@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { countRule, navIssues } from './guards';
+import { baselineViolations, countRule, iconGlyphIssues, navIssues, stripComments } from './guards';
 
 describe('design guard rules', () => {
   it('G1 raw palette', () => {
@@ -30,5 +30,47 @@ describe('design guard rules', () => {
     const good = '<Link data-ui="nav" className={navItemClasses({ kind: "rail", active })} />';
     expect(navIssues('a.tsx', bad, ['navItemClasses'])).toEqual(['a.tsx:1']);
     expect(navIssues('a.tsx', good, ['navItemClasses'])).toEqual([]);
+  });
+});
+
+describe('G7 icon glyphs (UIUX F1)', () => {
+  const glyphs = ['↑', '↓', '◉', '◌', '⧉', '✕', '⋮', '▼', '◀', '▶', '↶', '↷'];
+  it('flags every banned glyph in JSX text and in a string child, with its line', () => {
+    for (const g of glyphs) {
+      expect(iconGlyphIssues('a.tsx', `const x = (\n<button>${g}</button>\n);`), g).toEqual(['a.tsx:2']);
+      expect(iconGlyphIssues('a.tsx', `<span>{'${g}'}</span>`), g).toEqual(['a.tsx:1']);
+    }
+  });
+  it('flags mixed text and string literals inside JSX expressions', () => {
+    expect(iconGlyphIssues('a.tsx', '<b>\u2715 {label}</b>')).toEqual(['a.tsx:1']);
+    expect(iconGlyphIssues('a.tsx', '<b>{label} \u2191</b>')).toEqual(['a.tsx:1']);
+    expect(iconGlyphIssues('a.tsx', '<b>{open ? "\u25BC" : "\u25B6"}</b>')).toEqual(['a.tsx:1']);
+    expect(iconGlyphIssues('a.tsx', '<b>\n  {label}\n  \u22EE\n</b>')).toEqual(['a.tsx:3']);
+  });
+  it('lets lucide icons, prose, comments, attribute strings and data strings through', () => {
+    expect(iconGlyphIssues('a.tsx', '<button><ArrowUp size={16} /></button>')).toEqual([]);
+    expect(iconGlyphIssues('a.tsx', '// ↑ up\n/* ✕ */\n<b>ok</b>')).toEqual([]);
+    expect(iconGlyphIssues('a.tsx', '<b title="↑">x</b>')).toEqual([]);
+    expect(iconGlyphIssues('a.ts', 'const arrow = "↑";')).toEqual([]);
+    expect(iconGlyphIssues('a.tsx', '<p>Orders → shipped</p>')).toEqual([]);
+  });
+  it('a baseline may only shrink: growth and a new file are violations', () => {
+    expect(baselineViolations({ 'a.tsx': 2 }, { 'a.tsx': 3 })).toEqual([]);
+    expect(baselineViolations({ 'a.tsx': 4 }, { 'a.tsx': 3 })).toEqual(['a.tsx: 4 > 3']);
+    expect(baselineViolations({ 'b.tsx': 1 }, {})).toEqual(['b.tsx: 1 > 0']);
+  });
+});
+
+describe('linear scans (CodeQL js/polynomial-redos)', () => {
+  const ms = (f: () => unknown) => { const t = performance.now(); f(); return performance.now() - t; };
+  it('stripComments, iconGlyphIssues stay fast on 100k adversarial characters', () => {
+    for (const bad of ['a/*'.repeat(33_000), '/*'.repeat(50_000), '//'.repeat(50_000), '>'.repeat(100_000), '<b>'.repeat(33_000), ':'.repeat(50_000) + '//']) {
+      expect(ms(() => stripComments(bad)), bad.slice(0, 6)).toBeLessThan(100);
+      expect(ms(() => iconGlyphIssues('a.tsx', bad)), bad.slice(0, 6)).toBeLessThan(100);
+    }
+  });
+  it('stripComments keeps its behaviour', () => {
+    expect(stripComments('a /* x\ny */ b // c\nd')).toBe('a     \n     b     \nd');
+    expect(stripComments('u = "http://x" /* open')).toBe('u = "http://x" /* open');
   });
 });

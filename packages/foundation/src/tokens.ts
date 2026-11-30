@@ -104,6 +104,13 @@ export const ROLES = {
   cream: { ground: TOKENS.cream, ink: '#121314', line: '#E6E1D6', lineStrong: '#CFC8B8', muted: '#6B645A' },
 } as const;
 
+/**
+ * `info` status role (UIUX F2): steel, never blue. Solid + 10% tint + `-ink` text colour; the dark pair is for dark grounds.
+ * Info is for messages only: identity and role chrome (who you are, which store) use neutral surfaces. Mirrored in tokens.css.
+ * Measured `ink` on the 10% tint: 7.76:1 on cream, 8.20:1 on white; dark 11.12:1 on night (UIUX F2, tokens.test.ts).
+ */
+export const INFO = { solid: '#4A6076', tintAlpha: 0.1, ink: '#33485C', dark: { solid: '#8FA5B8', ink: '#C3D0DB' } } as const;
+
 /** Self-hosted Plex files a product ships (fontsource file names). `fontFaceCss` is the ONE @font-face block every Ebda surface uses. */
 export const FONT_FILES = [
   { family: 'IBM Plex Sans Arabic', subset: 'arabic', file: 'ibm-plex-sans-arabic-arabic', range: 'U+0600-06FF,U+0750-077F,U+0870-088E,U+0890-0891,U+0897-08E1,U+08E3-08FF,U+200C-200E,U+2010-2011,U+204F,U+2E41,U+FB50-FDFF,U+FE70-FE74,U+FE76-FEFC' },

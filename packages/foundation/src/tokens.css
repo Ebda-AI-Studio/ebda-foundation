@@ -42,4 +42,10 @@
   /* Social chip (neutral ground for brand-coloured icons) and the cookie bar. */
   --ebda-chip-size: 44px;
   --ebda-cookie-bar-z: 55;
+  /* UIUX F2: `info` is steel, not blue. Messages only; identity and role chrome use neutral surfaces. Tint = 10% of the solid. */
+  --ebda-info: #4A6076;
+  --ebda-info-tint: color-mix(in srgb, var(--ebda-info) 10%, transparent);
+  --ebda-info-ink: #33485C;
+  --ebda-info-dark: #8FA5B8;
+  --ebda-info-ink-dark: #C3D0DB;
 }
