@@ -1,0 +1,1 @@
+- D07-008/D07-011 (ci/deploy-change/weaken-guard.mjs, docs/standard/deploy-weaken-guard.md, test/deploy-weaken-guard.test.ts, test/fixtures/deploy-weaken/): v0.4.7 weaken guard also flags set +e, an exit 0 prefix, SKIP/DISABLE/BYPASS/DRY_RUN env flags on a control or deploy step, the deploy command replaced by echo, and a push branch filter that loses or ignores a branch

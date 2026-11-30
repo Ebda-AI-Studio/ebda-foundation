@@ -75,6 +75,33 @@ describe('weaken guard: every deploy control, once removed or switched off, is f
   });
 });
 
+describe('weaken guard: residual bypasses (v0.4.7), each from a fixture file', () => {
+  const fx = (n: string) => readFileSync(`test/fixtures/deploy-weaken/${n}`, 'utf8');
+  const CASES: Array<[string, string, RegExp]> = [
+    ['set +e prepended to the smoke step', 'set-plus-e.yml', /^errexit off/],
+    ['exit 0 && prefix on the verify step', 'exit0-prefix.yml', /^early exit/],
+    ['push branch filter changed to a never-matching branch', 'branch-never.yml', /^trigger branch filter \(push: branches lost main, now never\)/],
+    ['the deploy command replaced by echo', 'deploy-echo.yml', /^deploy command \(removed from job deploy/],
+    ['env SKIP_VERIFY: 1 on the verify step', 'env-skip.yml', /^skip flag/],
+  ];
+  for (const [name, file, re] of CASES) {
+    it(`flags: ${name}`, () => {
+      const r = weakened(BASE, fx(file)) as string[];
+      expect(r.some((x) => re.test(x)), `${name}: ${r.join(' | ')}`).toBe(true);
+    });
+  }
+  it('flags: a push trigger with no filter gains branches-ignore: [main] (no-filter-base.yml -> branch-ignore.yml)', () => {
+    const r = weakened(fx('no-filter-base.yml'), fx('branch-ignore.yml')) as string[];
+    expect(r.some((x) => /^trigger branch filter \(push: branches-ignore now excludes main\)/.test(x)), r.join(' | ')).toBe(true);
+    expect(weakened(fx('no-filter-base.yml'), fx('no-filter-base.yml'))).toEqual([]);
+  });
+  it('benign: a branch ADDED to the filter, set +e outside a control step, and a non-skip env var pass', () => {
+    expect(weakened(BASE, sub(BASE, 'branches: [main]', 'branches: [main, release]'))).toEqual([]);
+    expect(weakened(BASE, sub(BASE, '        run: npm test', '        run: |\n          set +e\n          npm test'))).toEqual([]);
+    expect(weakened(BASE, sub(BASE, '        run: npx wrangler deploy', '        env:\n          NODE_ENV: production\n        run: npx wrangler deploy'))).toEqual([]);
+  });
+});
+
 describe('weaken guard: benign edits are not flagged', () => {
   const BENIGN: Array<[string, string]> = [
     ['a changed timeout and a new env var', sub(sub(BASE, 'timeout-minutes: 20', 'timeout-minutes: 30'), '        run: npx wrangler deploy', '        env:\n          NODE_ENV: production\n        run: npx wrangler deploy')],

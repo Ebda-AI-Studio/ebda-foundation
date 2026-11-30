@@ -8,6 +8,7 @@
 //   smoke         smoke steps/jobs
 //   needs         a job's `needs:` lost an entry (ordering) or the job that others depend on was removed
 //   workflow      the deploy workflow file is deleted
+//   plus (v0.4.7): `set +e` / `exit 0 &&` added to a verify/smoke/rollback/health/deploy step, env SKIP*/DISABLE*/BYPASS*/DRY_RUN: 1 on such a step, the deploy command removed from its job (replaced by echo), a push branch filter that loses a branch or ignores one
 //   plus: commented-out controls do not count, a changed/added `if:` or continue-on-error on a control, gutted commands (|| true, echo-only, exit 1 -> exit 0),
 //   a control moved into a job that does not depend on the deploy job, a lost trigger, --dry-run added, a shorter or deleted timeout, a changed runs-on, deleted concurrency
 // "Gone" = fewer units of that control than before; "switched off" = more units that are `if: false` (false, 0, ${{ false }}) or `continue-on-error: true`
@@ -120,6 +121,46 @@ const gutters = (us) => ({
   exit0: us.reduce((n, u) => n + count(u.text, /\bexit 0\b/g), 0),
   exit1: us.reduce((n, u) => n + count(u.text, /\bexit 1\b/g), 0),
 });
+/** steps the guard protects: any control step, any step holding the deploy command, and every step of a job named after a control */
+export function guardedSteps(jobs) {
+  const out = [];
+  for (const j of jobs) {
+    const jobIsControl = Object.values(CONTROLS).some((re) => re.test(`${j.id} ${j.name}`));
+    for (const s of j.steps) if (jobIsControl || DEPLOY_CMD.test(s.text) || Object.values(CONTROLS).some((re) => re.test(s.text))) out.push({ job: j.id, text: s.text });
+  }
+  return out;
+}
+const SET_PLUS_E = /\bset\s+(?:\+e\b|\+o\s+errexit\b)/g;
+const EXIT0_PREFIX = /\bexit\s+0\s*(?:&&|;|\|\|)/g;
+const SKIP_ENV = /^\s+(?:SKIP|DISABLE|BYPASS|NO_VERIFY|DRY_?RUN)[A-Za-z0-9_]*:\s*["']?(?:1|true|yes|on)["']?\s*$/gim;
+/** push/other trigger branch filters: { trigger: { branches:[...], ignore:[...] } } (block style `on:`; flow-style `on: {push: ...}` is not read) */
+export function branchFilters(text) {
+  const lines = text.split('\n');
+  const i = lines.findIndex((l) => /^(?:on|"on"|'on'):\s*$/.test(l));
+  const out = {};
+  if (i < 0) return out;
+  let trig = null, key = null;
+  for (let k = i + 1; k < lines.length; k++) {
+    const l = lines[k];
+    if (l.trim() === '') continue;
+    if (indentOf(l) === 0) break;
+    let m = /^ {2}([\w-]+):/.exec(l);
+    if (m) { trig = m[1]; key = null; out[trig] ??= { branches: [], ignore: [] }; continue; }
+    m = /^ {4}(branches|branches-ignore):\s*(.*)$/.exec(l);
+    if (m && trig) {
+      key = m[1] === 'branches' ? 'branches' : 'ignore';
+      const inline = strip(m[2]);
+      if (inline) { out[trig][key].push(...inline.replace(/[[\]]/g, '').split(',').map((x) => x.trim().replace(/^["']|["']$/g, '')).filter(Boolean)); key = null; }
+      continue;
+    }
+    if (/^ {4}\S/.test(l)) { key = null; continue; }
+    m = /^\s*-\s*(\S+)/.exec(l);
+    if (m && trig && key) out[trig][key].push(strip(m[1]));
+  }
+  return out;
+}
+const deployCmdsByJob = (jobs) => Object.fromEntries(jobs.map((j) => [j.id, j.steps.filter((s) => DEPLOY_CMD.test(s.text)).length]));
+
 /** per job and control, how many units exist (kept for the tests and the docs) */
 export function tally(jobs) {
   const us = units(jobs);
@@ -175,6 +216,22 @@ export function weakened(beforeRaw, afterRaw) {
   if (ga.echoOnly > gb.echoOnly) out.push('gutted command (a control step now only runs true / : / echo)');
   if (ga.skipped > gb.skipped) out.push('gutted command (a control step now says it is skipped)');
   if (ga.exit1 < gb.exit1 && ga.exit0 > gb.exit0) out.push('gutted command (exit 1 turned into exit 0 in a control step)');
+  // residual bypasses (v0.4.7): errexit off, early exit, never-matching trigger branch, deploy command replaced, skip flags in env
+  const sb = guardedSteps(b).map((x) => x.text).join('\n'), sa = guardedSteps(a).map((x) => x.text).join('\n');
+  if (count(sa, SET_PLUS_E) > count(sb, SET_PLUS_E)) out.push('errexit off (set +e added to a verify/smoke/rollback/health/deploy step)');
+  if (count(sa, EXIT0_PREFIX) > count(sb, EXIT0_PREFIX)) out.push('early exit (exit 0 && / exit 0; prefix added to a verify/smoke/rollback/health/deploy step)');
+  if (count(sa, SKIP_ENV) > count(sb, SKIP_ENV)) out.push('skip flag (env SKIP*/DISABLE*/BYPASS*/DRY_RUN: 1 added to a verify/smoke/rollback/health/deploy step)');
+  const db = deployCmdsByJob(b), da = deployCmdsByJob(a);
+  for (const [id, n] of Object.entries(db)) if (n > 0 && (da[id] ?? 0) < n) out.push(`deploy command (removed from job ${id}: ${n} -> ${da[id] ?? 0}; replaced by echo or deleted)`);
+  const fb = branchFilters(before), fa = branchFilters(after);
+  for (const [t, f] of Object.entries(fb)) {
+    const g = fa[t];
+    if (!g) continue; // a lost trigger is reported above
+    const lostB = f.branches.filter((x) => !g.branches.includes(x));
+    if (f.branches.length && lostB.length) out.push(`trigger branch filter (${t}: branches lost ${lostB.join(', ')}, now ${g.branches.join(', ') || 'none'})`);
+    const ign = g.ignore.filter((x) => !f.ignore.includes(x) && (f.branches.length === 0 || f.branches.includes(x)));
+    if (ign.length) out.push(`trigger branch filter (${t}: branches-ignore now excludes ${ign.join(', ')})`);
+  }
   // needs ordering
   for (const jb of b) {
     if (jb.needs.length === 0) continue;
