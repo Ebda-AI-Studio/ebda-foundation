@@ -1,0 +1,1 @@
+- D09-045 (ops/headers-live.policy.json, ops/headers-live.mjs, docs/standard/live-headers.md, test/headers-live.test.ts): the accounts class is firstPartyOnly and the gateway frame-src need moved to payments-embed, claimed by no class, so the live check no longer fails the Store on needs it does not have

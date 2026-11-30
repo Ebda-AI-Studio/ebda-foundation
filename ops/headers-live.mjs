@@ -119,6 +119,16 @@ export function thirdPartyProblems(policies, uses, thirdParties) {
   return out;
 }
 
+/** external hosts a first-party-only class's CSP admits in the third-party-bearing directives */
+export function externalSourceProblems(policies) {
+  const out = [];
+  for (const csp of policies) for (const d of ['script-src', 'script-src-elem', 'connect-src', 'font-src', 'frame-src', 'child-src']) {
+    const ext = (csp.get(d) ?? []).filter((x) => /^(?:https?:|wss?:)?\/\/|^\*|^https?:$|^[a-z0-9*-]+(?:\.[a-z0-9*-]+)+(?::\d+)?$/i.test(x));
+    if (ext.length) out.push(`first-party-only class admits external source(s) in ${d}: ${ext.join(' ')}`);
+  }
+  return out;
+}
+
 const HOPS = 3;
 async function fetchFinal(url, fetchImpl) {
   let cur = url;
@@ -154,8 +164,15 @@ export async function checkHeaders({ targets, policy, fetchImpl = fetch }) {
 
     if (policies.length) {
       const tp = thirdPartyProblems(policies, c.uses ?? [], policy.thirdParties);
-      if (!Array.isArray(c.uses) || c.uses.length === 0) tp.push(`host class "${cls}" declares no third parties (uses is empty or missing): declare them so a blocked one is caught`);
-      add('third parties not blocked', tp.length === 0, tp.length ? tp.join('; ') : `${c.uses.length} listed third party(ies) admitted`);
+      if (c.firstPartyOnly === true) {
+        // a first-party-only class declares NO third party and its CSP must not admit one (script, connect, font, frame sources)
+        if (Array.isArray(c.uses) && c.uses.length) tp.push(`host class "${cls}" is firstPartyOnly but lists uses (${c.uses.join(', ')})`);
+        tp.push(...externalSourceProblems(policies));
+        add('third parties not blocked', tp.length === 0, tp.length ? tp.join('; ') : 'first-party only: no third party declared, none admitted');
+      } else {
+        if (!Array.isArray(c.uses) || c.uses.length === 0) tp.push(`host class "${cls}" declares no third parties (uses is empty or missing): declare them so a blocked one is caught`);
+        add('third parties not blocked', tp.length === 0, tp.length ? tp.join('; ') : `${c.uses.length} listed third party(ies) admitted`);
+      }
       const fa = [...new Set(policies.flatMap((p) => p.get('frame-ancestors') ?? []))];
       const allow = c.frameAncestorsAllow ?? [];
       const bad = allow.includes('*') ? [] : fa.filter((t) => !allow.includes(t));
