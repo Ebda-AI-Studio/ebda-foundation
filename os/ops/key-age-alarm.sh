@@ -58,7 +58,7 @@ if [ -n "${KEY_AGE_WRANGLER_DIRS:-}" ] && command -v wrangler >/dev/null 2>&1; t
     listed="$(cd "$d" 2>/dev/null && wrangler secret list --format json 2>/dev/null | python3 -c 'import json,sys
 for s in json.load(sys.stdin): print(s["name"])' 2>/dev/null)" || listed=""
     for s in $listed; do
-      printf '%s\n' "$names" | grep -qxF "$s" || findings="${findings}Worker secret $s ($(basename "$d")) has no entry in the inventory"$'\n'
+      grep -qxF "$s" <<<"$names" || findings="${findings}Worker secret $s ($(basename "$d")) has no entry in the inventory"$'\n'
     done
   done
 fi
