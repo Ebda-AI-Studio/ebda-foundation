@@ -42,7 +42,7 @@ The AI OS layer of ebda-foundation: the operating tooling that every business (E
 | `ops/hooks/` | 10 |
 | `ops/git-hooks/` | 1 |
 | `ops/remediation/` | 8 |
-| `ops/launchd/` | 35 |
+| `ops/launchd/` | 36 |
 | `ops/detectors/` | 10 |
 | `ops/journeys/`, `ops/cloud/` | 2 + 2 |
 | `tests/remediation/` | 16 (+ 3 new top-level files: string guard, Linux smoke, run-all) |
@@ -144,6 +144,7 @@ Every job the previous OS ran (the 34 plist templates plus `launchd/unported-job
 | sentry-stale-watch | KEEP-MAC | sentry-stale-watch | stays on the Mac until the brain's `sentry-stale` is configured for the same Sentry org; then a later PR may drop it (ruling INSTALL-1) |
 | services-watch | PORT-BRAIN | services | HTTP probes; brain health.ts covers only 2 URLs |
 | session-mining | KEEP-MAC | session-mining | claude CLI over local session files |
+| token-scope-audit | KEEP-MAC | token-scope-audit | weekly: reads local launchd plists, settings.json env, shell profiles and the wrangler login for agent-reachable production write credentials (canon D02-013); opt-in via `OS_TOKEN_SCOPE_AUDIT=1` |
 | usage-sentinel | KEEP-MAC | usage-sentinel | reads local Claude usage |
 | workspace-hygiene | KEEP-MAC | workspace-hygiene | local worktrees and disk |
 | world-watch | PORT-BRAIN | world-watch | HTTP poll of external sources |
