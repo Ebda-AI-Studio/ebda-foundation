@@ -75,6 +75,10 @@ done
 printf 'src/payments/docs/helper.ts\n' > "$T/files-nested-docs"
 printf 'apps/api/auth/mocks/token.ts\n' > "$T/files-nested-mocks"
 printf 'apps/api/tests/payments/x.ts\n' > "$T/files-pkg-tests"
+printf 'apps/marketing/public/logos/paymob.webp\napps/marketing/public/logos/kashier.webp\napps/marketing/public/logos/instapay.webp\n' > "$T/files-logos"
+printf 'apps/marketing/src/assets/payments/card.svg\napps/web/public/fonts/checkout.woff2\napps/web/public/payments/receipt.png\n' > "$T/files-static"
+printf 'apps/web/public/payments/sw.ts\napps/web/public/paymob/init.js\nsrc/payments/paymob.ts\nwrangler.toml\n' > "$T/files-public-code"
+printf 'src/payments/paymob.ts\n' > "$T/files-real-pay"
 mkd() { # mkd <file> <header-lines...> -- builds a one-file diff for the migration
   local f="$1"; shift; printf 'diff --git a/packages/db/migrations/0042_add_col.sql b/packages/db/migrations/0042_add_col.sql\n' > "$f"; printf '%s\n' "$@" >> "$f"
 }
@@ -179,6 +183,22 @@ for script in "$ROOT/ops/merge-gate.sh" "$ROOT/os/ops/merge-gate.sh"; do
   done
   out="$(sg "$script" "$T/labels-none" "$T/files-pkg-tests" "$T/msg-none" '')"; rc=$?
   [ "$rc" = 0 ] && ok "$n: tests/ at a package root (apps/api/tests/payments) is exempt" || no "$n: package-root tests flagged (rc=$rc): $out"
+  # --- static assets are not money/auth code (store#1228 deleted apps/marketing/public/logos/{paymob,kashier,instapay}.webp)
+  for fl in files-logos files-static; do
+    out="$(sg "$script" "$T/labels-none" "$T/$fl" "$T/msg-none" '')"; rc=$?
+    [ "$rc" = 0 ] && ok "$n: static images/fonts under money names are not sensitive ($fl)" || no "$n: static asset flagged ($fl, rc=$rc): $out"
+  done
+  for fl in files-real-pay files-public-code; do
+    out="$(sg "$script" "$T/labels-none" "$T/$fl" "$T/msg-none" '')"; rc=$?
+    [ "$rc" = 1 ] && ok "$n: real payments code and public/*.ts|js stay sensitive ($fl)" || no "$n: payments code passed ($fl, rc=$rc): $out"
+  done
+  # negative check: with the static-asset exclusion removed, the logo fixture IS refused (the test can fail)
+  sed -e 's/|\[[.]\](svg|png|webp|jpe?g|gif|ico|avif|woff2?|ttf|otf)\$//' -e '/public\//d' "$script" > "$(dirname "$script")/.gate-mut.$$.sh"; mut="$(dirname "$script")/.gate-mut.$$.sh"
+  if ! cmp -s "$script" "$mut"; then
+    out="$(sg "$mut" "$T/labels-none" "$T/files-logos" "$T/msg-none" '')"; rc=$?
+    [ "$rc" = 1 ] && ok "$n: mutation (exclusion removed) refuses the logo fixture" || no "$n: mutation did not refuse logos (rc=$rc): $out"
+  else no "$n: mutation sed did not change the gate"; fi
+  rm -f "$mut"
   out="$(sg "$script" "$T/labels-none" "$T/files-mig" "$T/msg-none" '' "$T/cm-none" /dev/null)"; rc=$?
   [ "$rc" = 1 ] && ok "$n: a migration whose diff cannot be read is sensitive (fails closed)" || no "$n: unreadable migration diff passed (rc=$rc): $out"
   # --- fail closed: a failing gh must never read as "no session" = pass
