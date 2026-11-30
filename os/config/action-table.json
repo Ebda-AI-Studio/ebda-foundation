@@ -244,6 +244,31 @@
           "(/pulls/[0-9]+/merge|mergePullRequest|enablePullRequestAutoMerge|--admin|merge_method)"
         ]
       }
+    },
+    {
+      "id": "inline-api-call",
+      "class": "money-out",
+      "bash": {
+        "prog": "$inline_progs",
+        "argv_all": [
+          "(^|\\s)(-c|-e|-p|-r|--eval|--print)(\\s|=)",
+          "(?i)(api\\.stripe\\.com|paymob|kashier|fawry|instapay|graph\\.facebook\\.com|api\\.whatsapp|api\\.paypal)"
+        ]
+      }
     }
+  ],
+  "inline_progs": [
+    "python",
+    "python3",
+    "node",
+    "deno",
+    "bun",
+    "tsx",
+    "ruby",
+    "perl",
+    "php",
+    "lua",
+    "awk",
+    "gawk"
   ]
 }

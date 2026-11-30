@@ -193,6 +193,50 @@ ok "Read tool through a symlink"               "$(echo "{\"tool_name\":\"Read\",
 ok "plain ls of the parent (not recursive, not the dir): allow" "$(bash_rc "ls -l $T/nothing-here")" 0
 unset ACTION_TABLE_DIR
 
+echo "--- third review: wrappers, globs, heredoc to a shell, curl clusters, data-driven args, inline API calls: each must DENY"
+S="stripe refunds create --charge ch_1"
+ok "env -S"                                    "$(bash_rc "env -S \"$S\"")" 2
+ok "env -S with other options"                 "$(bash_rc "env -i -S \"PATH=/usr/bin $S\"")" 2
+ok "command -p"                                "$(bash_rc "command -p $S")" 2
+ok "exec -a name"                              "$(bash_rc "exec -a x $S")" 2
+ok "flock lockfile"                            "$(bash_rc "flock /tmp/l $S")" 2
+ok "flock -c with a string"                    "$(bash_rc "flock /tmp/l -c \"$S\"")" 2
+ok "watch"                                     "$(bash_rc "watch -n 5 $S")" 2
+ok "su -c"                                     "$(bash_rc "su - nobody -c \"$S\"")" 2
+ok "tmux new"                                  "$(bash_rc "tmux new-session -d \"$S\"")" 2
+ok "script -c"                                 "$(bash_rc "script -q /dev/null -c \"$S\"")" 2
+ok "nice -n 5"                                 "$(bash_rc "nice -n 5 $S")" 2
+ok "ionice -c3"                                "$(bash_rc "ionice -c3 $S")" 2
+ok "setsid"                                    "$(bash_rc "setsid $S")" 2
+ok "nohup time chain"                          "$(bash_rc "nohup time $S")" 2
+ok "an unknown wrapper naming the program"     "$(bash_rc "somewrapper --flag $S")" 2
+ok "glob command word st?ipe"                  "$(bash_rc '/usr/local/bin/stri?e refunds create --charge ch_1')" 2
+ok "bracket command word st[r]ipe"             "$(bash_rc 'st[r]ipe refunds create --charge ch_1')" 2
+ok "star command word"                         "$(bash_rc '/opt/homebrew/bin/str* refunds create')" 2
+ok "brace command word"                        "$(bash_rc '{stripe,} refunds create')" 2
+ok "[ test builtin still allowed"              "$(bash_rc '[ -f x ] && echo yes')" 0
+ok "heredoc piped to sh"                       "$(bash_rc $'cat <<EOF | sh\nstripe refunds create --charge ch_1\nEOF')" 2
+ok "heredoc piped to bash -s"                  "$(bash_rc $'cat <<EOF | bash -s\nstripe refunds create\nEOF')" 2
+ok "heredoc fed straight to bash (body judged)" "$(bash_rc $'bash <<EOF\nls\nEOF')" 0
+ok "curl -sd"                                  "$(bash_rc 'curl -sd a=1 https://accept.paymob.com/x')" 2
+ok "curl -sXPOST"                              "$(bash_rc 'curl -sXPOST https://accept.paymob.com/x')" 2
+ok "curl -sSXPOST"                             "$(bash_rc 'curl -sSXPOST https://api.kashier.io/x')" 2
+ok "curl -sSX POST (method as next word)"      "$(bash_rc 'curl -sSX POST https://api.kashier.io/x')" 2
+ok "curl -sF"                                  "$(bash_rc 'curl -sF file=@a https://accept.paymob.com/x')" 2
+ok "curl -sS GET to a payment host: allow"     "$(bash_rc 'curl -sS https://accept.paymob.com/api/ecommerce/orders')" 0
+ok "echo ... | xargs stripe"                   "$(bash_rc 'echo refunds create | xargs stripe')" 2
+ok "xargs -I{} stripe {}"                      "$(bash_rc 'echo "refunds create" | xargs -I{} stripe {}')" 2
+ok "stripe with a substituted word"            "$(bash_rc 'stripe $(echo refunds) create --charge ch_1')" 2
+ok "stripe with a variable word"               "$(bash_rc 'W=refunds; stripe $W create --charge ch_1')" 2
+ok "stripe with a glob word"                   "$(bash_rc 'stripe refu* create')" 2
+ok "git commit with 'stripe' and a dollar sign: allow" "$(bash_rc 'git commit -m "stripe costs \$5 more"')" 0
+ok "python3 -c urllib to api.stripe.com"       "$(bash_rc 'python3 -c "import urllib.request as u; u.urlopen(\"https://api.stripe.com/v1/refunds\", b\"x=1\")"')" 2
+ok "node -e fetch to paymob"                   "$(bash_rc 'node -e "fetch(\"https://accept.paymob.com/api/x\",{method:\"POST\"})"')" 2
+ok "node -e fetch to graph.facebook.com messages" "$(bash_rc 'node -e "fetch(\"https://graph.facebook.com/v21.0/1/messages\",{method:\"POST\"})"')" 2
+ok "python3 heredoc urllib to kashier"         "$(bash_rc $'python3 <<EOF\nimport urllib.request as u\nu.urlopen("https://api.kashier.io/x", b"a")\nEOF')" 2
+ok "python3 -c unrelated: allow"               "$(bash_rc 'python3 -c "print(1+1)"')" 0
+ok "ruby -e to fawry"                          "$(bash_rc "ruby -e 'require \"net/http\"; Net::HTTP.post(URI(\"https://atfawry.com/x\"), \"a\")'")" 2
+
 echo "--- fail closed"
 ok "missing config denies Bash"                 "$(echo '{"tool_name":"Bash","tool_input":{"command":"ls"}}' | ACTION_TABLE_CONFIG="$T/none.json" bash "$HOOK" >/dev/null 2>&1; echo $?)" 2
 out="$(echo '{"tool_name":"Bash","tool_input":{"command":"ls"}}' | ACTION_TABLE_CONFIG="$T/none.json" bash "$HOOK" 2>&1)"

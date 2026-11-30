@@ -101,12 +101,38 @@ def main():
         return True
 
     WRAP_ARG = {"sudo": {"-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U", "-r", "-t"}, "doas": {"-u", "-C"},
-                "env": {"-u", "-C", "-S", "--unset", "--chdir"}, "timeout": {"-s", "-k", "--signal", "--kill-after"},
+                "env": {"-u", "-C", "--unset", "--chdir"}, "timeout": {"-s", "-k", "--signal", "--kill-after"},
                 "nice": {"-n"}, "ionice": {"-c", "-n", "-p"}, "xargs": {"-I", "-n", "-P", "-L", "-s", "-d", "-E", "-a"}, "stdbuf": {"-i", "-o", "-e"}}
     KEYWORDS = {"then", "do", "else", "elif", "if", "while", "until", "!", "{", "}", "time", "command", "builtin", "exec", "nohup", "setsid", "caffeinate", "coproc"}
     SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish"}
     INTERP = {"python", "python3", "node", "deno", "bun", "tsx", "ruby", "perl", "awk", "gawk", "php", "lua"}
     PUNCT = set(";&|()<>\n")
+    PURE = {"stripe", "sendmail", "mail", "mutt", "msmtp", "swaks", "wacli"}  # programs whose every use is a queued class: data-driven args are denied
+    DATA_ONLY = {"git", "echo", "printf", "grep", "egrep", "fgrep", "rg", "ag", "cat", "ls", "head", "tail", "wc", "sed", "diff", "cp", "mv", "rm", "mkdir",
+                 "touch", "jq", "gh", "sort", "uniq", "tee", "test", "[", "[[", "true", "false", "cd", "pwd", "open", "say", "tr", "cut", "brain-send",
+                 "brain-send.sh", "notify.sh", "npx", "npm", "pnpm", "yarn", "bun", "bunx", "vitest", "tsc", "prettier", "shellcheck"}
+    QPROGS = set()
+    for _r in cfg["queued"]:
+        _p = ref(_r.get("bash", {}).get("prog"))
+        if isinstance(_p, list):
+            QPROGS |= set(_p)
+    QPROGS -= (SHELLS | INTERP | {"npx", "npm", "pnpm", "yarn", "bun", "bunx"})
+    CURL_ARG = set("XdFTHouAbemwKcDCQ")
+    def expand_clusters(seg):
+        """curl/wget short-flag clusters: -sXPOST -> -s -X POST, -sd -> -s -d (the rest of a cluster after an argument flag is its argument)."""
+        out = [seg[0]]
+        for t in seg[1:]:
+            if re.match(r"^-[A-Za-z]{2,}", t):
+                cl = t[1:]
+                for i, ch in enumerate(cl):
+                    out.append("-" + ch)
+                    if ch in CURL_ARG:
+                        if cl[i + 1:]:
+                            out.append(cl[i + 1:])
+                        break
+            else:
+                out.append(t)
+        return out
     ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
     HEREDOC = re.compile(r"<<-?[ \t]*([\x27\"]?)(\w+)\1([^\n]*)\n(.*?)\n[ \t]*\2(?=\n|$)", re.S)
 
@@ -136,12 +162,14 @@ def main():
         """yield (prog, argv_string, tokens) for every simple command, recursively; raises ValueError on an unbalanced quote."""
         if depth > 6:
             raise ValueError("nesting too deep")
-        extra = []
+        extra, hd_interps = [], set()
         for m in HEREDOC.finditer(cmd):
             line_start = cmd.rfind("\n", 0, m.start()) + 1
             head = cmd[line_start:m.start()]
             for w in re.findall(r"[A-Za-z0-9_./-]+", head):
                 b = w.rsplit("/", 1)[-1]
+                if b in SHELLS or b in INTERP:
+                    hd_interps.add(b)
                 if b in SHELLS:
                     extra.append(("sh", m.group(4)))
                 elif b in INTERP:
@@ -162,12 +190,12 @@ def main():
             if e[0] == "sh":
                 yield from simple_commands(e[1], env, depth + 1)
             else:
-                yield (e[1], e[2], [e[1], e[2]])
+                yield (e[1], "-c " + e[2], [e[1], "-c", e[2]])
         for seg in segs:
             for t in seg:
                 for inner in substs(t):
                     yield from simple_commands(inner, env, depth + 1)
-            assigns = {}
+            assigns, via_xargs = {}, False
             while seg:
                 t0 = seg[0]
                 base = t0.rsplit("/", 1)[-1]
@@ -177,11 +205,15 @@ def main():
                         assigns[k] = expand(v, env)
                     seg = seg[1:]
                 elif base in WRAP_ARG or base in KEYWORDS:
+                    via_xargs = via_xargs or base == "xargs"
                     seg = seg[1:]
                     if base in WRAP_ARG:
                         while seg and seg[0].startswith("-") and seg[0] != "--":
                             opt = seg[0]
                             seg = seg[1:]
+                            if base == "env" and opt in ("-S", "--split-string") and seg:
+                                seg = shlex.split(seg[0]) + seg[1:]  # env -S "A=1 prog args": the string is a command line
+                                continue
                             if opt in WRAP_ARG[base] and seg:
                                 seg = seg[1:]
                         if seg and seg[0] == "--":
@@ -194,12 +226,20 @@ def main():
                 env.update(assigns)  # `VAR=stripe;` alone sets a shell variable for later commands
                 continue
             seg = [expand(t, env) for t in seg]
+            if re.search(r"\s", seg[0]):  # e.g. `env -S "stripe refunds create"`: the command word is a whole command string
+                yield from simple_commands(" ".join(seg), dict(env), depth + 1)
+                continue
             prog = seg[0].rsplit("/", 1)[-1]
+            if prog in cfg.get("http_progs", []):
+                seg = expand_clusters(seg)
             if (re.search(r"\$|`", seg[0]) and not re.match(r"^\$\{?HOME\}?/", seg[0])) or not seg[0]:
                 yield ("$dyn", "command word is a variable or substitution", seg)  # the program is chosen at run time: cannot be judged
                 continue
             if prog == "alias":
                 yield ("$dyn", "alias", seg)
+                continue
+            if re.search(r"[*?\[{]", seg[0]) and seg[0] not in ("[", "[["):
+                yield ("$dyn", "command word contains a glob or brace expansion", seg)
                 continue
             opts_args = [t for t in seg[1:] if not t.startswith("-")]
             stdin_flag = any(t in ("-", "-s") or t.startswith("/dev/") for t in seg[1:])
@@ -213,10 +253,10 @@ def main():
                     if not re.search(r"[A-Za-z]", re.sub(r"\$[0-9@*#?]|\{\}", "", code)):
                         yield ("$dyn", "shell -c with code taken from elsewhere", seg)
                         continue
-                elif stdin_flag or (not opts_args and not has_heredoc):
+                elif stdin_flag or (not opts_args and prog not in hd_interps):
                     yield ("$dyn", "shell reading code from stdin, a pipe or a process substitution", seg)
                     continue
-            if prog in INTERP and not has_heredoc and (stdin_flag or not seg[1:]):
+            if prog in INTERP and prog not in hd_interps and (stdin_flag or not seg[1:]):
                 yield ("$dyn", "interpreter reading code from stdin or a pipe", seg)
                 continue
             if prog == "eval" and re.search(r"\$|`", " ".join(seg[1:])):
@@ -256,6 +296,23 @@ def main():
                     if t in (";", "+"): break
                     sub.append(t)
                 yield from simple_commands(" ".join(shlex.quote(x) for x in sub), dict(env), depth + 1)
+            # generic fallback: a program that wraps another (watch, flock, su -c, tmux, script -c, env -S, command -p, exec -a ...) is judged by the queued
+            # programs its arguments name; data-only programs (git, echo, grep, ...) are skipped so a commit message that mentions a command is not a command
+            flat = list(seg)
+            for t in seg[1:]:
+                if re.search(r"\s", t):
+                    try:
+                        flat += shlex.split(t)
+                    except ValueError:
+                        flat.append(t)
+            for i, t in enumerate(flat):
+                p = t.rsplit("/", 1)[-1]
+                rest = flat[i + 1:]
+                if p in PURE and (i == 0 or prog not in DATA_ONLY) and (via_xargs and i == 0 or any(re.search(r"\$|`|\{\}|[*?\[]", x) for x in rest)):
+                    yield ("$dyn", "queued program with data-driven arguments (xargs, substitution, glob)", seg)
+                    break
+                if i > 0 and prog not in DATA_ONLY and p in QPROGS:
+                    yield (p, " ".join(rest), [p] + rest)
             yield (prog, " ".join(seg[1:]), seg)
 
     def redact_tokens(seg):
