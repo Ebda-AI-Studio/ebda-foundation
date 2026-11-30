@@ -7,23 +7,29 @@
   },
   "approved_when": "the action id has a line in approved.tsv (default ~/.claude/action-table/) whose HMAC-SHA256 over id + quote verifies with the 600-mode key there; written only by os/ops/action-table-approve.sh from Ahmad's own terminal (needs a TTY); the quote is Ahmad's words relayed by the main session (M19); one approval allows that exact action; a hand-written status in the queue file is ignored",
   "shell_progs": [
-    "node",
-    "npx",
-    "npm",
-    "pnpm",
-    "yarn",
+    "awk",
+    "bash",
     "bun",
     "deno",
-    "bash",
-    "sh",
-    "zsh",
+    "gawk",
+    "lua",
+    "node",
+    "npm",
+    "npx",
+    "perl",
+    "php",
+    "pnpm",
     "python",
     "python3",
+    "ruby",
+    "sh",
     "tsx",
-    "wacli"
+    "wacli",
+    "yarn",
+    "zsh"
   ],
   "http_progs": ["curl", "wget", "http", "https", "xh"],
-  "http_write_re": "(?i)(-X\\s*(POST|PUT|PATCH|DELETE)|--request[=\\s]\\s*(POST|PUT|PATCH|DELETE)|(^|\\s)-d(\\s|=|\\S)|--data|--json|(^|\\s)-F\\s|--form|(^|\\s)-T\\s|--upload-file|^(POST|PUT|PATCH|DELETE)\\s)",
+  "http_write_re": "(?i)(-X\\s*(POST|PUT|PATCH|DELETE)|--request[=\\s]\\s*(POST|PUT|PATCH|DELETE)|(^|\\s)-d(\\s|=|\\S)|--data|--json|(^|\\s)-F\\s|--form|(^|\\s)-T\\s|--upload-file|--post-data|--post-file|--body-data|--body-file|--method[=\\s]\\s*(POST|PUT|PATCH|DELETE)|^(POST|PUT|PATCH|DELETE)\\s)",
   "classes": {
     "money-out": {
       "decision": "Ahmad approves money leaving an account (payout, transfer, charge, wallet or ledger write) before it runs",
@@ -56,7 +62,7 @@
       "cost_if_wrong": "the PR waits for the gate; a merge around it can put a red or unreviewed change on main"
     },
     "unresolved-command": {
-      "decision": "the program is chosen by a shell variable the gate cannot resolve; write the command out so it can be judged",
+      "decision": "the program or code cannot be judged (variable/substitution command word, alias, a shell or interpreter reading code from stdin, a pipe or process substitution, eval of dynamic text); write the command out so it can be judged",
       "default_taken": "denied: nothing ran",
       "cost_if_wrong": "a harmless command is retried once with the program spelled out; an unjudged one could be any of the classes above"
     }

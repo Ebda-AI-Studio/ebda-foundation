@@ -25,7 +25,7 @@ export AT_HERE="$HERE"
 command -v python3 > /dev/null 2>&1 || { echo "action-table: python3 not found - denying (the gate cannot run)" >&2; exit 2; }
 payload="$(cat 2> /dev/null || true)"
 printf '%s' "$payload" | python3 -I -c '
-import base64, hashlib, hmac, json, os, re, shlex, sys, time
+import base64, glob, hashlib, hmac, json, os, re, shlex, sys, time
 
 def deny(msg):
     sys.stderr.write("BLOCKED by the action table: %s\n" % msg)
@@ -56,13 +56,30 @@ def main():
         cfg = None
     guard_dir = os.path.expanduser(os.environ.get("ACTION_TABLE_DIR") or "~/.claude/action-table")
 
-    # --- the approval store is off limits to tool calls (Read/Write/Edit/Grep/Glob paths and Bash text)
-    guard_strs = {guard_dir, ".claude/action-table/", ".claude/action-table\"", "~/.claude/action-table"}
-    if name not in ("Bash",) and not name.startswith("mcp__"):
-        for k in ("file_path", "path", "notebook_path", "pattern", "glob"):
+    # --- the approval store is off limits to tool calls: resolved (realpath, globs, cd, ~, $HOME) not just substring
+    guard_strs = {guard_dir, ".claude/action-table/", ".claude/action-table\"", "~/.claude/action-table", "action-table.key", "approved.tsv"}
+    GR = os.path.realpath(guard_dir)
+    RECURSIVE = {"find", "grep", "egrep", "fgrep", "rg", "ag", "tree", "du", "tar", "zip", "rsync", "cp", "scp", "ls -R"}
+    def touches(path_str, cwd, recursive):
+        t = os.path.expandvars(os.path.expanduser(path_str))
+        cands = glob.glob(os.path.join(cwd, t)) or [os.path.join(cwd, t)]
+        for c in cands:
+            rc = os.path.realpath(c)
+            if rc == GR or rc.startswith(GR + os.sep):
+                return True
+            if recursive and GR.startswith(rc + os.sep):
+                return True
+        return False
+    if not name == "Bash" and not name.startswith("mcp__"):
+        recursive = name in ("Grep", "Glob")
+        for k in ("file_path", "path", "notebook_path"):
             v = inp.get(k)
-            if isinstance(v, str) and any(g in os.path.expanduser(v) or g in v for g in guard_strs):
+            if isinstance(v, str) and touches(v, os.getcwd(), recursive):
                 deny("the approval store (%s) is not reachable by tool calls; approvals are made from Ahmad terminal with action-table-approve.sh" % guard_dir)
+        for k in ("pattern", "glob"):
+            v = inp.get(k)
+            if isinstance(v, str) and (name == "Glob" or k == "glob") and re.search(r"action-t|approved\.tsv", v):
+                deny("the approval store is not reachable by tool calls")
     if not gated:
         sys.exit(0)
     if cfg is None:
@@ -88,7 +105,7 @@ def main():
                 "nice": {"-n"}, "ionice": {"-c", "-n", "-p"}, "xargs": {"-I", "-n", "-P", "-L", "-s", "-d", "-E", "-a"}, "stdbuf": {"-i", "-o", "-e"}}
     KEYWORDS = {"then", "do", "else", "elif", "if", "while", "until", "!", "{", "}", "time", "command", "builtin", "exec", "nohup", "setsid", "caffeinate", "coproc"}
     SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish"}
-    INTERP = {"python", "python3", "node", "deno", "bun", "tsx", "ruby", "perl"}
+    INTERP = {"python", "python3", "node", "deno", "bun", "tsx", "ruby", "perl", "awk", "gawk", "php", "lua"}
     PUNCT = set(";&|()<>\n")
     ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
     HEREDOC = re.compile(r"<<-?[ \t]*([\x27\"]?)(\w+)\1([^\n]*)\n(.*?)\n[ \t]*\2(?=\n|$)", re.S)
@@ -129,6 +146,7 @@ def main():
                     extra.append(("sh", m.group(4)))
                 elif b in INTERP:
                     extra.append(("code", b, m.group(4)))
+        has_heredoc = bool(HEREDOC.search(cmd))
         cmd = HEREDOC.sub(lambda m: m.group(3), cmd)
         for bt in re.findall(r"`([^`]*)`", cmd):
             yield from simple_commands(bt, env, depth + 1)
@@ -155,7 +173,8 @@ def main():
                 base = t0.rsplit("/", 1)[-1]
                 if ASSIGN.match(t0):
                     k, _, v = t0.partition("=")
-                    assigns[k] = expand(v, env)
+                    if v:  # an empty value (e.g. from a backtick we cannot run) must not make the variable "resolve" to nothing
+                        assigns[k] = expand(v, env)
                     seg = seg[1:]
                 elif base in WRAP_ARG or base in KEYWORDS:
                     seg = seg[1:]
@@ -176,9 +195,53 @@ def main():
                 continue
             seg = [expand(t, env) for t in seg]
             prog = seg[0].rsplit("/", 1)[-1]
-            if re.match(r"^\$\{?[A-Za-z_][A-Za-z0-9_]*\}?$", seg[0]):
-                yield ("$unresolved", seg[0], seg)  # a program chosen by a variable we cannot resolve
+            if (re.search(r"\$|`", seg[0]) and not re.match(r"^\$\{?HOME\}?/", seg[0])) or not seg[0]:
+                yield ("$dyn", "command word is a variable or substitution", seg)  # the program is chosen at run time: cannot be judged
                 continue
+            if prog == "alias":
+                yield ("$dyn", "alias", seg)
+                continue
+            opts_args = [t for t in seg[1:] if not t.startswith("-")]
+            stdin_flag = any(t in ("-", "-s") or t.startswith("/dev/") for t in seg[1:])
+            if prog in ("source", ".") and (not seg[1:] or any(t.startswith("/dev/") for t in seg[1:])):
+                yield ("$dyn", "source from stdin or process substitution", seg)
+                continue
+            if prog in SHELLS:
+                cflag = next((i for i, t in enumerate(seg[1:], 1) if t.startswith("-") and not t.startswith("--") and t.endswith("c")), 0)
+                if cflag:
+                    code = seg[cflag + 1] if cflag + 1 < len(seg) else ""
+                    if not re.search(r"[A-Za-z]", re.sub(r"\$[0-9@*#?]|\{\}", "", code)):
+                        yield ("$dyn", "shell -c with code taken from elsewhere", seg)
+                        continue
+                elif stdin_flag or (not opts_args and not has_heredoc):
+                    yield ("$dyn", "shell reading code from stdin, a pipe or a process substitution", seg)
+                    continue
+            if prog in INTERP and not has_heredoc and (stdin_flag or not seg[1:]):
+                yield ("$dyn", "interpreter reading code from stdin or a pipe", seg)
+                continue
+            if prog == "eval" and re.search(r"\$|`", " ".join(seg[1:])):
+                yield ("$dyn", "eval of dynamic text", seg)
+                continue
+            if prog == "ssh":
+                SSH_ARG = {"-p", "-i", "-l", "-o", "-F", "-J", "-b", "-c", "-D", "-E", "-e", "-L", "-R", "-S", "-W", "-w", "-B", "-m", "-O", "-Q"}
+                words, host = [], False
+                j = 1
+                while j < len(seg):
+                    t = seg[j]
+                    if t in SSH_ARG:
+                        j += 2
+                        continue
+                    if t.startswith("-"):
+                        j += 1
+                        continue
+                    if not host:
+                        host = True
+                        j += 1
+                        continue
+                    words = seg[j:]
+                    break
+                if words:
+                    yield from simple_commands(" ".join(words), dict(env), depth + 1)
             if prog in SHELLS and len(seg) > 2:
                 for i, t in enumerate(seg[1:-1], 1):
                     if t.startswith("-") and not t.startswith("--") and t.endswith("c"):
@@ -226,11 +289,21 @@ def main():
             cmds = list(simple_commands(cmd, {}))
         except ValueError as e:
             deny("could not parse the command (%s); simplify it (failing closed)" % e)
+        cwd = os.getcwd()
         for prog, argv, seg in cmds:
+            if prog == "cd" and len(seg) > 1 and seg[1] != "-":
+                cwd = os.path.realpath(os.path.join(cwd, os.path.expandvars(os.path.expanduser(seg[1]))))
+            for t in seg:
+                if re.search(r"\$\(|\$\{|`", t) and re.search(r"claude|action", t):
+                    deny("a substitution that mentions claude/action could reach the approval store (%s)" % guard_dir)
+            for t in seg[1:] if prog != "cd" else seg[1:]:
+                for cand in {t, t.split("=", 1)[-1]}:
+                    if cand and not cand.startswith("-") and touches(cand, cwd, prog in RECURSIVE):
+                        deny("the approval store (%s) is not reachable by tool calls" % guard_dir)
             if prog == "action-table-approve.sh" or (prog in SHELLS and len(seg) > 1 and seg[1].rsplit("/", 1)[-1] == "action-table-approve.sh"):
                 deny("approvals are made from Ahmad own terminal, not by a tool call")
-            if prog == "$unresolved":
-                hit, action = {"id": "unresolved-command", "class": "unresolved-command"}, redact_tokens(seg)
+            if prog == "$dyn":
+                hit, action = {"id": "dynamic-code", "class": "unresolved-command"}, "%s: %s" % (argv, redact_tokens(seg))
                 break
             if any("bash" in a and bash_match(a["bash"], prog, argv) for a in cfg["auto"]):
                 continue
@@ -238,6 +311,18 @@ def main():
                 if "bash" in r and bash_match(r["bash"], prog, argv):
                     hit, action = r, redact_tokens(seg)
                     break
+            if not hit and prog in INTERP:
+                # inline code (perl -e / ruby -e / awk system() / python -c / node -e): judge the code text as if it were the argv of each named program it mentions
+                for r in cfg["queued"]:
+                    progs = ref(r.get("bash", {}).get("prog"))
+                    if not isinstance(progs, list) or set(progs) & (SHELLS | INTERP):
+                        continue
+                    for p in progs:
+                        if re.search(r"(?<![\w-])" + re.escape(p) + r"(?![\w-])", argv) and bash_match(r["bash"], p, argv):
+                            hit, action = r, "%s (inline code) %s" % (prog, redact_tokens(seg))
+                            break
+                    if hit:
+                        break
             if hit:
                 break
     else:
