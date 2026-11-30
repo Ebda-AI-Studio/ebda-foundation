@@ -13,3 +13,7 @@ Adopt in a product repo:
 ## Capability baselines (lens 192)
 
 `capability-ratchet.mjs --base <base> --pr <pr>` fails a PR whose `capabilities/baselines/*.json` holds an id the base branch's file lacks. Adopt: copy it next to `slop-guard.mjs` (it imports `readJsonRegular` from it) into `.github/pr-quality/`; the `capability-ratchet` job in `pr-quality.yml` runs it from the base checkout. A base without baselines (the adoption PR) is allowed. See `docs/standard/capability-registry.md`.
+
+## Visual direction gate (canon M06)
+
+`visual-gate.mjs` + `visual-paths.json` (the ONE list of visual paths, edit the JSON, not the script): a PR touching a visual path needs `Direction: <approved id>` and `Side-by-side: <https link>` in its body, else the `visual-direction` job fails. Adopt: copy both files to `.github/pr-quality/` next to the other scripts and trim `paths` to the repo's layout. An unreadable config fails the job (a guard that loads no paths would pass everything).

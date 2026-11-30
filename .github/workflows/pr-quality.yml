@@ -46,6 +46,29 @@ jobs:
           export CHANGED_FILES
           node .github/pr-quality/pr-body-check.mjs
 
+  visual-direction:
+    name: Visual direction
+    runs-on: ${{ fromJSON(vars.EBDA_RUNS_ON || '["ebda-mac-light"]') }}
+    timeout-minutes: 5
+    # fork-guard-exempt: forks must be checked too (a skipped check is a pass); only the base branch's script runs, the PR body is data
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.ref }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: A PR touching a visual path (visual-paths.json) needs "Direction: <id>" and "Side-by-side: <https link>" in its body (canon M06)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          CHANGED_FILES="$(gh pr diff "$PR" --name-only)"
+          export CHANGED_FILES
+          node .github/pr-quality/visual-gate.mjs --config .github/pr-quality/visual-paths.json
+
   slop-baselines:
     name: Slop baselines
     runs-on: ${{ fromJSON(vars.EBDA_RUNS_ON || '["ebda-mac-light"]') }}
