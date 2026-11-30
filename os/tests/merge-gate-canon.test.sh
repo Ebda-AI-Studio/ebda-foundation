@@ -79,6 +79,17 @@ printf 'apps/marketing/public/logos/paymob.webp\napps/marketing/public/logos/kas
 printf 'apps/marketing/src/assets/payments/card.svg\napps/web/public/fonts/checkout.woff2\napps/web/public/payments/receipt.png\n' > "$T/files-static"
 printf 'apps/web/public/payments/sw.ts\napps/web/public/paymob/init.js\nsrc/payments/paymob.ts\nwrangler.toml\n' > "$T/files-public-code"
 printf 'src/payments/paymob.ts\n' > "$T/files-real-pay"
+printf '%s\n' 'apps/api/public/payments/pay.go' > "$T/files-pub-go"
+printf '%s\n' 'apps/web/public/payments/wrangler.toml' > "$T/files-pub-toml"
+printf '%s\n' 'db/public/payments.json' > "$T/files-pub-json-mig"
+printf '%s\n' 'supabase/migrations/public/x.sql' > "$T/files-pub-supa"
+printf '%s\n' 'migrations/public/0003.sql' > "$T/files-pub-mig"
+printf '%s\n' 'drizzle/public/0002.sql' > "$T/files-pub-drizzle"
+printf '%s\n' 'db/public/0001_drop_users.sql' > "$T/files-pub-sql"
+printf '%s\n' 'src/payments/public/refund.py' > "$T/files-pub-py"
+printf '%s\n' 'public/payments/Pay.vue' > "$T/files-pub-vue"
+printf '%s\n' 'public/auth/login.cts' > "$T/files-pub-cts"
+printf 'apps/web/public/payments/robots.txt\napps/web/public/payments/site.webmanifest\napps/web/public/payments/menu.json\napps/web/public/payments/guide.PDF\napps/web/public/payments/logo.SVG\napps/web/public/payments/promo.mp4\napps/web/public/checkout/a.eot\n' > "$T/files-public-static"
 mkd() { # mkd <file> <header-lines...> -- builds a one-file diff for the migration
   local f="$1"; shift; printf 'diff --git a/packages/db/migrations/0042_add_col.sql b/packages/db/migrations/0042_add_col.sql\n' > "$f"; printf '%s\n' "$@" >> "$f"
 }
@@ -192,12 +203,24 @@ for script in "$ROOT/ops/merge-gate.sh" "$ROOT/os/ops/merge-gate.sh"; do
     out="$(sg "$script" "$T/labels-none" "$T/$fl" "$T/msg-none" '')"; rc=$?
     [ "$rc" = 1 ] && ok "$n: real payments code and public/*.ts|js stay sensitive ($fl)" || no "$n: payments code passed ($fl, rc=$rc): $out"
   done
+  out="$(sg "$script" "$T/labels-none" "$T/files-public-static" "$T/msg-none" '')"; rc=$?
+  [ "$rc" = 0 ] && ok "$n: static extensions under public/ (txt, webmanifest, json, PDF, SVG, mp4, eot) are not sensitive" || no "$n: public static flagged (rc=$rc): $out"
+  for k in cts vue py sql drizzle mig supa json-mig toml go; do
+    out="$(sg "$script" "$T/labels-none" "$T/files-pub-$k" "$T/msg-none" '')"; rc=$?
+    [ "$rc" = 1 ] && ok "$n: non-static or migration-dir file under a public path stays sensitive ($k)" || no "$n: public path passed ($k, rc=$rc): $out"
+  done
   # negative check: with the static-asset exclusion removed, the logo fixture IS refused (the test can fail)
   sed -e 's/|\[[.]\](svg|png|webp|jpe?g|gif|ico|avif|woff2?|ttf|otf)\$//' -e '/public\//d' "$script" > "$(dirname "$script")/.gate-mut.$$.sh"; mut="$(dirname "$script")/.gate-mut.$$.sh"
   if ! cmp -s "$script" "$mut"; then
     out="$(sg "$mut" "$T/labels-none" "$T/files-logos" "$T/msg-none" '')"; rc=$?
     [ "$rc" = 1 ] && ok "$n: mutation (exclusion removed) refuses the logo fixture" || no "$n: mutation did not refuse logos (rc=$rc): $out"
   else no "$n: mutation sed did not change the gate"; fi
+  rm -f "$mut"
+  sed -e '/public\//d' "$script" > "$(dirname "$script")/.gate-mut2.$$.sh"; mut="$(dirname "$script")/.gate-mut2.$$.sh"
+  out="$(sg "$mut" "$T/labels-none" "$T/files-pub-sql" "$T/msg-none" '')"; rc=$?
+  [ "$rc" = 1 ] && ok "$n: mutation (public/ rule removed) still refuses db/public sql" || no "$n: public sql passed under mutation (rc=$rc)"
+  out="$(sg "$mut" "$T/labels-none" "$T/files-public-static" "$T/msg-none" '')"; rc=$?
+  [ "$rc" = 1 ] && ok "$n: mutation (public/ rule removed) refuses public static fixture, so that test can fail" || no "$n: public rule removal not detected (rc=$rc)"
   rm -f "$mut"
   out="$(sg "$script" "$T/labels-none" "$T/files-mig" "$T/msg-none" '' "$T/cm-none" /dev/null)"; rc=$?
   [ "$rc" = 1 ] && ok "$n: a migration whose diff cannot be read is sensitive (fails closed)" || no "$n: unreadable migration diff passed (rc=$rc): $out"
