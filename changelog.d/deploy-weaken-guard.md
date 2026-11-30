@@ -1,0 +1,1 @@
+- D07-008/D07-011 (ci/deploy-change/weaken-guard.mjs, weaken-paths.json, docs/standard/deploy-weaken-guard.md, test/deploy-weaken-guard.test.ts): a diff that removes or switches off a deploy workflow verify, rollback, health-commit, smoke or needs control now requires the deploy-change label
