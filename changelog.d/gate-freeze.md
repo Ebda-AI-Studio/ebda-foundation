@@ -1,0 +1,1 @@
+- GATE-FREEZE (ops/freeze.json, merge-gate.sh both copies, lib/foundation.mjs OPS_FILES): peak-freeze calendar (Ramadan, Eids, White Friday, 11.11) read by the merge gate; feature PRs refused inside a window, fixes-main and hotfix pass (canon D07-023)

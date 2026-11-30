@@ -59,7 +59,10 @@ fi
 # Canon guards evaluated on every poll that is otherwise green: prints "" (pass), "refuse:<why>" or "wait:<why>".
 #   M02 red main: the newest completed push run of workflow $MERGE_GATE_MAIN_WORKFLOW (default CI; "none" disables) on main failed or timed out
 #       => only a PR labelled fixes-main may merge. An unreadable run list waits (fail closed), an absent workflow passes.
-# test seams: MERGE_GATE_LABELS_CMD (prints the PR label names, one per line), MERGE_GATE_MAIN_RUNS_CMD (prints the main run list JSON).
+#   D07-023 peak freeze: today (UTC) inside a window of freeze.json (MERGE_GATE_FREEZE_FILE, else next to this script, else <repo>/ops/freeze.json,
+#       else ~/.claude/freeze.json; none found = no calendar = pass) => only a PR carrying one of its bypassLabels (fixes-main, hotfix) may merge.
+#       A calendar that exists but cannot be parsed waits (fail closed).
+# test seams: MERGE_GATE_NOW (YYYY-MM-DD), MERGE_GATE_LABELS_CMD (prints the PR label names, one per line), MERGE_GATE_MAIN_RUNS_CMD (prints the main run list JSON).
 canon_labels() {
   if [ -n "${MERGE_GATE_LABELS_CMD:-}" ]; then eval "$MERGE_GATE_LABELS_CMD"
   else gh pr view "$pr" --repo "$repo" --json labels --jq '.labels[].name'; fi
@@ -79,6 +82,22 @@ canon_verdict() {
     case "$last" in
       failure*|timed_out*) echo "refuse:main is red ($mwf ${last%% *} at ${last#* }); only PRs labelled fixes-main may merge (canon M02)"; return 0 ;;
     esac
+  fi
+  # D07-023 freeze
+  local ff="" c today win bypass
+  for c in "${MERGE_GATE_FREEZE_FILE:-}" "$here/freeze.json" "$here/../../ops/freeze.json" "$HOME/.claude/freeze.json"; do
+    [ -n "$c" ] && [ -f "$c" ] && { ff="$c"; break; }
+  done
+  if [ -n "$ff" ]; then
+    today="${MERGE_GATE_NOW:-$(date -u +%F)}"
+    win="$(jq -r --arg d "$today" '[.windows[] | select(.from <= $d and $d <= .to)] | first // empty | "\(.name) until \(.to)"' "$ff" 2>/dev/null)" \
+      || { echo "wait:the freeze calendar $ff cannot be parsed (fails closed)"; return 0; }
+    if [ -n "$win" ]; then
+      bypass="$(jq -r '.bypassLabels[]?' "$ff" 2>/dev/null)" || bypass=""
+      if ! { [ -n "$bypass" ] && grep -qxFf <(printf '%s\n' "$bypass") <<<"$labels"; }; then
+        echo "refuse:peak freeze ($win); only PRs labelled $(printf '%s' "$bypass" | tr '\n' '/') may merge (canon D07-023)"; return 0
+      fi
+    fi
   fi
   return 0
 }
