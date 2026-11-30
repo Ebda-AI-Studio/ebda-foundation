@@ -58,7 +58,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-      - name: A PR touching a visual path (visual-paths.json) needs "Direction: <id>" and "Side-by-side: <https link>" in its body (canon M06)
+      - name: "A PR touching a visual path (visual-paths.json) needs Direction and Side-by-side in its body (canon M06)"
         env:
           GITHUB_TOKEN: ${{ github.token }}
           PR_BODY: ${{ github.event.pull_request.body }}
