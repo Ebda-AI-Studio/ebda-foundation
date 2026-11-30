@@ -1,0 +1,20 @@
+{
+  "_why": "Canon M06: a PR touching a visual path must carry an approved `Direction: <id>` and a `Side-by-side: <https link>` sheet in its body. The ONE list of visual paths; edit here, never in the script.",
+  "paths": [
+    "**/marketing/**",
+    "**/storefront/**",
+    "**/admin/**/*.{tsx,jsx,css,scss,svg}",
+    "**/*.css",
+    "design/**",
+    "packages/ui/**",
+    "packages/design/**"
+  ],
+  "exclude": [
+    "**/*.md",
+    "**/*.test.*",
+    "**/*.spec.*",
+    "**/__tests__/**",
+    "**/tests/**",
+    "**/e2e/**"
+  ]
+}
