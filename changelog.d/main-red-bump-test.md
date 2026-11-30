@@ -1,0 +1,1 @@
+- main-red fix (test/bump-consumers.test.ts): the ops fixture copies the real OPS_FILES set instead of a hand-copied list, so adding a vendored ops file (headers-live.mjs) no longer breaks it
