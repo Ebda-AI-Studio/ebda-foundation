@@ -1,1 +1,2 @@
 - main-red fix (test/bump-consumers.test.ts): the ops fixture copies the real OPS_FILES set instead of a hand-copied list, so adding a vendored ops file (headers-live.mjs) no longer breaks it
+- main-red fix 2 (.github/workflows/pr-quality.yml, ops/workflow-lint.mjs, test/workflow-lint.test.ts): the visual-direction step name held an unquoted ": " (invalid YAML, a failing push run on every commit); quoted, and workflow-lint now rejects an unquoted ": " in name/if/run values
