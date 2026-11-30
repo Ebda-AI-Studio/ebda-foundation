@@ -110,7 +110,7 @@ def main():
     PURE = {"stripe", "sendmail", "mail", "mutt", "msmtp", "swaks", "wacli"}  # programs whose every use is a queued class: data-driven args are denied
     DATA_ONLY = {"git", "echo", "printf", "grep", "egrep", "fgrep", "rg", "ag", "cat", "ls", "head", "tail", "wc", "sed", "diff", "cp", "mv", "rm", "mkdir",
                  "touch", "jq", "gh", "sort", "uniq", "tee", "test", "[", "[[", "true", "false", "cd", "pwd", "open", "say", "tr", "cut", "brain-send",
-                 "brain-send.sh", "notify.sh", "npx", "npm", "pnpm", "yarn", "bun", "bunx", "vitest", "tsc", "prettier", "shellcheck"}
+                 "brain-send.sh", "notify.sh", "vitest", "tsc", "prettier", "shellcheck"}
     QPROGS = set()
     for _r in cfg["queued"]:
         _p = ref(_r.get("bash", {}).get("prog"))
@@ -327,6 +327,10 @@ def main():
                         flat.append(t)
             for i, t in enumerate(flat):
                 p = t.rsplit("/", 1)[-1]
+                p = re.sub(r"^(npm|jsr):", "", p)       # deno run npm:stripe
+                p = re.split(r"[:@]", p, 1)[0] or p     # image/package tags and digests: stripe/stripe-cli:latest, stripe@1.2.3
+                if p == "stripe-cli":  # docker run ... stripe/stripe-cli refunds create
+                    p = "stripe"
                 rest = flat[i + 1:]
                 if p in PURE and (i == 0 or prog not in DATA_ONLY) and (via_xargs and i == 0 or any(re.search(r"\$|`|\{\}|[*?\[]", x) for x in rest)):
                     yield ("$dyn", "queued program with data-driven arguments (xargs, substitution, glob)", seg)
@@ -368,15 +372,17 @@ def main():
             deny("could not parse the command (%s); simplify it (failing closed)" % e)
         cwd = os.getcwd()
         for prog, argv, seg in cmds:
-            if prog == "cd" and len(seg) > 1 and seg[1] != "-":
-                cwd = os.path.realpath(os.path.join(cwd, os.path.expandvars(os.path.expanduser(seg[1]))))
+            if prog == "cd" and (len(seg) < 2 or seg[1] != "-"):  # a bare `cd` goes to $HOME
+                cwd = os.path.realpath(os.path.join(cwd, os.path.expandvars(os.path.expanduser(seg[1] if len(seg) > 1 else "~"))))
             for t in seg:
                 if re.search(r"\$\(|\$\{|`", t) and re.search(r"claude|action", t):
                     deny("a substitution that mentions claude/action could reach the approval store (%s)" % guard_dir)
-            for t in seg[1:] if prog != "cd" else seg[1:]:
+            for t in seg:  # every word, the command word and redirect / process-substitution targets included
                 for cand in {t, t.split("=", 1)[-1]}:
                     if cand and not cand.startswith("-") and touches(cand, cwd, prog in RECURSIVE):
                         deny("the approval store (%s) is not reachable by tool calls" % guard_dir)
+                    if cand and re.search(r"[*?\[]", cand) and touches(cand, cwd, True) and re.search(r"\$\(|\$[A-Za-z_{]|`", cmd):
+                        deny("a glob that reaches the approval store directory, in a command that also builds words by substitution or variable, is denied")
             if prog == "action-table-approve.sh" or (prog in SHELLS and len(seg) > 1 and seg[1].rsplit("/", 1)[-1] == "action-table-approve.sh"):
                 deny("approvals are made from Ahmad own terminal, not by a tool call")
             if prog == "$dyn":
