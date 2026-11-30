@@ -62,6 +62,18 @@ runs="$(gh run list -R "$MAIN" -w prod-smoke-journey.yml -L 3 --json conclusion 
 if [ "$runs" = "success,success,success" ]; then pass "4c prod-smoke-journey: last 3 runs success"
 else fail "4c prod-smoke-journey: last 3 runs = ${runs:-none} (need success,success,success)"; fi
 
+# 5a. register: the typed Summary line equals the count computed from the table (M01), and every finished row names a PR or a test/live-check (D01-004)
+REG="${EXIT_REGISTER:-$HOME/Desktop/projects/Ebda-AI-Studio/business/ebda/EBDA-PROGRAM-REGISTER.md}"
+RECOUNT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/register-recount.mjs"
+if ! command -v node > /dev/null 2>&1; then fail "5a register: node not found"
+elif [ ! -r "$REG" ]; then fail "5a register: cannot read $REG (set EXIT_REGISTER)"
+else
+  if out="$(node "$RECOUNT" "$REG" 2>&1)"; then pass "5a register summary: typed line matches the table"
+  else echo "$out" | sed 's/^/      /'; fail "5a register summary: typed line differs from the table (loop/register-recount.mjs prints the right one)"; fi
+  if out="$(node "$RECOUNT" "$REG" --lint 2>&1)"; then pass "5b register lint: every finished row has a PR or a test/live-check"
+  else echo "$out" | sed 's/^/      /'; fail "5b register lint: finished row(s) without evidence"; fi
+fi
+
 # 6. brain: no open finding, no platform alert in the last $HOURS h (Basic auth like os/ops/alert-wait.sh)
 PW="${EBDA_OS_DASH_PASSWORD:-$(security find-generic-password -s ebda-os-dash -w 2>/dev/null || true)}"
 if [ -z "$PW" ]; then fail "6 brain: no dashboard password (EBDA_OS_DASH_PASSWORD or Keychain ebda-os-dash)"
