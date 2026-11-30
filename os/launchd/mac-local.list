@@ -29,10 +29,10 @@ app-error-heal	ops/launchd/com.ebda.os.app-error-heal.plist
 restore-drill	ops/launchd/com.ebda.os.restore-drill.plist
 social-content	ops/launchd/com.ebda.os.social-content.plist
 isp-188-watch	ops/launchd/com.ebda.os.isp-188-watch.plist
-drain-ebda-store	ops/launchd/com.ebda.os.drain-ebda-store.plist
-drain-ebda-foundation	ops/launchd/com.ebda.os.drain-ebda-foundation.plist
+drain-ebda-store	ops/launchd/com.ebda.os.drain-ebda-store.plist	optin=EBDA_OS_DRAINS
+drain-ebda-foundation	ops/launchd/com.ebda.os.drain-ebda-foundation.plist	optin=EBDA_OS_DRAINS
 claude-bundle-sync	ops/launchd/com.ebda.os.claude-bundle-sync.plist
-pr-shepherd	ops/launchd/com.ebda.os.pr-shepherd.plist
+pr-shepherd	ops/launchd/com.ebda.os.pr-shepherd.plist	optin=EBDA_OS_PR_SHEPHERD
 sentry-stale-watch	ops/launchd/com.ebda.os.sentry-stale-watch.plist
 main-first	ops/launchd/com.ebda.os.main-first.plist
 sched-fail-watch	ops/launchd/com.ebda.os.sched-fail-watch.plist
