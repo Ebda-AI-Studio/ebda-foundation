@@ -1,0 +1,1 @@
+- CANON-HEADERS-LIVE-1 (ops/headers-live.mjs, ops/headers-live.policy.json, lib/foundation.mjs OPS_FILES, docs/standard/live-headers.md, test/headers-live.test.ts): per host class live header check (strict CSP, HSTS, frame-ancestors, third-party allowlist never blocked, embeds report-only) + cron schedule list helper; vendored by sync --ops (canon D09-045, D07-011, Decision 45)
