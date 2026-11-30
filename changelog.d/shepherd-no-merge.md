@@ -1,0 +1,1 @@
+- SHEPHERD-NO-MERGE (os/ops/pr-shepherd.sh, os/tests/no-update-branch.test.sh): the PR shepherd no longer runs `gh pr merge` or update-branch; green PRs are reported READY and merged only through merge-gate.sh (canon M03, M04)
