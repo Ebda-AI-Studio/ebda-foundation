@@ -63,11 +63,12 @@ fi
 #       an absent workflow passes. The old name `fixes-main` is accepted nowhere.
 #   D05-002 Ahmad-final: a PR touching money/auth paths or a DESTRUCTIVE migration needs (a) the `needs-ahmad` label AND (b) a PR comment from an
 #       allowlisted login ($MERGE_GATE_APPROVAL_LOGINS, comma separated; default voidengineer-911 in ops/, OS_PERSONAL_OWNER from os.env in os/ops/) of the form
-#       `Approval-Entry: <REG-or-DEC-id> quote: "<Ahmad's words>"` (the id names a register / DECISIONS entry that quotes him; the gate cannot read the
+#       `Approval-Entry: <REG-, DEC- or RULING-id, or a ruling id such as STAMP-RULINGS-1> quote: "<Ahmad's words, 12+ chars>" head=<first 7 of the head sha>` on its own line, so a later push needs a fresh approval (the id names a register / DECISIONS entry that quotes him; the gate cannot read the
 #       register, so WHO may post it is the control: Ahmad, or the Opus main session ONLY when such an entry covers the PR or class, constitution rule 11).
 #       No bypass label waives either. Sensitive = MERGE_GATE_SENSITIVE_RE (default: auth, payments, billing, refunds, payouts, checkout, ledger, gateway,
-#       login/mfa/oauth/password/rbac code) outside tests/, test/, docs/, fixtures, *.md and *.test.* files; a migration (migrations/, drizzle/, *.sql) is
-#       sensitive only when its added lines hold DROP, RENAME or TRUNCATE, or when its diff cannot be read (additive ADD COLUMN / CREATE TABLE / CREATE
+#       login/mfa/oauth/password/rbac code) outside tests/, test/, docs/, fixtures/, __fixtures__ at the repo or package root (apps|packages|services|libs/<x>/), *.md and
+#       *.test.* files; a migration (migrations/, drizzle/, *.sql) is sensitive when its added lines hold DROP, RENAME, TRUNCATE, DELETE FROM or UPDATE without WHERE,
+#       when it only removes lines or is deleted/renamed, or when its diff cannot be read (additive ADD COLUMN / CREATE TABLE / CREATE
 #       INDEX is covered by the migration guard). The refusal lists every file that triggered it.
 #   D05-002 reviewer is never the author's session, FAIL CLOSED: the head commit's `Claude-Session:` trailer id must differ from the id in the review
 #       artifact (commit status `controller/review` on the head sha, description `session=<id> ...`). A review status without `session=` refuses; on a
@@ -102,18 +103,23 @@ canon_verdict() {
   # D05-002 Ahmad-final on money/auth paths and destructive migrations
   local files cand excl mig sens diff comments logins
   files="$(canon_run MERGE_GATE_FILES_CMD gh pr view "$pr" --repo "$repo" --json files --jq '.files[].path' 2>/dev/null)" || { echo "wait:could not read the PR files"; return 0; }
-  excl='(^|/)(tests?|__tests__|__mocks__|mocks?|docs?|fixtures?)/|[.](md|mdx|txt)$|[.](test|spec)[.][A-Za-z]+$'
+  excl='^((apps|packages|services|libs?)/[^/]+/)?(tests?|__tests__|__fixtures__|fixtures|docs?)/|[.](md|mdx|txt)$|[.](test|spec)[.][A-Za-z]+$'
   files="$(grep -Eiv "$excl" <<<"$files")"
   cand="$(grep -Eis "${MERGE_GATE_SENSITIVE_RE:-(^|/)(auth|payments?|billing|refunds?|payouts?|checkout|ledger|paymob|kashier|fawry|instapay)([/.-]|$)|(^|/)(login|mfa|oauth|password|rbac)[^/]*[.](ts|tsx|js|mjs)$}" <<<"$files")"
   mig="$(grep -Eis '(^|/)(migrations?|drizzle)/|[.]sql$' <<<"$files")"
   sens="$cand"
   if [ -n "$mig" ]; then
     diff="$(canon_run MERGE_GATE_DIFF_CMD gh pr diff "$pr" --repo "$repo" 2>/dev/null)" || diff=""
-    # a migration file is non-sensitive only when its diff section exists and its added lines hold no DROP / RENAME / TRUNCATE (unreadable = sensitive)
+    # a migration file is non-sensitive only when its diff section exists, ADDS lines, is not a delete/rename, and its added statements hold no DROP / RENAME /
+    # TRUNCATE and no DELETE FROM / UPDATE ... SET without a WHERE (unreadable diff = sensitive)
     sens="$(printf '%s\n%s\n' "$cand" "$(while IFS= read -r m; do
       [ -n "$m" ] || continue
-      sec="$(awk -v f="$m" '/^diff --git /{on=($0 ~ (" b/" f "$"))} on && /^\+/ && !/^\+\+\+/{print}' <<<"$diff")"
-      if ! grep -qF "b/$m" <<<"$diff" || grep -Eiq '\b(DROP|RENAME|TRUNCATE)\b' <<<"$sec"; then echo "$m"; fi
+      grep -qF "b/$m" <<<"$diff" || { echo "$m"; continue; }
+      all="$(awk -v f="$m" '/^diff --git /{on=($0 ~ (" b/" f "$"))} on{print}' <<<"$diff")"
+      add="$(grep -E '^\+' <<<"$all" | grep -Ev '^\+\+\+')"
+      stm="$(printf '%s' "$add" | sed 's/^+//' | tr '\n' ' ' | tr ';' '\n')"
+      if [ -z "$add" ] || grep -Eq '^(deleted file mode|rename from|rename to)' <<<"$all" || grep -Eiq '\b(DROP|RENAME|TRUNCATE)\b' <<<"$add" \
+         || grep -Ei '\b(DELETE[[:space:]]+FROM|UPDATE[[:space:]]+[^[:space:]]+[[:space:]]+SET)\b' <<<"$stm" | grep -Eivq '\bWHERE\b'; then echo "$m"; fi
     done <<<"$mig")" | sed '/^$/d')"
   fi
   sens="$(sed '/^$/d' <<<"$sens" | sort -u | head -20 | tr '\n' ' ')"
@@ -125,8 +131,9 @@ canon_verdict() {
     [ -n "$logins" ] || { echo "refuse:no approval login is configured (MERGE_GATE_APPROVAL_LOGINS empty), so needs-ahmad cannot be satisfied (fails closed)"; return 0; }
     comments="$(canon_run MERGE_GATE_COMMENTS_CMD gh pr view "$pr" --repo "$repo" --json comments --jq '[.comments[] | {login: .author.login, body: .body}]' 2>/dev/null)" \
       || { echo "wait:could not read the PR comments (approval check fails closed)"; return 0; }
-    if ! jq -e --arg l "$logins" '[.[]? | select((.login as $u | ($l | split(",") | index($u))) and (.body | test("Approval-Entry:[[:space:]]*(REG|DEC)-[A-Za-z0-9._-]+[[:space:]]+quote:[[:space:]]*\"[^\"]{3,}\"")))] | length > 0' <<<"${comments:-[]}" >/dev/null 2>&1; then
-      echo "refuse:needs-ahmad is on, but no comment from [$logins] carries 'Approval-Entry: <REG|DEC-id> quote: \"<Ahmad's words>\"' (files: $sens) (canon D05-002, rule 11)"; return 0
+    hd="$(printf '%s' "${sha:-$want}" | cut -c1-7)"
+    if ! jq -e --arg l "$logins" --arg h "$hd" '[.[]? | select((.login as $u | ($l | split(",") | index($u))) and ([.body | split("\n")[] | select(test("^Approval-Entry: ((REG|DEC|RULING)-[A-Za-z0-9._-]+|[A-Z][A-Z0-9]*(-[A-Z0-9]+)+-[0-9]+) quote: \"[^\"]{12,}\" head=" + $h + "[[:space:]]*$"))] | length > 0))] | length > 0' <<<"${comments:-[]}" >/dev/null 2>&1; then
+      echo "refuse:needs-ahmad is on, but no comment from [$logins] has the line 'Approval-Entry: <REG|DEC-id> quote: \"<Ahmad's words, 12+ chars>\" head=$hd' for THIS head (files: $sens) (canon D05-002, rule 11)"; return 0
     fi
   fi
   # D05-002 reviewer session is never the author session (fail closed)
@@ -144,6 +151,9 @@ canon_verdict() {
   fi
   author="$(sed -n 's/^Claude-Session:[[:space:]]*//p' <<<"$araw" | tail -1 | sed 's#.*/##; s/[[:space:]]*$//')"
   reviewer="$(sed -n 's/.*session=\([^ ]*\).*/\1/p' <<<"$rraw" | head -1 | sed 's#.*/##')"
+  if [ -z "$author" ] && [ -n "$sens" ]; then
+    echo "refuse:the head commit of a sensitive-path PR has no Claude-Session trailer, so reviewer != author cannot be proven (fails closed, files: $sens) (canon D05-002)"; return 0
+  fi
   if [ -n "$author" ] && [ "$author" = "$reviewer" ]; then
     echo "refuse:the review artifact session ($reviewer) is the author session (Claude-Session trailer); the reviewer is never the author (canon D05-002)"; return 0
   fi

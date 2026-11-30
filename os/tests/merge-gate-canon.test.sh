@@ -72,14 +72,34 @@ for kw in "DROP TABLE orders" "ALTER TABLE orders RENAME TO orders_old" "TRUNCAT
   n2="$(echo "$kw" | tr -c 'A-Za-z\n' '_')"
   printf 'diff --git a/packages/db/migrations/0042_add_col.sql b/packages/db/migrations/0042_add_col.sql\n--- /dev/null\n+++ b/packages/db/migrations/0042_add_col.sql\n@@ -0,0 +1,2 @@\n+ALTER TABLE orders ADD COLUMN note TEXT;\n+%s;\n' "$kw" > "$T/diff-$n2"
 done
+printf 'src/payments/docs/helper.ts\n' > "$T/files-nested-docs"
+printf 'apps/api/auth/mocks/token.ts\n' > "$T/files-nested-mocks"
+printf 'apps/api/tests/payments/x.ts\n' > "$T/files-pkg-tests"
+mkd() { # mkd <file> <header-lines...> -- builds a one-file diff for the migration
+  local f="$1"; shift; printf 'diff --git a/packages/db/migrations/0042_add_col.sql b/packages/db/migrations/0042_add_col.sql\n' > "$f"; printf '%s\n' "$@" >> "$f"
+}
+mkd "$T/diff-only-removed" '--- a/packages/db/migrations/0042_add_col.sql' '+++ b/packages/db/migrations/0042_add_col.sql' '@@ -1,2 +0,0 @@' '-ALTER TABLE orders ADD COLUMN note TEXT;'
+mkd "$T/diff-deleted" 'deleted file mode 100644' '--- a/packages/db/migrations/0042_add_col.sql' '+++ /dev/null' '@@ -1 +0,0 @@' '-ALTER TABLE orders ADD COLUMN note TEXT;'
+mkd "$T/diff-renamed" 'similarity index 100%' 'rename from packages/db/migrations/0041_x.sql' 'rename to packages/db/migrations/0042_add_col.sql'
+mkd "$T/diff-delete-nowhere" '+++ b/packages/db/migrations/0042_add_col.sql' '@@ -0,0 +1,2 @@' '+ALTER TABLE orders ADD COLUMN note TEXT;' '+DELETE FROM orders;'
+mkd "$T/diff-update-nowhere" '+++ b/packages/db/migrations/0042_add_col.sql' '@@ -0,0 +1,2 @@' '+UPDATE orders' '+SET note = 1;'
+mkd "$T/diff-with-where" '+++ b/packages/db/migrations/0042_add_col.sql' '@@ -0,0 +1,3 @@' '+ALTER TABLE orders ADD COLUMN note TEXT;' "+UPDATE orders SET note = 'x' WHERE id = 1;" '+DELETE FROM orders WHERE id = 2;'
 echo needs-ahmad > "$T/labels-na"; printf 'fixes-main-red\nhotfix\n' > "$T/labels-bypass"; printf 'needs-ahmad\nfixes-main-red\n' > "$T/labels-na-fix"
 printf 'feat: x\n\nCo-Authored-By: C <a@b>\nClaude-Session: https://claude.ai/code/session_AUTHOR1\n' > "$T/msg-author"
 printf 'feat: x\n\nno trailer here\n' > "$T/msg-none"
-echo '[{"login":"voidengineer-911","body":"Approval-Entry: REG-1234 quote: \"ship the refund fix\""}]' > "$T/cm-ok"
-echo '[{"login":"someone-else","body":"Approval-Entry: REG-1234 quote: \"ship the refund fix\""}]' > "$T/cm-wrong-login"
+echo '[{"login":"voidengineer-911","body":"Approval-Entry: REG-1234 quote: \"ship the refund fix\" head=aaaaaaa"}]' > "$T/cm-ok"
+echo '[{"login":"voidengineer-911","body":"Reviewed the diff.\nApproval-Entry: REG-1234 quote: \"ship the refund fix\" head=aaaaaaa\nthanks"}]' > "$T/cm-multiline"
+echo '[{"login":"voidengineer-911","body":"Approval-Entry: REG-1234 quote: \"ship the refund fix\" head=bbbbbbb"}]' > "$T/cm-old-head"
+echo '[{"login":"voidengineer-911","body":"Approval-Entry: REG-1234 quote: \"ship the refund fix\""}]' > "$T/cm-no-head"
+echo '[{"login":"voidengineer-911","body":"Approval-Entry: REG-1234 quote: \"go now ok\" head=aaaaaaa"}]' > "$T/cm-short-quote"
+echo '[{"login":"voidengineer-911","body":"please note: Approval-Entry: REG-1234 quote: \"ship the refund fix\" head=aaaaaaa"}]' > "$T/cm-unanchored"
+echo '[{"login":"someone-else","body":"Approval-Entry: REG-1234 quote: \"ship the refund fix\" head=aaaaaaa"}]' > "$T/cm-wrong-login"
 echo '[{"login":"voidengineer-911","body":"looks good, approved"}]' > "$T/cm-no-format"
-echo '[{"login":"voidengineer-911","body":"Approval-Entry: REG-1234 quote: \"\""}]' > "$T/cm-empty-quote"
-echo '[{"login":"voidengineer-911","body":"Approval-Entry: NOTE-9 quote: \"x go\""}]' > "$T/cm-bad-id"
+echo '[{"login":"voidengineer-911","body":"Approval-Entry: REG-1234 quote: \"\" head=aaaaaaa"}]' > "$T/cm-empty-quote"
+echo '[{"login":"voidengineer-911","body":"Approval-Entry: NOTE-9 quote: \"ship the refund fix\" head=aaaaaaa"}]' > "$T/cm-bad-id"
+echo '[{"login":"voidengineer-911","body":"Approval-Entry: STAMP-RULINGS-1 quote: \"Rulings stand in\" head=aaaaaaa"}]' > "$T/cm-ruling"
+echo '[{"login":"voidengineer-911","body":"Approval-Entry: RULING-OPSDIR-2 quote: \"Rulings stand in\" head=aaaaaaa"}]' > "$T/cm-ruling2"
+echo '[{"login":"voidengineer-911","body":"Approval-Entry: default quote: \"agent default no ruling\" head=aaaaaaa"}]' > "$T/cm-default"
 echo '[]' > "$T/cm-none"
 sg() { # sg <script> <labels> <files> <author-msg> <review-description|-> [comments-file] [diff-file] [extra env...]
   local script="$1" labels="$2" files="$3" amsg="$4" rev="$5" cm="${6:-$T/cm-none}" df="${7:-/dev/null}"; shift 7 2>/dev/null || shift $#
@@ -106,16 +126,26 @@ for script in "$ROOT/ops/merge-gate.sh" "$ROOT/os/ops/merge-gate.sh"; do
   [ "$rc" = 1 ] && ok "$n: auth path without needs-ahmad refused" || no "$n: auth path not refused (rc=$rc)"
   out="$(sg "$script" "$T/labels-na" "$T/files-money" "$T/msg-none" 'session=R1' "$T/cm-none")"; rc=$?
   [ "$rc" = 1 ] && grep -q "Approval-Entry" <<<"$out" && ok "$n: label alone is not enough: no Approval-Entry comment refused" || no "$n: label alone passed (rc=$rc): $out"
-  for c in cm-wrong-login cm-no-format cm-empty-quote cm-bad-id; do
-    out="$(sg "$script" "$T/labels-na" "$T/files-money" "$T/msg-none" 'session=R1' "$T/$c")"; rc=$?
+  for c in cm-wrong-login cm-no-format cm-empty-quote cm-bad-id cm-old-head cm-no-head cm-short-quote cm-unanchored cm-default; do
+    out="$(sg "$script" "$T/labels-na" "$T/files-money" "$T/msg-author" 'session=R1' "$T/$c")"; rc=$?
     [ "$rc" = 1 ] && ok "$n: approval comment rejected ($c)" || no "$n: bad approval accepted ($c, rc=$rc): $out"
   done
-  out="$(sg "$script" "$T/labels-na" "$T/files-money" "$T/msg-none" 'session=R1' "$T/cm-ok")"; rc=$?
+  out="$(sg "$script" "$T/labels-na" "$T/files-money" "$T/msg-author" 'session=R1' "$T/cm-ok")"; rc=$?
   [ "$rc" = 0 ] && ok "$n: money path WITH needs-ahmad + allowlisted Approval-Entry + a review session passes" || no "$n: full approval did not pass (rc=$rc): $out"
-  out="$(sg "$script" "$T/labels-na" "$T/files-money" "$T/msg-none" 'session=R1' "$T/cm-wrong-login" /dev/null MERGE_GATE_APPROVAL_LOGINS=someone-else)"; rc=$?
+  out="$(sg "$script" "$T/labels-na" "$T/files-money" "$T/msg-author" 'session=R1' "$T/cm-wrong-login" /dev/null MERGE_GATE_APPROVAL_LOGINS=someone-else)"; rc=$?
   [ "$rc" = 0 ] && ok "$n: MERGE_GATE_APPROVAL_LOGINS configures the allowlist" || no "$n: allowlist env ignored (rc=$rc): $out"
   out="$(sg "$script" "$T/labels-na" "$T/files-money" "$T/msg-none" 'session=R1' "$T/cm-ok" /dev/null MERGE_GATE_APPROVAL_LOGINS=)"; rc=$?
   [ "$rc" = 1 ] && grep -q "no approval login is configured" <<<"$out" && ok "$n: an empty approval allowlist refuses (fails closed)" || no "$n: empty allowlist passed (rc=$rc): $out"
+  out="$(sg "$script" "$T/labels-na" "$T/files-money" "$T/msg-author" 'session=R1' "$T/cm-multiline")"; rc=$?
+  [ "$rc" = 0 ] && ok "$n: the Approval-Entry line inside a longer comment is accepted" || no "$n: multi-line approval refused (rc=$rc): $out"
+  for c in cm-ruling cm-ruling2; do
+    out="$(sg "$script" "$T/labels-na" "$T/files-money" "$T/msg-author" 'session=R1' "$T/$c")"; rc=$?
+    [ "$rc" = 0 ] && ok "$n: a ruling id (STAMP-RULINGS-1 / RULING-...) is accepted as the Approval-Entry id ($c)" || no "$n: ruling id refused ($c, rc=$rc): $out"
+  done
+  out="$(sg "$script" "$T/labels-na" "$T/files-money" "$T/msg-author" 'session=R1' "$T/cm-old-head")"; rc=$?
+  [ "$rc" = 1 ] && grep -q "THIS head" <<<"$out" && ok "$n: an approval bound to an older head is refused (a push needs a fresh approval)" || no "$n: stale-head approval accepted (rc=$rc): $out"
+  out="$(sg "$script" "$T/labels-na" "$T/files-money" "$T/msg-none" 'session=R1' "$T/cm-ok")"; rc=$?
+  [ "$rc" = 1 ] && grep -q "no Claude-Session trailer" <<<"$out" && ok "$n: a sensitive PR whose head commit has no Claude-Session trailer fails closed" || no "$n: sensitive PR without a trailer passed (rc=$rc): $out"
   out="$(sg "$script" "$T/labels-bypass" "$T/files-money" "$T/msg-none" 'session=R1' "$T/cm-ok")"; rc=$?
   [ "$rc" = 1 ] && ok "$n: fixes-main-red/hotfix do NOT waive needs-ahmad" || no "$n: bypass label waived needs-ahmad (rc=$rc)"
   out="$(sg "$script" "$T/labels-na" "$T/files-money" "$T/msg-author" 'session=session_AUTHOR1' "$T/cm-ok")"; rc=$?
@@ -136,6 +166,18 @@ for script in "$ROOT/ops/merge-gate.sh" "$ROOT/os/ops/merge-gate.sh"; do
     out="$(sg "$script" "$T/labels-none" "$T/files-mig" "$T/msg-none" '' "$T/cm-none" "$T/$d")"; rc=$?
     [ "$rc" = 1 ] && grep -q "migrations/0042_add_col.sql" <<<"$out" && ok "$n: destructive migration refused and listed ($d)" || no "$n: destructive migration passed ($d, rc=$rc): $out"
   done
+  for d in diff-only-removed diff-deleted diff-renamed diff-delete-nowhere diff-update-nowhere; do
+    out="$(sg "$script" "$T/labels-none" "$T/files-mig" "$T/msg-none" '' "$T/cm-none" "$T/$d")"; rc=$?
+    [ "$rc" = 1 ] && grep -q "migrations/0042_add_col.sql" <<<"$out" && ok "$n: migration shape is sensitive ($d)" || no "$n: migration shape passed ($d, rc=$rc): $out"
+  done
+  out="$(sg "$script" "$T/labels-none" "$T/files-mig" "$T/msg-none" '' "$T/cm-none" "$T/diff-with-where")"; rc=$?
+  [ "$rc" = 0 ] && ok "$n: DELETE FROM / UPDATE with a WHERE is not destructive" || no "$n: scoped DELETE/UPDATE flagged (rc=$rc): $out"
+  for fl in files-nested-docs files-nested-mocks; do
+    out="$(sg "$script" "$T/labels-none" "$T/$fl" "$T/msg-none" '')"; rc=$?
+    [ "$rc" = 1 ] && ok "$n: source dirs named docs/ or mocks/ inside money/auth code are NOT exempt ($fl)" || no "$n: nested exemption ($fl, rc=$rc): $out"
+  done
+  out="$(sg "$script" "$T/labels-none" "$T/files-pkg-tests" "$T/msg-none" '')"; rc=$?
+  [ "$rc" = 0 ] && ok "$n: tests/ at a package root (apps/api/tests/payments) is exempt" || no "$n: package-root tests flagged (rc=$rc): $out"
   out="$(sg "$script" "$T/labels-none" "$T/files-mig" "$T/msg-none" '' "$T/cm-none" /dev/null)"; rc=$?
   [ "$rc" = 1 ] && ok "$n: a migration whose diff cannot be read is sensitive (fails closed)" || no "$n: unreadable migration diff passed (rc=$rc): $out"
   # --- fail closed: a failing gh must never read as "no session" = pass
