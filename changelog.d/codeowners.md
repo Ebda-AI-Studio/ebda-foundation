@@ -1,0 +1,1 @@
+- D05-044/D07-007 (.github/CODEOWNERS, test/codeowners.test.ts, docs/codeowners/*): CODEOWNERS for workflows, ops, os/ops, ci, lib and auth/webhook standards, with a coverage test; ready-to-copy templates for ebda-store and ebda-whatsapp
