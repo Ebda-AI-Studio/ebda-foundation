@@ -1,1 +1,0 @@
-- M06 (ci/pr-quality/visual-gate.mjs, visual-paths.json, .github/workflows/pr-quality.yml, test/visual-gate.test.ts): PRs touching visual paths need a `Direction:` id and a `Side-by-side:` https sheet link in the body

@@ -1,1 +1,0 @@
-- FDN-BUMP-1 (docs/rulings/FDN-BUMP-1.md, CONTRIBUTING.md): documents that the store slop guard verifies a re-vendor PR against the tag (SLOP-VENDORED-2) and that changes to what sync writes need the matching guard change

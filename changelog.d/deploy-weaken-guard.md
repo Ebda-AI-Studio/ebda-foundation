@@ -1,1 +1,0 @@
-- D07-008/D07-011 (ci/deploy-change/weaken-guard.mjs, docs/standard/deploy-weaken-guard.md, test/deploy-weaken-guard.test.ts): the weaken guard now ignores commented-out controls, counts per job, flags gutted commands, any changed if on a control, moved controls, lost triggers, dry-run, shorter timeout, changed runs-on, deleted concurrency, and normalises CRLF

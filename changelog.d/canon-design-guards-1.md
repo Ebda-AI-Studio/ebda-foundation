@@ -1,1 +1,0 @@
-- CANON-DESIGN-GUARDS-1 (packages/foundation/src/design-guards.ts, design/design-guard.test.template.ts, design/DESIGN.md, test/design-guard-template.test.ts): targetSizeIssues (44 px, 48 px on merchant-flow), fontFamilyIssues (Plex pair), orangeIssues; template instantiated + run against clean/dirty fixtures (canon M07, D12-016, D12-002, Decision 40)
