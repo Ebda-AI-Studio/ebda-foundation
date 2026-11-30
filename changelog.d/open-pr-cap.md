@@ -1,0 +1,1 @@
+- OPEN-PR-CAP (os/ops/new-task-worktree.sh, os/ops/drain.sh, os/config/os.env): new worktrees refuse above OS_OPEN_PR_CAP (15) open PRs per repo; the drain heals at most OS_MAX_BUILDERS (2) PRs per cycle (canon M05)

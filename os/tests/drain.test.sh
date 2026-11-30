@@ -249,6 +249,12 @@ run >/dev/null; [ ! -s "$RERUN_LOG" ] && ok "heal stops at attempt 20" || no "he
 reset; on; prs "$(cpr 7 h7 CI CANCELLED)" "$(cpr 8 h8 CI CANCELLED)"; wr h7 "$(rr 72 CI cancelled)"; wr h8 "$(rr 82 CI cancelled)"; AHEAD=2; export AHEAD
 run >/dev/null; [ "$(wc -l < "$RERUN_LOG" | tr -d ' ')" = 1 ] && grep -q "^run rerun 72 " "$RERUN_LOG" && ok "heal is bounded by the batch room, oldest PR first (DRAIN-HEAL-4)" || no "heal not bounded ($(cat "$RERUN_LOG"))"
 
+# M05: the drain runs at most OS_MAX_BUILDERS (default 2) builders (heal re-runs) per cycle, even when the batch has room for more
+reset; on; prs "$(cpr 7 h7 CI CANCELLED)" "$(cpr 8 h8 CI CANCELLED)" "$(cpr 9 h9 CI CANCELLED)"; wr h7 "$(rr 72 CI cancelled)"; wr h8 "$(rr 82 CI cancelled)"; wr h9 "$(rr 92 CI cancelled)"; AHEAD=0; export AHEAD
+run >/dev/null; [ "$(wc -l < "$RERUN_LOG" | tr -d ' ')" = 2 ] && ok "heal is capped at 2 builders per cycle (M05)" || no "heal not capped at 2 ($(wc -l < "$RERUN_LOG" | tr -d ' ') reruns)"
+reset; on; prs "$(cpr 7 h7 CI CANCELLED)" "$(cpr 8 h8 CI CANCELLED)" "$(cpr 9 h9 CI CANCELLED)"; wr h7 "$(rr 72 CI cancelled)"; wr h8 "$(rr 82 CI cancelled)"; wr h9 "$(rr 92 CI cancelled)"; AHEAD=0; export AHEAD
+run --max-builders 1 >/dev/null; [ "$(wc -l < "$RERUN_LOG" | tr -d ' ')" = 1 ] && ok "--max-builders 1 heals one PR" || no "--max-builders ignored"
+
 # ---- DRAIN-STARVE-1: a run queued >20 min on a fixes-main PR head is cancelled and re-queued, once
 qr() { printf '{"databaseId":%s,"status":"queued","createdAt":"%s","attempt":%s}' "$1" "$2" "${3:-1}"; }
 reset; on; prs; echo "5 hs5" > "$T/fixes-list.txt"; wr hs5 "$(qr 55 2026-11-17T05:14:00Z)"; main_runs "[$(mr 902 m2 completed failure)]"
