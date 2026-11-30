@@ -1,0 +1,1 @@
+- FDN-GATE-PRETTIER-1 (ops/pre-push-gate.sh, test/pre-push-gate.test.ts, docs/rulings/FDN-GATE-PRETTIER-1.md): optional repo-root `.ebda-gate.json` `{"prettier": "changed-only" | "off"}` scopes the gate's prettier step per repo (default unchanged); ebda-whatsapp has no prettier config and must not be mass-reformatted
