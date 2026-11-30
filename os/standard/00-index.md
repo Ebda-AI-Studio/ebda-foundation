@@ -84,7 +84,7 @@ The numbered lenses below each become one file `standard/<id>.md`. `mobile` is N
 | 71 | `month-anchor-drift` | Billing anchor advanced by adding a month to the previous date. Pack: money, reliability; probe S | Ebda audit 2026-10-26 BUG-11 |
 | 72 | `post-money-writes-in-tx` | Audit writes after the money moved, inside the same transaction. Pack: money; probe S+J | Ebda audit 2026-10-26 BUG-14 |
 | 73 | `pricing-cost-model-exists` | Pricing documented with no cost or margin model. Pack: money, business; probe J | Ebda audit 2026-10-26 BIZ-11..16 |
-| 74 | `refund-bound-in-schema` | Refunded amount recorded with an abort on the charge bound (M13: record in full, never CHECK). Pack: money, data; probe S | Ebda audit 2026-10-26 DB-9 |
+| 74 | `refund-bound-in-schema` | Refund/chargeback write aborted by a charge bound; M13: record in full, clamp, P1 alert, reconcile, never a CHECK. Pack: money, data; probe S | Ebda audit 2026-10-26 DB-9 |
 | 75 | `report-silent-truncation` | Report query with a hard row cap and no truncation signal. Pack: money, reliability; probe S | Ebda audit 2026-10-26 BUG-9 |
 | 76 | `rmw-without-lock` | Read-then-overwrite on shared state with no lock or atomic update. Pack: money, reliability; probe S | Ebda audit 2026-10-26 BUG-2, BUG-5 |
 | 77 | `tz-utc-windows` | Business-day windows built on UTC midnight. Pack: reliability, money; probe S | Ebda audit 2026-10-26 BUG-10 |
