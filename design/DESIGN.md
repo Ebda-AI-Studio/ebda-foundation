@@ -97,7 +97,10 @@ No glow, no gradient, no device frame, no photo, no screenshot. At 390 px it sta
 Measurable (guard `cookieBarIssues(boundingBox, viewport)`, run in a browser test at 390 and 1440): the bar's bounding-box bottom equals the viewport height, it spans the full width, its top is in the lower half (never centered or floating), and at >= 768px wide it is at most 72px tall (`COOKIE_BAR.maxHeightDesktop`; measured 69px in the reference render, 98px at 390 with two buttons).
 
 ### Social icons
-`socialLinksHtml(EBDA.social.accounts)` + `.ebda-social-chip`: the real brand mark (Simple Icons paths, CC0) in its official colour (`SOCIAL_ICONS`) on a neutral white chip with a hairline, 44px target, `aria-label` naming the network, `rel="me noopener"`. No recoloured grey or gold marks. Only accounts that exist in `EBDA.social`.
+`socialLinksHtml(EBDA.social.accounts, ground)` + `.ebda-social-link`: the real brand mark (Simple Icons paths, CC0, current release) as a BARE glyph in its official colour (`SOCIAL_ICONS`): no chip, no white or black frame, no background shape. 22px glyph on a 44px invisible tap target, first glyph on the text grid, hover = opacity only, `aria-label` naming the network, `rel="me noopener"`. On a night ground a mark with weak contrast uses the brand's white version (`onNight`: TikTok). Each network once per page: ONE row, in the footer (a contact page does not repeat it). Only accounts that exist in `EBDA.social`. No recoloured grey or gold marks.
+
+### Product panel
+`productPanelsHtml([store, chat])` + `.ebda-product-panel`: two hairline panels side by side (stacked at 390 px) on a night band, replacing any product screenshot. Each: name + one-line promise, exactly 3 capability lines with a small line icon (`PANEL_ICONS`, no emoji, no icon-in-circle), ONE live micro-element built in HTML (Store: `orderTicketHtml`, a tiny order ticket whose state is the only gold; Chat: `chatExchangeHtml`, a customer question then the AI answer in the Ebda palette, never WhatsApp green) and a text-link CTA to the product page. HTML/CSS only, Western digits, no raster, no gradient, gold is the accent.
 
 ### Links on public sites
 No `href="#"` or empty href, no admin / API link, no coming-soon product linked as live (guard `linkIssues`). The company site links only to pages that exist and make sense to a visitor.

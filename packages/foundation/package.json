@@ -27,6 +27,7 @@
     "./instapay-state": "./src/instapay-state.ts",
     "./marketing": "./src/marketing.ts",
     "./observe": "./src/observe/index.ts",
+    "./product-panel": "./src/product-panel.ts",
     "./observe/mask": "./src/observe/mask.ts",
     "./observe/url-scrub": "./src/observe/url-scrub.ts",
     "./phone": "./src/phone.ts",

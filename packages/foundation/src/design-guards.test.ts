@@ -83,6 +83,10 @@ describe('social icons + cookie bar', () => {
     const html = socialLinksHtml(EBDA.social.accounts);
     expect(html.match(/aria-label=/g)).toHaveLength(EBDA.social.accounts.length + 1);
     expect(html).toContain('fill="#25D366"');
+    expect(html).toContain('fill="#000000"');
+    expect(html).not.toContain('ebda-social-chip');
+    expect(socialLinksHtml(EBDA.social.accounts, 'night')).toContain('fill="#FFFFFF"');
+    expect(() => socialLinksHtml([EBDA.social.accounts[0], EBDA.social.accounts[0]])).toThrow();
   });
   it('the cookie bar refuses a dead policy link and escapes text', () => {
     const o = { text: 'a<b', policyLabel: 'p', policyHref: '/privacy', accept: 'y', reject: 'n' };
@@ -143,5 +147,21 @@ describe('demo rasters + cookie bar geometry', () => {
     expect(cookieBarIssues({ top: 800, bottom: 900, left: 0, right: 1440, height: 100 }, { width: 1440, height: 900 })).toHaveLength(1);
     expect(cookieBarIssues({ top: 400, bottom: 500, left: 400, right: 1000, height: 100 }, { width: 1440, height: 900 }).length).toBeGreaterThanOrEqual(3);
     expect(cookieBarIssues({ top: 760, bottom: 844, left: 0, right: 390, height: 84 }, { width: 390, height: 844 })).toEqual([]);
+  });
+});
+
+import { productPanelHtml, orderTicketHtml, chatExchangeHtml } from './product-panel';
+describe('product panel', () => {
+  const live = orderTicketHtml({ label: 'x', number: '#1042', items: [{ name: 'a', qty: '1' }], total: 't', state: 's' });
+  const caps = [{ icon: 'template', text: 'a' }, { icon: 'payment', text: 'b' }, { icon: 'sparkle', text: 'c' }] as const;
+  it('is HTML/CSS only: no img, exactly 3 capability lines, real CTA', () => {
+    const h = productPanelHtml({ name: 'n', promise: 'p', capabilities: caps, live, cta: { label: 'go', href: '/store' } });
+    expect(h).not.toMatch(/<img|<picture|url\(/);
+    expect(h.match(/<li><svg/g)).toHaveLength(3);
+    expect(() => productPanelHtml({ name: 'n', promise: 'p', capabilities: caps.slice(0, 2), live, cta: { label: 'go', href: '/x' } })).toThrow();
+    expect(() => productPanelHtml({ name: 'n', promise: 'p', capabilities: caps, live, cta: { label: 'go', href: '#' } })).toThrow();
+  });
+  it('escapes chat text', () => {
+    expect(chatExchangeHtml({ label: 'l', customer: '<b>', ai: 'a', aiTag: 't' })).toContain('&lt;b&gt;');
   });
 });
