@@ -19,9 +19,19 @@ import { CONTROL, COOKIE_BAR, isOrange } from './tokens';
  */
 export interface Issue { rule: string; line: number; text: string }
 
+const allowCache = new WeakMap<string[], Map<string, boolean>>();
 const allowed = (lines: string[], i: number, rule: string): boolean => {
-  const re = new RegExp(`design-allow:\\s*${rule}\\s*-\\s*\\S`);
-  return re.test(lines[i] ?? '') || re.test(lines[i - 1] ?? '');
+  // memoised per (lines, line, rule): a minified file with thousands of issues on one long line must not re-test that line for every issue
+  let m = allowCache.get(lines);
+  if (!m) allowCache.set(lines, (m = new Map()));
+  const key = `${i}:${rule}`;
+  let hit = m.get(key);
+  if (hit === undefined) {
+    const re = new RegExp(`design-allow:\\s*${rule}\\s*-\\s*\\S`);
+    hit = re.test(lines[i] ?? '') || re.test(lines[i - 1] ?? '');
+    m.set(key, hit);
+  }
+  return hit;
 };
 
 const CSS_RULES: Array<{ rule: string; re: RegExp }> = [
@@ -240,6 +250,18 @@ function declaredVars(src: string): Record<string, string> {
   return out;
 }
 
+/** Start offsets of every line, built once; `lineAt` is a binary search (O(log n) per lookup, never a rescan from the top). */
+function lineStarts(src: string): number[] {
+  const out = [0];
+  for (let i = src.indexOf('\n'); i >= 0; i = src.indexOf('\n', i + 1)) out.push(i + 1);
+  return out;
+}
+function lineAt(starts: number[], index: number): number {
+  let lo = 0, hi = starts.length - 1;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid]! <= index) lo = mid; else hi = mid - 1; }
+  return lo + 1;
+}
+
 type Len = number | 'unresolved' | undefined;
 /** Resolve a CSS length: px/rem, or var(--x[, fallback]) through KNOWN_VARS and the source's own declarations. An unknown var is 'unresolved' (a var() is never trusted). */
 function resolveLen(raw: string, vars: Record<string, string>, depth = 0): Len {
@@ -419,11 +441,8 @@ export function targetSizeIssues(src: string, opts: { merchantFlow?: boolean; va
   const out: Issue[] = [];
   const lines = src.split('\n');
   const vars = { ...declaredVars(src), ...opts.vars };
-  const lineOf = (index: number) => {
-    let n = 1;
-    for (let i = src.indexOf('\n'); i >= 0 && i < index; i = src.indexOf('\n', i + 1)) n++;
-    return n;
-  };
+  const starts = lineStarts(src);
+  const lineOf = (index: number) => lineAt(starts, index);
   const floorFor = (marked: boolean) => (opts.merchantFlow || marked ? TARGET_MERCHANT_MIN_PX : TARGET_MIN_PX);
   const push = (index: number, text: string) => {
     const line = lineOf(index);
@@ -492,9 +511,11 @@ function fontTokens(v: string): string[] {
   return out;
 }
 
-/** Values of every `prop:` occurrence in `src` (multi-line aware): [line, value]. */
+/** Values of every `prop:` declaration in `src` (multi-line aware): [line, value]. ONE forward pass: after a value is read the scan resumes at its end, so repeated or unterminated
+ *  occurrences cost O(n) in total. */
 function propValues(src: string, prop: string): Array<[number, string]> {
   const out: Array<[number, string]> = [];
+  const starts = lineStarts(src);
   let pos = 0;
   for (;;) {
     const at = src.indexOf(prop, pos);
@@ -504,11 +525,36 @@ function propValues(src: string, prop: string): Array<[number, string]> {
     let k = pos;
     while (isSpace(src[k])) k++;
     if (src[k] !== ':') continue;
-    const ends = [src.indexOf(';', k), src.indexOf('}', k)].filter((x) => x >= 0);
-    const end = ends.length ? Math.min(...ends) : src.length;
-    let line = 1;
-    for (let i = src.indexOf('\n'); i >= 0 && i < at; i = src.indexOf('\n', i + 1)) line++;
-    out.push([line, src.slice(k + 1, end)]);
+    let end = k + 1;
+    while (end < src.length && src[end] !== ';' && src[end] !== '}') end++;
+    out.push([lineAt(starts, at), src.slice(k + 1, end)]);
+    pos = end;
+  }
+  return out;
+}
+
+/** JS/TS object keys `fontFamily: 'Inter, sans-serif'` (string or template literal values only; an identifier or expression cannot be read statically). One forward pass. */
+function jsFontFamilies(src: string): Array<[number, string]> {
+  const out: Array<[number, string]> = [];
+  const starts = lineStarts(src);
+  let pos = 0;
+  for (;;) {
+    const at = src.indexOf('fontFamily', pos);
+    if (at < 0) break;
+    pos = at + 10;
+    if (isWord(src[at - 1]) || isWord(src[pos])) continue;
+    let k = pos;
+    if (src[k] === '"' || src[k] === "'") k++; // quoted key
+    while (isSpace(src[k])) k++;
+    if (src[k] !== ':') continue;
+    k++;
+    while (isSpace(src[k])) k++;
+    const q = src[k];
+    if (q !== '"' && q !== "'" && q !== '`') continue;
+    const e = src.indexOf(q, k + 1);
+    if (e < 0) break;
+    out.push([lineAt(starts, at), src.slice(k + 1, e)]);
+    pos = e + 1;
   }
   return out;
 }
@@ -523,6 +569,7 @@ export function fontFamilyIssues(src: string): Issue[] {
   const lines = src.split('\n');
   const add = (line: number, what: string) => { if (!allowed(lines, line - 1, 'font-family')) out.push({ rule: 'font-family', line, text: what.slice(0, 120) }); };
   for (const [line, v] of propValues(src, 'font-family')) { const b = badFamily(v); if (b) add(line, `font-family: ${b}`); }
+  for (const [line, v] of jsFontFamilies(src)) { const b = badFamily(v); if (b) add(line, `fontFamily: ${b}`); }
   for (const [line, v] of propValues(src, 'font')) {
     if (v.includes('var(')) continue;
     const toks = fontTokens(v.trim());
@@ -564,7 +611,7 @@ function oklchToHex(L: number, C: number, H: number): string {
   return toHex(g(lin[0]!), g(lin[1]!), g(lin[2]!));
 }
 
-/** Arguments of every `fn(...)` call in `text`: [matched text, args split on space / comma / slash]. */
+/** Arguments of every `fn(...)` call in lower-cased `text`: [matched text, args split on space / comma / slash]. One forward pass. */
 function calls(text: string, fn: string): Array<[string, string[]]> {
   const out: Array<[string, string[]]> = [];
   let pos = 0;
@@ -576,10 +623,12 @@ function calls(text: string, fn: string): Array<[string, string[]]> {
     const end = text.indexOf(')', pos);
     if (end < 0) break;
     out.push([text.slice(at, end + 1), text.slice(pos, end).split(/[\s,/]+/).filter(Boolean)]);
+    pos = end + 1;
   }
   return out;
 }
 const chan = (t: string, scale: number): number => (t.endsWith('%') ? (parseFloat(t) / 100) * scale : parseFloat(t));
+const deg = (t: string): number => ((parseFloat(t) % 360) + 360) % 360;
 /** Remove `/* ... *\/` spans from one line (linear). */
 function stripComments(t: string): string {
   let out = '', i = 0;
@@ -594,10 +643,30 @@ function stripComments(t: string): string {
 }
 const NAMED_ORANGE = new Set(['orange', 'darkorange', 'orangered']);
 
+function hwbToHex(h: number, w: number, b: number): string {
+  if (w + b >= 1) { const g = (w / (w + b)) * 255; return toHex(g, g, g); }
+  const base = hslToHex(h, 1, 0.5).slice(1).match(/../g)!.map((x) => parseInt(x, 16) / 255);
+  return toHex(...(base.map((c) => (c * (1 - w - b) + w) * 255) as [number, number, number]));
+}
+function linToHex(r: number, g: number, b: number): string {
+  const e = (x: number) => { const c = Math.max(0, Math.min(1, x)); return (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055) * 255; };
+  return toHex(e(r), e(g), e(b));
+}
+/** CIE LCH (D50, as CSS lch()) to sRGB hex: Lab -> XYZ D50 -> Bradford to D65 -> linear sRGB. */
+function lchToHex(L: number, C: number, H: number): string {
+  const a = C * Math.cos((H * Math.PI) / 180), b = C * Math.sin((H * Math.PI) / 180);
+  const fy = (L + 16) / 116, fx = a / 500 + fy, fz = fy - b / 200;
+  const inv = (t: number) => (t ** 3 > 216 / 24389 ? t ** 3 : (116 * t - 16) / (24389 / 27));
+  const X = 0.96422 * inv(fx), Y = L > 8 ? fy ** 3 : L / (24389 / 27), Z = 0.82521 * inv(fz);
+  const x = 0.9555766 * X - 0.0230393 * Y + 0.0631636 * Z, y = -0.0282895 * X + 1.0099416 * Y + 0.0210077 * Z, z = 0.0122982 * X - 0.020483 * Y + 1.3299098 * Z;
+  return linToHex(3.2404542 * x - 1.5371385 * y - 0.4985314 * z, -0.969266 * x + 1.8760108 * y + 0.041556 * z, 0.0556434 * x - 0.2040259 * y + 1.0572252 * z);
+}
+
 /**
- * No orange hue in any Ebda surface (D12-002; merchants choose their own colours inside their storefront). Detects `#rgb`, `#rrggbb`, `rgb()`, `hsl()`, `oklch()`,
- * the keywords orange / darkorange / orangered in a value, and Tailwind `*-orange-*` classes. A colour is orange when `isOrange` (hue 20-40 deg, saturation > 0.8;
- * brass/gold #B08D57 is metal and passes, Ruling METAL-1). Allow: `design-allow: orange - <why>`.
+ * No orange hue in any Ebda surface (D12-002; merchants choose their own colours inside their storefront). Detects `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `hsl()`,
+ * `hwb()`, `lch()`, `oklch()`, `color(srgb|display-p3 r g b)` (display-p3 read as sRGB: a close lower bound), the keywords orange / darkorange / orangered in a value in any
+ * case, and Tailwind `*-orange-*` classes. A colour is orange when `isOrange` (hue 20-40 deg, saturation > 0.8; brass/gold #B08D57 is metal and passes, Ruling METAL-1).
+ * Linear: one pass per line, no per-occurrence slicing. Allow: `design-allow: orange - <why>`.
  */
 export function orangeIssues(src: string): Issue[] {
   const out: Issue[] = [];
@@ -606,26 +675,32 @@ export function orangeIssues(src: string): Issue[] {
     const hits: string[] = [];
     for (let at = text.indexOf('#'); at >= 0; at = text.indexOf('#', at + 1)) {
       let j = at + 1;
-      while (isWord(text[j]) && text[j] !== '-' && text[j] !== '_') j++;
+      while (j < text.length && ((text[j]! >= '0' && text[j]! <= '9') || (text[j]! >= 'a' && text[j]! <= 'f') || (text[j]! >= 'A' && text[j]! <= 'F'))) j++;
+      if (isWord(text[j]) && text[j] !== '-' && text[j] !== '_') continue; // part of a longer word, not a colour
       const h = text.slice(at, j);
-      if ((h.length === 7 || h.length === 4) && /^#[0-9a-fA-F]+$/.test(h) && isOrange(hex6(h))) hits.push(h);
+      const body = h.length === 5 ? h.slice(0, 4) : h.length === 9 ? h.slice(0, 7) : h;
+      if ((body.length === 7 || body.length === 4) && isOrange(hex6(body))) hits.push(h);
     }
-    for (const fn of ['rgb', 'rgba']) for (const [m, a] of calls(text, fn)) if (a.length >= 3 && isOrange(toHex(chan(a[0]!, 255), chan(a[1]!, 255), chan(a[2]!, 255)))) hits.push(m);
-    for (const fn of ['hsl', 'hsla']) for (const [m, a] of calls(text, fn)) if (a.length >= 3 && isOrange(hslToHex(((parseFloat(a[0]!) % 360) + 360) % 360, parseFloat(a[1]!) / 100, parseFloat(a[2]!) / 100))) hits.push(m);
-    for (const [m, a] of calls(text, 'oklch')) if (a.length >= 3 && a[0] !== 'from' && isOrange(oklchToHex(chan(a[0]!, 1), parseFloat(a[1]!), parseFloat(a[2]!)))) hits.push(m);
-    const code = stripComments(text);
-    const trimmed = code.trim();
+    const low = text.toLowerCase();
+    for (const fn of ['rgb', 'rgba']) for (const [m, a] of calls(low, fn)) if (a.length >= 3 && isOrange(toHex(chan(a[0]!, 255), chan(a[1]!, 255), chan(a[2]!, 255)))) hits.push(m);
+    for (const fn of ['hsl', 'hsla']) for (const [m, a] of calls(low, fn)) if (a.length >= 3 && isOrange(hslToHex(deg(a[0]!), parseFloat(a[1]!) / 100, parseFloat(a[2]!) / 100))) hits.push(m);
+    for (const [m, a] of calls(low, 'hwb')) if (a.length >= 3 && isOrange(hwbToHex(deg(a[0]!), parseFloat(a[1]!) / 100, parseFloat(a[2]!) / 100))) hits.push(m);
+    for (const [m, a] of calls(low, 'lch')) if (a.length >= 3 && a[0] !== 'from' && isOrange(lchToHex(chan(a[0]!, 100), parseFloat(a[1]!), parseFloat(a[2]!)))) hits.push(m);
+    for (const [m, a] of calls(low, 'oklch')) if (a.length >= 3 && a[0] !== 'from' && isOrange(oklchToHex(chan(a[0]!, 1), parseFloat(a[1]!), parseFloat(a[2]!)))) hits.push(m);
+    for (const [m, a] of calls(low, 'color')) if (a.length >= 4 && (a[0] === 'srgb' || a[0] === 'display-p3') && isOrange(toHex(chan(a[1]!, 1) * 255, chan(a[2]!, 1) * 255, chan(a[3]!, 1) * 255))) hits.push(m);
+    const code = stripComments(low);
+    const trimmed = code.trimStart();
     if (!trimmed.startsWith('//') && !trimmed.startsWith('*')) {
+      const firstColon = code.indexOf(':');
       for (let at = code.indexOf('orange'); at >= 0; at = code.indexOf('orange', at + 1)) {
         let s = at, e = at + 6;
-        while (s > 0 && (isWord(code[s - 1]) && code[s - 1] !== '_')) s--;
+        while (s > 0 && isWord(code[s - 1]) && code[s - 1] !== '_') s--;
         while (isWord(code[e]) && code[e] !== '_') e++;
-        const word = code.slice(s, e).toLowerCase();
-        const before = code.slice(0, s).trimEnd();
-        let q = before.length;
-        while (q > 0 && (before[q - 1] === '"' || before[q - 1] === "'" || before[q - 1] === '`')) q--;
-        const lastCh = before.slice(q - 1, q);
-        const valueContext = before.includes(':') || lastCh === '=' || lastCh === '(';
+        const word = code.slice(s, e);
+        let q = s;
+        while (q > 0 && (isSpace(code[q - 1]) || code[q - 1] === '"' || code[q - 1] === "'" || code[q - 1] === '`')) q--;
+        const lastCh = code[q - 1];
+        const valueContext = (firstColon >= 0 && firstColon < s) || lastCh === '=' || lastCh === '(';
         const tw = /(?:^|-)orange-\d+/.test(word) || word.endsWith('-orange');
         if (tw || (NAMED_ORANGE.has(word) && valueContext)) hits.push(word);
       }

@@ -225,8 +225,8 @@ describe('one font family (D12-002)', () => {
 });
 
 describe('no orange hue (D12-002)', () => {
-  it('flags #ff6e01 in hex, 3-digit hex, rgb and hsl forms', () => {
-    expect(orangeIssues('.a{color:#ff6e01}').map((i) => i.rule)).toEqual(['orange']);
+  it('flags #ff7a00 in hex, 3-digit hex, rgb and hsl forms', () => {
+    expect(orangeIssues('.a{color:#ff7a00}').map((i) => i.rule)).toEqual(['orange']);
     expect(orangeIssues('.a{color:#F60}')).toHaveLength(1);
     expect(orangeIssues('.a{color:rgb(255,110,1)}')).toHaveLength(1);
     expect(orangeIssues('.a{color:rgba(255 110 1 / .5)}')).toHaveLength(1);
@@ -236,8 +236,8 @@ describe('no orange hue (D12-002)', () => {
     expect(orangeIssues('.a{color:#B08D57;background:#0b0f1a;border:1px solid #fff;fill:rgb(176,141,87);stroke:hsl(38 35% 50%)}')).toEqual([]);
   });
   it('allow needs a reason; foundation CSS and tokens pass', () => {
-    expect(orangeIssues('/* design-allow: orange - merchant preview swatch */\n.a{color:#ff6e01}')).toEqual([]);
-    expect(orangeIssues('.a{color:#ff6e01} /* design-allow: orange */')).toHaveLength(1);
+    expect(orangeIssues('/* design-allow: orange - merchant preview swatch */\n.a{color:#ff7a00}')).toEqual([]);
+    expect(orangeIssues('.a{color:#ff7a00} /* design-allow: orange */')).toHaveLength(1);
     expect(orangeIssues(readFileSync(new URL('./tokens.css', import.meta.url), 'utf8'))).toEqual([]);
     expect(orangeIssues(readFileSync(new URL('./components.css', import.meta.url), 'utf8'))).toEqual([]);
   });
@@ -301,5 +301,38 @@ describe('review round: var() resolution, inline styles, blind spots, ReDoS boun
     run(2000); // warm up
     const t = run(20000);
     expect(t).toBeLessThan(3000);
+  });
+});
+
+describe('review round 3: colour/font gaps and real linearity', () => {
+  it('orange: alpha hex, hwb, lch, color(), uppercase keyword and function names', () => {
+    expect(orangeIssues('.a{color:#ff7a0080}')).toHaveLength(1);
+    expect(orangeIssues('.a{color:#f70a}')).toHaveLength(1);
+    expect(orangeIssues('.a{color:hwb(28 0% 0%)}')).toHaveLength(1);
+    expect(orangeIssues('.a{color:lch(70% 100 60)}')).toHaveLength(1);
+    expect(orangeIssues('.a{color:color(srgb 1 0.48 0)}')).toHaveLength(1);
+    expect(orangeIssues('.a{color:ORANGE}')).toHaveLength(1);
+    expect(orangeIssues('.a{color:RGB(255,122,0)}')).toHaveLength(1);
+    expect(orangeIssues('.a{color:#B08D5780;background:hwb(38 30% 40%);fill:lch(60% 40 80);stroke:color(srgb 0.69 0.55 0.34)}')).toEqual([]);
+  });
+  it('font: JS fontFamily key (string and template values), quoted key, identifiers ignored', () => {
+    expect(fontFamilyIssues("const s = { fontFamily: 'Inter, sans-serif' }")).toHaveLength(1);
+    expect(fontFamilyIssues('const s = { fontFamily: "Playfair Display" }')).toHaveLength(1);
+    expect(fontFamilyIssues('const s = { "fontFamily": `Lora, serif` }')).toHaveLength(1);
+    expect(fontFamilyIssues("const s = { fontFamily: '\"IBM Plex Sans Arabic\", sans-serif' }")).toEqual([]);
+    expect(fontFamilyIssues('const s = { fontFamily: FONT.stack }')).toEqual([]);
+  });
+  it('repeated and minified input is linear (time bound per input, all three guards)', () => {
+    const cases: Record<string, string> = {
+      'font-family x20000': 'font-family:'.repeat(20000), 'font-family x200000': 'font-family:'.repeat(200000),
+      'minified font-family 340KB': 'a{font-family:x;}'.repeat(20000), 'minified orange 300KB': 'a{color:orange}'.repeat(20000),
+      'minified hex': 'a{color:#ff7a00}'.repeat(20000), 'open braces': '{'.repeat(50000), 'buttons': 'button{height:1px}'.repeat(20000),
+      'tags': '<button className="h-1">'.repeat(20000), 'lt-brace': '<a {'.repeat(20000), 'js keys': "fontFamily:'x',".repeat(20000), 'hash': '#abc '.repeat(60000),
+    };
+    for (const [name, v] of Object.entries(cases)) {
+      const t = Date.now();
+      targetSizeIssues(v); fontFamilyIssues(v); orangeIssues(v);
+      expect(Date.now() - t, name).toBeLessThan(1500);
+    }
   });
 });
