@@ -36,9 +36,36 @@ export function cssIssues(src: string): Issue[] {
   lines.forEach((text, i) => {
     for (const { rule, re } of CSS_RULES) if (re.test(text) && !allowed(lines, i, rule)) out.push({ rule, line: i + 1, text: text.trim().slice(0, 120) });
     // grid made of two linear-gradients tiled with background-size
-    if (/linear-gradient\([^)]*\)\s*,\s*linear-gradient\(/.test(text) && /background-size/.test(lines.slice(i, i + 3).join(' ')) && !allowed(lines, i, 'bg-grid'))
+    if (twoLinearGradients(text) && /background-size/.test(lines.slice(i, i + 3).join(' ')) && !allowed(lines, i, 'bg-grid'))
       out.push({ rule: 'bg-grid', line: i + 1, text: text.trim().slice(0, 120) });
   });
+  return out;
+}
+
+/** Linear string scans (no backtracking regex over input: CodeQL js/polynomial-redos). */
+function twoLinearGradients(text: string): boolean {
+  const a = text.indexOf('linear-gradient(');
+  const b = a < 0 ? -1 : text.indexOf('linear-gradient(', a + 1);
+  if (b <= a) return false;
+  const between = text.slice(a, b).trimEnd();
+  return between.endsWith(',') && between.slice(0, -1).trimEnd().endsWith(')');
+}
+
+/** Flat `selector { body }` blocks (innermost braces), same matches as /([^{}]+)\{([^{}]*)\}/g but linear. */
+function cssBlocks(css: string): Array<{ index: number; selector: string; body: string }> {
+  const out: Array<{ index: number; selector: string; body: string }> = [];
+  let pos = 0;
+  for (;;) {
+    const open = css.indexOf('{', pos);
+    if (open < 0) break;
+    const close = css.indexOf('}', open);
+    if (close < 0) break;
+    const inner = css.indexOf('{', open + 1);
+    if (inner >= 0 && inner < close) { pos = open + 1; continue; }
+    const start = open === 0 ? 0 : Math.max(css.lastIndexOf('}', open - 1), css.lastIndexOf('{', open - 1)) + 1;
+    if (open > start) out.push({ index: start, selector: css.slice(start, open), body: css.slice(open + 1, close) });
+    pos = close + 1;
+  }
   return out;
 }
 
@@ -51,17 +78,17 @@ const LATIN_SCOPE = /:lang\(\s*en\s*\)|\[lang\s*[|^]?=\s*["']?en/;
  */
 export function arabicSpacingIssues(css: string): Issue[] {
   const out: Issue[] = [];
-  const hasReset = /(?:\:lang\(\s*ar\s*\)|\[lang\s*[|^]?=\s*["']?ar)[^{}]*\{[^{}]*letter-spacing\s*:\s*(?:0(?:px|em|rem)?|normal)\s*[;}]/.test(css);
-  const re = /([^{}]+)\{([^{}]*)\}/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(css))) {
-    const selector = m[1]!.trim();
-    const ls = /letter-spacing\s*:\s*([^;}]+)/.exec(m[2]!);
+  const AR_ONLY = /:lang\(\s*ar\s*\)|\[lang\s*[|^]?=\s*["']?ar/;
+  const blocks = cssBlocks(css);
+  const hasReset = blocks.some((b) => AR_ONLY.test(b.selector) && /letter-spacing\s*:\s*(?:0(?:px|em|rem)?|normal)\s*(?:;|$)/.test(b.body));
+  for (const m of blocks) {
+    const selector = m.selector.trim();
+    const ls = /letter-spacing\s*:\s*([^;}]+)/.exec(m.body);
     if (!ls) continue;
     const v = ls[1]!.trim();
     const zero = /^(?:0(?:\.0+)?(?:px|em|rem)?|normal)$/.test(v);
     const negative = /^-/.test(v);
-    const line = css.slice(0, m.index + m[0].indexOf('letter-spacing')).split('\n').length;
+    const line = css.slice(0, m.index + m.selector.length + 1 + m.body.indexOf('letter-spacing')).split('\n').length;
     const lines = css.split('\n');
     if (allowed(lines, line - 1, 'ar-letter-spacing')) continue;
     if (AR_SCOPE.test(selector) && !zero) out.push({ rule: 'ar-letter-spacing', line, text: `${selector} { letter-spacing: ${v} }` });
