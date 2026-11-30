@@ -13,12 +13,12 @@ export function cookieBarHtml(o: { text: string; policyLabel: string; policyHref
 }
 
 /**
- * System journey hero markup (design/DESIGN.md "System journey hero"). An <ol> of 4-5 steps; `icon` is trusted inline SVG (the product's icon set), `text` one line of
- * Egyptian Arabic (or the locale's copy), `state` the small state label ("..." while working, "done"). Lines between cards are aria-hidden. Styles: components.css.
+ * System journey markup (v2.2, design/DESIGN.md "System journey"): a BOXLESS timeline. An <ol> of 4-5 steps; each <li> is a status dot, `text` (one line of Egyptian Arabic or
+ * the locale's copy) and `state` (the small label). No icon, no box. Dots and lines are aria-hidden. Place it in a night band. Styles: components.css.
  */
-export function journeyHtml(steps: readonly { icon: string; text: string; state: string }[], label: string): string {
+export function journeyHtml(steps: readonly { text: string; state: string }[], label: string): string {
   if (steps.length < 4 || steps.length > 5) throw new Error('journey takes 4-5 steps');
   const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  const li = steps.map((s, i) => `<li style="--i:${i}">${s.icon}<span>${esc(s.text)}</span><span data-state>${esc(s.state)}</span>${i < steps.length - 1 ? '<span class="ebda-journey-line" aria-hidden="true"></span>' : ''}</li>`).join('');
+  const li = steps.map((s, i) => `<li style="--i:${i}"><span class="ebda-journey-dot" aria-hidden="true"></span><span>${esc(s.text)}</span><span data-state>${esc(s.state)}</span>${i < steps.length - 1 ? '<span class="ebda-journey-line" aria-hidden="true"></span>' : ''}</li>`).join('');
   return `<ol class="ebda-journey" aria-label="${esc(label)}">${li}</ol>`;
 }

@@ -83,3 +83,11 @@ describe('tokens', () => {
     expect(arabicSpacingIssues(cc + css)).toEqual([]);
   });
 });
+
+describe('design language v2.2 metal roles', () => {
+  it('brass and silver are aliases of existing values, the hairline is derived (no new colour literal)', () => {
+    expect(/--ebda-silver:\s*var\(--ebda-night-muted\)/.test(css)).toBe(true);
+    expect(/--ebda-brass:\s*var\(--ebda-gold\)/.test(css)).toBe(true);
+    expect(/--ebda-brass-hairline:\s*color-mix\(in srgb, var\(--ebda-gold\) 45%, var\(--ebda-night\)\)/.test(css)).toBe(true);
+  });
+});

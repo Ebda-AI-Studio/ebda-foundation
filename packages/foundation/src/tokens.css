@@ -42,4 +42,9 @@
   /* Social chip (neutral ground for brand-coloured icons) and the cookie bar. */
   --ebda-chip-size: 44px;
   --ebda-cookie-bar-z: 55;
+
+  /* Design language v2.2 (Ruling DESIGN-V22-1). Metals as ROLES only: no new colour value (silver = night-muted, brass = gold); the hairline is derived, never a literal. */
+  --ebda-silver: var(--ebda-night-muted);   /* moon silver: working state, secondary glyphs, customer rule */
+  --ebda-brass: var(--ebda-gold);           /* brass: done state, hairlines, rules */
+  --ebda-brass-hairline: color-mix(in srgb, var(--ebda-gold) 45%, var(--ebda-night)); /* about #55462E: a quiet rule on night */
 }

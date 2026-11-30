@@ -98,11 +98,13 @@ describe('social icons + cookie bar', () => {
 import { journeyHtml } from './cookie-bar';
 describe('system journey', () => {
   it('is an ol with real text, aria-hidden lines, 4-5 steps', () => {
-    const steps = (n: number) => Array.from({ length: n }, (_, i) => ({ icon: '<svg/>', text: `خطوة ${i}`, state: 'تم' }));
+    const steps = (n: number) => Array.from({ length: n }, (_, i) => ({ text: `خطوة ${i}`, state: 'تم' }));
     const h = journeyHtml(steps(4), 'x');
     expect(h.startsWith('<ol class="ebda-journey"')).toBe(true);
     expect(h.match(/<li /g)).toHaveLength(4);
-    expect(h.match(/aria-hidden="true"/g)).toHaveLength(3);
+    expect(h.match(/ebda-journey-line/g)).toHaveLength(3);
+    expect(h.match(/ebda-journey-dot/g)).toHaveLength(4);
+    expect(h).not.toContain('<svg');
     expect(() => journeyHtml(steps(3), 'x')).toThrow();
     expect(() => journeyHtml(steps(6), 'x')).toThrow();
   });
@@ -163,5 +165,34 @@ describe('product panel', () => {
   });
   it('escapes chat text', () => {
     expect(chatExchangeHtml({ label: 'l', customer: '<b>', ai: 'a', aiTag: 't' })).toContain('&lt;b&gt;');
+  });
+});
+
+import { heroGroundIssues, nestedBoxIssues } from './design-guards';
+describe('v2.2 nested-box guard', () => {
+  it('the shipped components.css has no box inside the journey or a product panel', () => {
+    expect(nestedBoxIssues(readFileSync(new URL('./components.css', import.meta.url), 'utf8'))).toEqual([]);
+  });
+  it('detects the old v2.1 journey card, a ticket pill and chat bubbles', () => {
+    expect(nestedBoxIssues('.ebda-journey > li { padding: 16px; background: #fff; border: 1px solid #ddd; border-radius: 14px; }').map((i) => i.rule)).toEqual(['nested-box', 'nested-box', 'nested-box']);
+    expect(nestedBoxIssues('.ebda-ticket [data-state] { border: 1px solid gold; border-radius: 999px; }')).toHaveLength(2);
+    expect(nestedBoxIssues('.ebda-chat-out { background: #121415; border-radius: 14px; }')).toHaveLength(2);
+    expect(nestedBoxIssues('.ebda-product-panel { box-shadow: 0 1px 2px #000; }')).toHaveLength(1);
+  });
+  it('allows one-sided rules, dots and unrelated cards; honours design-allow with a reason', () => {
+    expect(nestedBoxIssues('.ebda-chat-in { border-inline-start: 1px solid #aaa; }')).toEqual([]);
+    expect(nestedBoxIssues('.ebda-journey-dot { border-radius: 50%; background: #aaa; }')).toEqual([]);
+    expect(nestedBoxIssues('.pricing-card { border: 1px solid #ddd; border-radius: 14px; }')).toEqual([]);
+    expect(nestedBoxIssues('.ebda-ticket { /* design-allow: nested-box - printable receipt */\n border: 1px solid #aaa; }')).toEqual([]);
+  });
+});
+describe('v2.2 hero ground guard', () => {
+  it('flags a cream hero in markup and CSS, passes a night hero', () => {
+    expect(heroGroundIssues('<section class="hero" data-ground="cream">')).toHaveLength(1);
+    expect(heroGroundIssues('<section class="ebda-band hero ebda-band-cream">')).toHaveLength(1);
+    expect(heroGroundIssues('.hero { background: var(--ebda-cream-app); }')).toHaveLength(1);
+    expect(heroGroundIssues('.hero-wrap { background-color: #FAF8F3; }')).toHaveLength(1);
+    expect(heroGroundIssues('<section class="ebda-band hero" data-ground="night">\n.hero { background: var(--ebda-night); }')).toEqual([]);
+    expect(heroGroundIssues('<section class="reading" data-ground="cream">')).toEqual([]);
   });
 });

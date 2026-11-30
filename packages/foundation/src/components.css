@@ -32,45 +32,46 @@
 @media (min-width: 768px) { .ebda-cookie-bar { flex-wrap: nowrap; padding-inline: 24px; } }
 @media (prefers-reduced-motion: reduce) { .ebda-cookie-bar, .ebda-social-link { transition: none; animation: none; } }
 
-/* System journey hero (v2.1): 4-5 hairline cards on the cream canvas joined by thin gold lines, lighting up in sequence (silver = in progress, gold = done).
-   An <ol> with real text. Order follows `dir` (right to left in ar, left to right in en); stacks vertically under 640px with a vertical gold line.
-   Transform and opacity only, 300ms per step, plays once; add `data-paused` on the <ol> until it is in view; reduced motion = static, fully lit.
-   Each <li> sets `style="--i:N"` (0-based). No glow, no gradient, no device frame, no photo. */
-.ebda-journey { --step: 300ms; list-style: none; margin: 0; padding: 0; display: flex; gap: 32px; background: var(--ebda-cream-app); }
+/* System journey (v2.2, Ruling DESIGN-V22-1): a BOXLESS timeline on a night band. An <ol>; each <li> is text on a 1px brass line with a 9px status dot (silver = working,
+   brass = done). No card, no border box, no icon. Order follows `dir` (right to left in ar); vertical under 640px with the line down the inline-start edge.
+   Transform and opacity only, 300ms per step, plays once (`data-paused` on the <ol> until in view); reduced motion = static, fully lit. Each <li> sets `style="--i:N"`.
+   Night grounds only: put it inside `.ebda-band[data-ground="night"]`. No glow, no gradient, no device frame, no photo. */
+.ebda-journey { --step: 300ms; list-style: none; margin: 0; padding: 0; display: flex; gap: 32px; }
 .ebda-journey > li {
-  position: relative; flex: 1 1 0; min-inline-size: 0; display: flex; flex-direction: column; gap: 12px;
-  padding: 16px; background: #fff; border: 1px solid var(--ebda-cream-line); border-radius: var(--ebda-radius-surface);
-  color: var(--ebda-cream-ink); font: 500 var(--ebda-text-body)/1.6 var(--ebda-font-ui);
+  position: relative; flex: 1 1 0; min-inline-size: 0; display: flex; flex-direction: column; gap: 4px; padding-block-start: 28px;
+  color: var(--ebda-night-text); font: 500 var(--ebda-text-body)/1.6 var(--ebda-font-ui);
 }
-.ebda-journey svg { inline-size: 24px; block-size: 24px; color: var(--ebda-cream-ink); }
-.ebda-journey [data-state] { font: 500 var(--ebda-text-caption)/1.4 var(--ebda-font-ui); color: var(--ebda-cream-muted); }
-/* state borders are overlay layers whose opacity animates: silver while in progress, gold when done */
-.ebda-journey > li::before, .ebda-journey > li::after {
-  content: ""; position: absolute; inset: -1px; border-radius: inherit; border: 1px solid; opacity: 0; pointer-events: none;
-}
-.ebda-journey > li::before { border-color: var(--ebda-night-muted); animation: ebda-journey-work calc(var(--step) * 2) calc(var(--i, 0) * var(--step)) both; }
-.ebda-journey > li::after { border-color: var(--ebda-gold); animation: ebda-journey-done var(--step) calc(var(--i, 0) * var(--step) + var(--step)) both; }
+.ebda-journey [data-state] { font: 500 var(--ebda-text-caption)/1.4 var(--ebda-font-ui); color: var(--ebda-night-muted); }
+.ebda-journey-dot { position: absolute; inset-block-start: 0; inset-inline-start: 0; inline-size: 9px; block-size: 9px; border-radius: 50%; background: var(--ebda-silver); opacity: 0; animation: ebda-journey-work calc(var(--step) * 2) calc(var(--i, 0) * var(--step)) both; }
+.ebda-journey-dot::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--ebda-brass); opacity: 0; animation: ebda-journey-done var(--step) calc(var(--i, 0) * var(--step) + var(--step)) both; }
 .ebda-journey-line {
-  position: absolute; background: var(--ebda-gold); pointer-events: none;
-  inset-inline-end: -32px; inset-block-start: 50%; inline-size: 32px; block-size: 1px;
+  position: absolute; inset-block-start: 4px; inset-inline-start: 17px; inline-size: calc(100% + 32px - 25px); block-size: 1px; background: var(--ebda-brass); pointer-events: none;
   transform: scaleX(0); transform-origin: left; animation: ebda-journey-line var(--step) calc(var(--i, 0) * var(--step) + var(--step)) both;
 }
 .ebda-journey-line:dir(rtl) { transform-origin: right; }
-.ebda-journey[data-paused] > li, .ebda-journey[data-paused] > li::before, .ebda-journey[data-paused] > li::after, .ebda-journey[data-paused] .ebda-journey-line { animation-play-state: paused; }
-@keyframes ebda-journey-work { 0% { opacity: 0; } 30%, 70% { opacity: 1; } 100% { opacity: 0; } }
+.ebda-journey[data-paused] .ebda-journey-dot, .ebda-journey[data-paused] .ebda-journey-dot::after, .ebda-journey[data-paused] .ebda-journey-line { animation-play-state: paused; }
+@keyframes ebda-journey-work { 0% { opacity: 0; } 30%, 100% { opacity: 1; } }
 @keyframes ebda-journey-done { from { opacity: 0; } to { opacity: 1; } }
 @keyframes ebda-journey-line { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 @media (max-width: 639px) {
   .ebda-journey { flex-direction: column; gap: 24px; }
-  .ebda-journey-line { inset-inline-end: auto; inset-inline-start: 50%; inset-block-start: auto; inset-block-end: -24px; inline-size: 1px; block-size: 24px; transform: scaleY(0); transform-origin: top; animation-name: ebda-journey-line-v; }
+  .ebda-journey > li { padding-block-start: 0; padding-inline-start: 28px; }
+  .ebda-journey-dot { inset-block-start: 8px; }
+  .ebda-journey-line { inset-inline-start: 4px; inset-block-start: 25px; inline-size: 1px; block-size: calc(100% - 1px); transform: scaleY(0); transform-origin: top; animation-name: ebda-journey-line-v; }
   .ebda-journey-line:dir(rtl) { transform-origin: top; }
 }
 @keyframes ebda-journey-line-v { from { transform: scaleY(0); } to { transform: scaleY(1); } }
 @media (prefers-reduced-motion: reduce) {
-  .ebda-journey > li::before { animation: none; opacity: 0; }
-  .ebda-journey > li::after { animation: none; opacity: 1; }
+  .ebda-journey-dot { animation: none; opacity: 1; }
+  .ebda-journey-dot::after { animation: none; opacity: 1; }
   .ebda-journey-line { animation: none; transform: none; }
 }
+
+/* Grounds (v2.2): hero and product bands are NIGHT; cream is for reading sections only. Metallic detail = brass/silver hairlines, rules and state markers, never a large fill. */
+.ebda-band { color: var(--ebda-ink); background: var(--ebda-ground); padding-block: 64px; }
+.ebda-band[data-ground="night"] { --ebda-ground: var(--ebda-night); --ebda-ink: var(--ebda-night-text); --ebda-muted: var(--ebda-night-muted); --ebda-rule: var(--ebda-brass-hairline); }
+.ebda-band[data-ground="cream"] { --ebda-ground: var(--ebda-cream-app); --ebda-ink: var(--ebda-cream-ink); --ebda-muted: var(--ebda-cream-muted); --ebda-rule: var(--ebda-cream-line-strong); }
+.ebda-band-rule { border: 0; border-block-start: 1px solid var(--ebda-rule); margin: 0; }
 
 /* ---- Marketing sections (v2.1): fact strip, hairline rows, verdict + comparison table, sticky mobile CTA. Hairlines, no cards, no icon circles, no shadows. ---- */
 
@@ -137,31 +138,33 @@
 }
 @media (prefers-reduced-motion: reduce) { .ebda-sticky-cta { transition: none; } }
 
-/* Product panel (v2.1): two hairline panels (Store + Chat) on a night band, stacked at phone width. Name + promise, 3 capability lines with a small line icon, one live
-   micro-element (order ticket / chat exchange) and a text-link CTA. HTML/CSS only: no raster, no screenshot, no glow, no gradient. Gold is the accent only. */
-.ebda-product-panels { margin-block-start: 48px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+/* Product panel (v2.2): two BOXLESS columns (Store + Chat) on a night band, stacked at phone width. Each is a brass hairline on top, then name + promise, 3 capability lines
+   with a small line icon, one live micro-element (order ticket / chat exchange, both ruled lists, no boxes or bubbles) and a text-link CTA. HTML/CSS only. */
+.ebda-product-panels { margin-block-start: 48px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 48px; }
 .ebda-product-panel {
-  display: flex; flex-direction: column; gap: 20px; padding: 28px; min-inline-size: 0;
-  background: var(--ebda-night-surface); color: var(--ebda-night-text); border: 1px solid var(--ebda-night-line); border-radius: var(--ebda-radius-surface);
+  display: flex; flex-direction: column; gap: 20px; padding-block-start: 24px; min-inline-size: 0;
+  color: var(--ebda-night-text); border-block-start: 1px solid var(--ebda-brass);
   font: 400 var(--ebda-text-body)/1.7 var(--ebda-font-ui);
 }
 .ebda-product-panel h3 { margin: 0; font: 600 var(--ebda-text-kpi)/1.3 var(--ebda-font-ui); }
 .ebda-product-promise { margin: -8px 0 0; color: var(--ebda-night-muted); }
 .ebda-product-caps { list-style: none; margin: 0; padding: 0; border-block-start: 1px solid var(--ebda-night-line); }
 .ebda-product-caps li { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-block-end: 1px solid var(--ebda-night-line); }
-.ebda-product-caps svg { flex: none; color: var(--ebda-lift); }
+.ebda-product-caps svg { flex: none; color: var(--ebda-silver); }
 .ebda-product-cta { margin-block-start: auto; align-self: flex-start; display: inline-flex; align-items: center; min-block-size: 44px; color: var(--ebda-lift); font-weight: 500; text-decoration: underline; text-underline-offset: 4px; }
 .ebda-product-cta:hover { color: var(--ebda-night-text); }
-.ebda-ticket, .ebda-chat { padding: 0; font-size: var(--ebda-text-ui); line-height: 1.6; }
+.ebda-product-cta:focus-visible { outline: 2px solid var(--ebda-lift); outline-offset: 2px; }
+.ebda-ticket, .ebda-chat { font-size: var(--ebda-text-ui); line-height: 1.6; }
 .ebda-ticket p, .ebda-chat p { margin: 0; }
 .ebda-ticket-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-block-end: 10px; border-block-end: 1px solid var(--ebda-night-line); font-weight: 600; }
-.ebda-ticket [data-state] { color: var(--ebda-gold); font: 500 var(--ebda-text-caption)/1.4 var(--ebda-font-ui); border: 1px solid var(--ebda-gold); border-radius: 999px; padding: 2px 10px; }
+.ebda-ticket [data-state] { display: inline-flex; align-items: center; gap: 8px; color: var(--ebda-lift); font: 500 var(--ebda-text-caption)/1.4 var(--ebda-font-ui); }
+.ebda-ticket [data-state]::before { content: ""; inline-size: 8px; block-size: 8px; border-radius: 50%; background: var(--ebda-brass); }
 .ebda-ticket ul { list-style: none; margin: 0; padding: 8px 0; }
 .ebda-ticket li { display: flex; justify-content: space-between; gap: 12px; padding: 2px 0; color: var(--ebda-night-muted); }
 .ebda-ticket-total { padding-block-start: 10px; border-block-start: 1px solid var(--ebda-night-line); font-weight: 600; font-variant-numeric: tabular-nums; }
-.ebda-chat { display: flex; flex-direction: column; gap: 10px; }
-.ebda-chat-in, .ebda-chat-out { max-inline-size: 86%; padding: 10px 14px; border-radius: 14px; }
-.ebda-chat-in { align-self: flex-start; border: 1px solid var(--ebda-night-line); color: var(--ebda-night-text); border-end-start-radius: 4px; }
-.ebda-chat-out { align-self: flex-end; background: var(--ebda-night-surface); border: 1px solid var(--ebda-gold); border-end-end-radius: 4px; }
+/* chat exchange: two ruled lines, no bubbles. A silver start rule marks the customer, a brass one the AI. */
+.ebda-chat { display: flex; flex-direction: column; gap: 12px; }
+.ebda-chat-in, .ebda-chat-out { padding-inline-start: 14px; border-inline-start: 1px solid var(--ebda-silver); color: var(--ebda-night-text); }
+.ebda-chat-out { border-inline-start-color: var(--ebda-brass); }
 .ebda-chat-tag { display: block; color: var(--ebda-lift); font: 500 var(--ebda-text-caption)/1.4 var(--ebda-font-ui); margin-block-end: 2px; }
-@media (max-width: 768px) { .ebda-product-panels { grid-template-columns: 1fr; } .ebda-product-panel { padding: 20px; } }
+@media (max-width: 768px) { .ebda-product-panels { grid-template-columns: 1fr; gap: 40px; } }

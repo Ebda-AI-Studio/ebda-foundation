@@ -3,7 +3,7 @@ import { BRAND_ASSET_SHA256 } from './brand-assets';
 import { COOKIE_BAR } from './tokens';
 
 /**
- * Design language v2.1 guards (docs: design/DESIGN.md "Banned" + "Guards"). Pure functions over source text; a product's unit test walks its CSS / TS / HTML
+ * Design language v2.2 guards (docs: design/DESIGN.md "Banned" + "Guards"). Pure functions over source text; a product's unit test walks its CSS / TS / HTML
  * and fails on any issue. Escape hatch (reason REQUIRED): `/* design-allow: <rule> - <why> *\/` on the same line or the line above.
  *
  *   bg-grid / bg-glow / glass / orb / gradient-text   banned AI-tell backgrounds (cssIssues)
@@ -13,6 +13,8 @@ import { COOKIE_BAR } from './tokens';
  *   demo-raster                                       raster screenshot of a demo store on a marketing/company page (demoRasterIssues)
  *   cookie-bar                                        measured cookie bar geometry (cookieBarIssues)
  *   link                                              dead "#", admin hosts, coming-soon linked as live (linkIssues)
+ *   nested-box                                        a card/box/bubble/pill inside the journey or a product panel (nestedBoxIssues, DESIGN-V22-1)
+ *   cream-hero                                        a hero band on a cream ground (heroGroundIssues, DESIGN-V22-1)
  */
 export interface Issue { rule: string; line: number; text: string }
 
@@ -174,4 +176,65 @@ export function cookieBarIssues(box: { top: number; bottom: number; left: number
   if (box.left > 1 || Math.abs(box.right - vp.width) > 1) bad.push('not full width');
   if (vp.width >= COOKIE_BAR.desktopMinWidth && box.height > COOKIE_BAR.maxHeightDesktop) bad.push(`height ${box.height} > ${COOKIE_BAR.maxHeightDesktop} on desktop`);
   return bad.map((text) => ({ rule: 'cookie-bar', line: 0, text }));
+}
+
+/**
+ * Boxless journey + product panels (v2.2, "nested cards are always wrong"): inside `.ebda-journey`, `.ebda-product-panel`, `.ebda-ticket` and `.ebda-chat` no rule may draw a box.
+ * Flagged: full `border:` shorthand, `border-radius` (other than 0 or 50% for a dot), `box-shadow`, and a `background` fill (a selector ending `-dot` or `-line`, and `::before/::after` of it, may fill).
+ * Allowed: one-sided rules (`border-block-start`, `border-inline-start`, ...). Works on CSS inside a TS template string.
+ */
+const BOXLESS_SCOPE = /\.ebda-(?:journey|product-panel|ticket|chat)\b/;
+export function nestedBoxIssues(css: string): Issue[] {
+  const out: Issue[] = [];
+  const lines = css.split('\n');
+  const re = /([^{}]+)\{([^{}]*)\}/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(css))) {
+    const selector = m[1]!.replace(/\/\*[\s\S]*?\*\//g, '').trim();
+    if (!BOXLESS_SCOPE.test(selector)) continue;
+    const dot = /-(?:dot|line)(?:::?(?:before|after))?\s*$/.test(selector) || /\[data-state\]::before\s*$/.test(selector);
+    for (const d of m[2]!.split(';')) {
+      const [prop, ...rest] = d.split(':');
+      const name = prop!.trim();
+      const val = rest.join(':').trim();
+      let bad = '';
+      if (name === 'border' && val && !/^(?:0|none)\b/.test(val)) bad = 'full border (a box)';
+      else if (name === 'box-shadow' && val && val !== 'none') bad = 'box-shadow';
+      else if (name === 'border-radius' && !/^(?:0|50%)$/.test(val) ) bad = `border-radius ${val} (a box)`;
+      else if (name === 'border-radius' && val === '50%' && !dot) bad = 'border-radius 50% outside a dot or rule line';
+      else if (/^background(?:-color)?$/.test(name) && !dot && !/^(?:none|transparent|inherit)$/.test(val)) bad = `background fill ${val}`;
+      if (!bad) continue;
+      const line = css.slice(0, m.index + m[0].indexOf(name)).split('\n').length;
+      if (!allowed(lines, line - 1, 'nested-box')) out.push({ rule: 'nested-box', line, text: `${selector} { ${name}: ${val} } - ${bad}` });
+    }
+  }
+  return out;
+}
+
+/**
+ * Cream is for reading sections, never a hero (v2.2). Flags (a) a markup line whose element carries a `hero` class/id/data attribute AND a cream ground
+ * (`data-ground="cream"`, `ebda-band-cream`, `bg-cream`, `--ebda-cream`), and (b) a CSS rule whose selector names `hero` and fills with cream, white or `#FAF8F3`.
+ */
+export function heroGroundIssues(src: string): Issue[] {
+  const out: Issue[] = [];
+  const lines = src.split('\n');
+  lines.forEach((l, i) => {
+    if (allowed(lines, i, 'cream-hero')) return;
+    for (const tag of l.matchAll(/<[a-z][^>]*>/gi)) {
+      const t = tag[0];
+      if (/(?:class|id|data-[\w-]+)\s*=\s*["'][^"']*hero/i.test(t) && /data-ground\s*=\s*["']cream|ebda-band-cream|bg-cream|--ebda-cream/i.test(t)) out.push({ rule: 'cream-hero', line: i + 1, text: t.slice(0, 120) });
+    }
+  });
+  const re = /([^{}]+)\{([^{}]*)\}/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(src))) {
+    const selector = m[1]!.replace(/\/\*[\s\S]*?\*\//g, '').trim();
+    if (!/hero/i.test(selector) || /^[<\s]/.test(selector)) continue;
+    const fill = /(?:^|;|\s)background(?:-color)?\s*:\s*([^;}]+)/.exec(m[2]!);
+    if (fill && /cream|#fff\b|#ffffff|#FAF8F3|white/i.test(fill[1]!)) {
+      const line = src.slice(0, m.index + m[0].indexOf('background')).split('\n').length;
+      if (!allowed(lines, line - 1, 'cream-hero')) out.push({ rule: 'cream-hero', line, text: `${selector} { background: ${fill[1]!.trim()} }` });
+    }
+  }
+  return out;
 }

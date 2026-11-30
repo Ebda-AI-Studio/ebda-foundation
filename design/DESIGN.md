@@ -1,4 +1,4 @@
-# Ebda design language v1 (v2.1 section below supersedes where it differs)
+# Ebda design language v1 (v2.1 section below supersedes where it differs; v2.2 supersedes v2.1 on grounds, journey and product panel)
 
 How to build any Ebda product (Store, Chat, CRM, ERP, accounts, marketing, help, docs, status). Source of truth is this repo:
 tokens in `packages/foundation/src/tokens.ts` + `tokens.css`, guard rules in `src/guards.ts`, component specs in `design/components.md`,
@@ -55,7 +55,15 @@ Points, money deltas, stock adjustments, refunds, discounts and percentage chang
 
 Direction for every Ebda surface (marketing, company site, status/help/docs, accounts/orders/crm, Chat). Sources: marketing direction v2 + the v2.1 amendment (where they differ, v2.1 wins),
 the design-lead verdicts and the subdomains audit (all business/ebda, local); Rulings BRAND-TECH-1, LOGO-KEEP-1, MKT-1130, DESIGN-LEAD-1..6, DESIGN-FDN-FIRST-1 (a design decision lands here first, then the sites consume it).
-Colour VALUES do not change; this adds roles and rules. Status: DRAFT until Ahmad marks v2.1 final.
+Colour VALUES do not change; this adds roles and rules. Status: DRAFT until Ahmad marks v2.1 final; v2.2 (below) amends grounds, journey and panel.
+
+### v2.2 ground rules (Ruling DESIGN-V22-1, Ahmad 2026-11-30; supersedes the cream hero of v2.1)
+Why: impeccable flagged "nested-cards" on the hero journey and "cream-palette" (warm cream + accent is the default AI look; a brief-pinned world pins the world, not its softest rendition). Same colours, bolder:
+- **Hero and product bands are NIGHT** (`.ebda-band[data-ground="night"]`, `--ebda-night` family). **Cream is for reading sections only** (`data-ground="cream"`: legal, help, docs, long comparison text). A hero on cream fails the guard `heroGroundIssues`.
+- **Metallic detail = brass and moon silver**, only as hairlines, rules, state markers and glyphs; never a large fill, never a glow or gradient. Roles: `--ebda-brass` (= gold `#B08D57`), `--ebda-silver` (= night-muted `#A9A49B`), `--ebda-brass-hairline` (derived, `color-mix` 45% gold into night, about `#55462E`, a quiet rule on night). NO new brand colour value was added.
+- Gold stays the accent: at most ONE gold CTA per viewport. The header takes the ground of the section under it.
+- Containers: no card inside a card. The journey and the product panels are boxless (rules and dots, not boxes). Cards survive only where a card is the content (a comparison verdict, a pricing plan), one level deep.
+- Guards: `nestedBoxIssues(css)` (full `border`, `border-radius`, `box-shadow` or a fill inside `.ebda-journey`, `.ebda-product-panel`, `.ebda-ticket`, `.ebda-chat`; one-sided rules and dots/rule lines pass) and `heroGroundIssues(src)`. Run both in the product's design test beside `cssIssues`.
 
 ### Grounds
 - Reading canvas = brand cream (`--ebda-cream-app`) with ink `--ebda-cream-ink`, hairline `--ebda-cream-line`, muted `--ebda-cream-muted` (5.5:1). Neutral grey canvases (`#FAFAFA`) are retired.
@@ -82,10 +90,10 @@ Explain-only: timeline steps, a screenshot sliding into its frame, a number coun
 ### Signature pattern: "Ebda AI at work" timeline
 Real HTML/CSS Ebda admin UI (not an image), RTL-native, AI actions as steps with metallic states: silver = working, gold = done («كتبنا وصف المنتج» → «ترجمناه للإنجليزي» → «أكدنا تحويل إنستاباي من الصورة» → «الطلب اتأكد»). It sits in a night band, plays in one viewport, animates step by step on scroll, repeats subtly on /store and /whatsapp.
 
-### System journey hero (company site; ruling: the hero is never a demo-store screenshot)
-4-5 compact hairline cards on the cream canvas joined by thin gold lines (`#B08D57`, 1px). Each card is a minimal real-UI fragment: an icon, ONE line of Egyptian Arabic copy and one small state label. They light up in sequence: silver border = in progress, gold = done.
-Order is RTL-native (right to left in ar, left to right in en: it follows `dir`, no hard-coded sides). Transform and opacity only, 250-350 ms per step (`--step: 300ms`), plays once on load or when in view (`data-paused` on the `<ol>` until visible); under `prefers-reduced-motion` it is static and fully lit.
-No glow, no gradient, no device frame, no photo, no screenshot. At 390 px it stacks vertically with a vertical gold line. Accessible: an `<ol aria-label>` with real text; the connecting lines are `aria-hidden`. Component: `journeyHtml(steps, label)` + `.ebda-journey` in `components.css` (guarded by the same `cssIssues` test).
+### System journey (company site; v2.2 BOXLESS, Ruling DESIGN-V22-1; the hero is never a demo-store screenshot)
+A timeline, not cards. An `<ol>` of 4-5 steps on the NIGHT hero band: each step is one line of Egyptian Arabic, a small state label and a 9px status dot sitting on ONE 1px brass line that runs through the dots. Silver dot = working, brass dot = done; the sequence lights up silver then brass, step by step.
+No card, no border box, no icon-in-a-box, no fill: impeccable "nested cards are always wrong" is a guard now (`nestedBoxIssues`). Order is RTL-native (it follows `dir`, no hard-coded sides); transform and opacity only, 300 ms per step (`--step`), plays once (`data-paused` on the `<ol>` until in view); under `prefers-reduced-motion` it is static and fully lit. At 390 px it goes vertical with the line down the inline-start edge.
+Accessible: an `<ol aria-label>` with real text; dots and lines are `aria-hidden`; state is also words, never colour alone. Component: `journeyHtml(steps: {text, state}[], label)` + `.ebda-journey` in `components.css`.
 
 ### Marketing sections (lifted from ebda-store #1159 / #1160 / #1162, generalised)
 - **Fact strip** (`factStripHtml`, `.ebda-facts`): exactly 3 facts, hairline top and inline dividers, a numeral in Plex tabular figures plus one muted label; a fact without a numeral is plain text (never a currency code as a "number"). Replaces pill clusters.
@@ -100,8 +108,8 @@ Measurable (guard `cookieBarIssues(boundingBox, viewport)`, run in a browser tes
 ### Social icons
 `socialLinksHtml(EBDA.social.accounts, ground)` + `.ebda-social-link`: the real brand mark (Simple Icons paths, CC0, current release) as a BARE glyph in its official colour (`SOCIAL_ICONS`): no chip, no white or black frame, no background shape. 22px glyph on a 44px invisible tap target, first glyph on the text grid, hover = opacity only, `aria-label` naming the network, `rel="me noopener"`. On a night ground a mark with weak contrast uses the brand's white version (`onNight`: TikTok). Each network once per page: ONE row, in the footer (a contact page does not repeat it). Only accounts that exist in `EBDA.social`. No recoloured grey or gold marks.
 
-### Product panel
-`productPanelsHtml([store, chat])` + `.ebda-product-panel`: two hairline panels side by side (stacked at 390 px) on a night band, replacing any product screenshot. Each: name + one-line promise, exactly 3 capability lines with a small line icon (`PANEL_ICONS`, no emoji, no icon-in-circle), ONE live micro-element built in HTML (Store: `orderTicketHtml`, a tiny order ticket whose state is the only gold; Chat: `chatExchangeHtml`, a customer question then the AI answer in the Ebda palette, never WhatsApp green) and a text-link CTA to the product page. HTML/CSS only, Western digits, no raster, no gradient, gold is the accent.
+### Product panel (v2.2: boxless)
+`productPanelsHtml([store, chat])` + `.ebda-product-panel`: two columns side by side (stacked at 390 px) on a night band, replacing any product screenshot. NO boxes: each column opens with a 1px brass rule, then name + one-line promise, exactly 3 capability lines (ruled rows, small silver line icon from `PANEL_ICONS`, no emoji, no icon-in-circle), ONE live micro-element built in HTML and also boxless (Store: `orderTicketHtml`, a ruled ticket whose only brass is the state dot; Chat: `chatExchangeHtml`, two lines with a silver start rule for the customer and a brass one for the AI, no bubbles, never WhatsApp green) and a text-link CTA to the product page. HTML/CSS only, Western digits, no raster, no gradient.
 
 ### Links on public sites
 No `href="#"` or empty href, no admin / API link, no coming-soon product linked as live (guard `linkIssues`). The company site links only to pages that exist and make sense to a visitor.
@@ -110,7 +118,7 @@ No `href="#"` or empty href, no admin / API link, no coming-soon product linked 
 Grid, dot, mesh, glow or radial-gradient backgrounds; blurred orbs; a fake phone mockup with a stock grid; clusters of pills; 3+ line display headlines; icon-in-circle grids; centered-everything layouts; glassmorphism (`backdrop-filter`); gradient text; emoji as icons; generic copy («حلول متكاملة», «تجربة فريدة»); Arabic-Islamic ornament (girih, medallion, arabesque, mashrabiya, tess strips; BRAND-TECH-1).
 
 ### Guards (`@ebda/foundation/design-guards`; a product test walks its CSS / TS / HTML)
-`cssIssues` (grid, glow, glass, orb, gradient text) · `demoRasterIssues` · `cookieBarIssues` · `arabicSpacingIssues` · `ornamentIssues` · `logoParityIssues` (product logo and favicon bytes equal `assets/brand`, LOGO-KEEP-1; the 32px favicon file is never a header mark; hashes in `BRAND_ASSET_SHA256`) · `linkIssues`.
+`cssIssues` (grid, glow, glass, orb, gradient text) · `demoRasterIssues` · `nestedBoxIssues` · `heroGroundIssues` · `cookieBarIssues` · `arabicSpacingIssues` · `ornamentIssues` · `logoParityIssues` (product logo and favicon bytes equal `assets/brand`, LOGO-KEEP-1; the 32px favicon file is never a header mark; hashes in `BRAND_ASSET_SHA256`) · `linkIssues`.
 Escape hatch, reason required: `/* design-allow: <rule> - <why> */` on the same line or the line above. Consumer test template: `design/design-guard.test.template.ts`.
 
 ## Do
