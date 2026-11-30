@@ -140,8 +140,12 @@ canon_verdict() {
       all="$(awk -v f="$m" '/^diff --git /{on=($0 ~ (" b/" f "$"))} on{print}' <<<"$diff")"
       add="$(grep -E '^\+' <<<"$all" | grep -Ev '^\+\+\+')"
       stm="$(printf '%s' "$add" | sed 's/^+//' | tr '\n' ' ' | tr ';' '\n')"
+      # DELETE FROM / UPDATE ... SET statements, then those without a WHERE (captured, not piped into grep -q: empty input must not count as a hit)
+      dml="$(grep -Ei '\b(DELETE[[:space:]]+FROM|UPDATE[[:space:]]+[^[:space:]]+[[:space:]]+SET)\b' <<<"$stm" || true)"
+      nowhere=""
+      [ -z "$dml" ] || nowhere="$(grep -Eiv '\bWHERE\b' <<<"$dml" || true)"
       if [ -z "$add" ] || grep -Eq '^(deleted file mode|rename from|rename to)' <<<"$all" || grep -Eiq '\b(DROP|RENAME|TRUNCATE)\b' <<<"$add" \
-         || grep -Ei '\b(DELETE[[:space:]]+FROM|UPDATE[[:space:]]+[^[:space:]]+[[:space:]]+SET)\b' <<<"$stm" | grep -Eivq '\bWHERE\b'; then echo "$m"; fi
+         || [ -n "$nowhere" ]; then echo "$m"; fi
     done <<<"$mig")" | sed '/^$/d')"
   fi
   sens="$(sed '/^$/d' <<<"$sens" | sort -u | head -20 | tr '\n' ' ')"
