@@ -257,6 +257,10 @@ describe('review round: var() resolution, inline styles, blind spots, ReDoS boun
     for (const [name, v] of Object.entries(KNOWN_VARS)) expect(v, name).toBeGreaterThanOrEqual(44);
     expect(KNOWN_VARS['--ebda-control-lg']).toBe(48);
   });
+  it('every interactive size token (CONTROL, NAV) is at least 44 px', async () => {
+    const { CONTROL, NAV } = await import('./tokens');
+    for (const [k, v] of [...Object.entries(CONTROL).filter(([k]) => k !== 'radius'), ...Object.entries(NAV)]) expect(v, k).toBeGreaterThanOrEqual(44);
+  });
   it('inline style attribute and JSX style object', () => {
     expect(targetSizeIssues('<button style="height:32px">x</button>')).toHaveLength(1);
     expect(targetSizeIssues('<button style="min-height:44px">x</button>')).toEqual([]);

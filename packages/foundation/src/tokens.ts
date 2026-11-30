@@ -61,11 +61,12 @@ export const RADIUS = { control: 12, surface: 14, pill: 9999 } as const;
 
 /** Interactive control heights in px (Decision 40, D12-016: 44 everywhere, lg = 48 on one-handed merchant flows). */
 export const CONTROL = { sm: 44, md: 44, mdPhone: 44, lg: 48, height: 44, radius: 12 } as const;
+/** Navigation target heights in px: every one is at least 44 (Decision 40). */
 export const NAV = {
   sidebar: 44,
-  tab: 40,
+  tab: 44,
   tabPhone: 44,
-  rail: 40,
+  rail: 44,
   bottom: 56,
 } as const;
 
