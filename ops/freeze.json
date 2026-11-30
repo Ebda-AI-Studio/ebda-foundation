@@ -1,0 +1,13 @@
+{
+  "_doc": "Peak-freeze calendar read by merge-gate.sh (canon D07-023). Inside a window a PR may merge only with one of bypassLabels; dates are inclusive, UTC, YYYY-MM-DD. Islamic-calendar windows are approximate (moon sighting): widen, never narrow, and confirm each year. Owner: Ahmad.",
+  "bypassLabels": ["fixes-main", "hotfix"],
+  "windows": [
+    { "name": "11.11 2026", "from": "2026-11-08", "to": "2026-11-12" },
+    { "name": "White Friday 2026", "from": "2026-11-23", "to": "2026-12-01" },
+    { "name": "Ramadan 2027", "from": "2027-02-07", "to": "2027-03-09" },
+    { "name": "Eid al-Fitr 2027", "from": "2027-03-09", "to": "2027-03-14" },
+    { "name": "Eid al-Adha 2027", "from": "2027-05-15", "to": "2027-05-21" },
+    { "name": "11.11 2027", "from": "2027-11-08", "to": "2027-11-12" },
+    { "name": "White Friday 2027", "from": "2027-11-22", "to": "2027-11-30" }
+  ]
+}
