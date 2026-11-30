@@ -85,7 +85,7 @@ case "$required" in "[]"|"") echo "merge-gate: the repo has no always-run PR che
 #       an absent workflow passes. The old name `fixes-main` is accepted nowhere.
 #   D05-002 Ahmad-final: a PR touching money/auth paths or a DESTRUCTIVE migration needs (a) the `needs-ahmad` label AND (b) a PR comment from an
 #       allowlisted login ($MERGE_GATE_APPROVAL_LOGINS, comma separated; default voidengineer-911 in ops/, OS_PERSONAL_OWNER from os.env in os/ops/) of the form
-#       `Approval-Entry: <REG-, DEC- or RULING-id, or a ruling id such as STAMP-RULINGS-1> quote: "<Ahmad's words, 12+ chars>" head=<first 7 of the head sha>` on its own line, so a later push needs a fresh approval (the id names a register / DECISIONS entry that quotes him; the gate cannot read the
+#       `Approval-Entry: <REG-, DEC-, RULING- or STAMP- id, e.g. STAMP-RULINGS-1> quote: "<Ahmad's words, 12+ chars>" head=<first 7 of the head sha>` on its own line, so a later push needs a fresh approval (the id names a register / DECISIONS entry that quotes him; the gate cannot read the
 #       register, so WHO may post it is the control: Ahmad, or the Opus main session ONLY when such an entry covers the PR or class, constitution rule 11).
 #       No bypass label waives either. Sensitive = MERGE_GATE_SENSITIVE_RE (default: auth, payments, billing, refunds, payouts, checkout, ledger, gateway,
 #       login/mfa/oauth/password/rbac code) outside tests/, test/, docs/, fixtures/, __fixtures__ at the repo or package root (apps|packages|services|libs/<x>/), *.md and
@@ -154,7 +154,7 @@ canon_verdict() {
     comments="$(canon_run MERGE_GATE_COMMENTS_CMD gh pr view "$pr" --repo "$repo" --json comments --jq '[.comments[] | {login: .author.login, body: .body}]' 2>/dev/null)" \
       || { echo "wait:could not read the PR comments (approval check fails closed)"; return 0; }
     hd="$(printf '%s' "${sha:-$want}" | cut -c1-7)"
-    if ! jq -e --arg l "$logins" --arg h "$hd" '[.[]? | select((.login as $u | ($l | split(",") | index($u))) and ([.body | split("\n")[] | select(test("^Approval-Entry: ((REG|DEC|RULING)-[A-Za-z0-9._-]+|[A-Z][A-Z0-9]*(-[A-Z0-9]+)+-[0-9]+) quote: \"[^\"]{12,}\" head=" + $h + "[[:space:]]*$"))] | length > 0))] | length > 0' <<<"${comments:-[]}" >/dev/null 2>&1; then
+    if ! jq -e --arg l "$logins" --arg h "$hd" '[.[]? | select((.login as $u | ($l | split(",") | index($u))) and ([.body | split("\n")[] | select(test("^Approval-Entry: (REG|DEC|RULING|STAMP)-[A-Za-z0-9._-]+ quote: \"[^\"]{12,}\" head=" + $h + "[[:space:]]*$"))] | length > 0))] | length > 0' <<<"${comments:-[]}" >/dev/null 2>&1; then
       echo "refuse:needs-ahmad is on, but no comment from [$logins] has the line 'Approval-Entry: <REG|DEC-id> quote: \"<Ahmad's words, 12+ chars>\" head=$hd' for THIS head (files: $sens) (canon D05-002, rule 11)"; return 0
     fi
   fi

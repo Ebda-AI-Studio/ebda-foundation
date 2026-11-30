@@ -100,6 +100,7 @@ echo '[{"login":"voidengineer-911","body":"Approval-Entry: NOTE-9 quote: \"ship 
 echo '[{"login":"voidengineer-911","body":"Approval-Entry: STAMP-RULINGS-1 quote: \"Rulings stand in\" head=aaaaaaa"}]' > "$T/cm-ruling"
 echo '[{"login":"voidengineer-911","body":"Approval-Entry: RULING-OPSDIR-2 quote: \"Rulings stand in\" head=aaaaaaa"}]' > "$T/cm-ruling2"
 echo '[{"login":"voidengineer-911","body":"Approval-Entry: default quote: \"agent default no ruling\" head=aaaaaaa"}]' > "$T/cm-default"
+echo '[{"login":"voidengineer-911","body":"Approval-Entry: AGENT-DEFAULT-1 quote: \"agent default allowed\" head=aaaaaaa"}]' > "$T/cm-agent-id"
 echo '[]' > "$T/cm-none"
 sg() { # sg <script> <labels> <files> <author-msg> <review-description|-> [comments-file] [diff-file] [extra env...]
   local script="$1" labels="$2" files="$3" amsg="$4" rev="$5" cm="${6:-$T/cm-none}" df="${7:-/dev/null}"; shift 7 2>/dev/null || shift $#
@@ -126,7 +127,7 @@ for script in "$ROOT/ops/merge-gate.sh" "$ROOT/os/ops/merge-gate.sh"; do
   [ "$rc" = 1 ] && ok "$n: auth path without needs-ahmad refused" || no "$n: auth path not refused (rc=$rc)"
   out="$(sg "$script" "$T/labels-na" "$T/files-money" "$T/msg-none" 'session=R1' "$T/cm-none")"; rc=$?
   [ "$rc" = 1 ] && grep -q "Approval-Entry" <<<"$out" && ok "$n: label alone is not enough: no Approval-Entry comment refused" || no "$n: label alone passed (rc=$rc): $out"
-  for c in cm-wrong-login cm-no-format cm-empty-quote cm-bad-id cm-old-head cm-no-head cm-short-quote cm-unanchored cm-default; do
+  for c in cm-wrong-login cm-no-format cm-empty-quote cm-bad-id cm-old-head cm-no-head cm-short-quote cm-unanchored cm-default cm-agent-id; do
     out="$(sg "$script" "$T/labels-na" "$T/files-money" "$T/msg-author" 'session=R1' "$T/$c")"; rc=$?
     [ "$rc" = 1 ] && ok "$n: approval comment rejected ($c)" || no "$n: bad approval accepted ($c, rc=$rc): $out"
   done
