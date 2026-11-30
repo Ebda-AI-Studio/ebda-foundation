@@ -44,13 +44,13 @@ export function parseZones(json) {
 
 /** list zones via the Cloudflare API with a read-only token; `fetchImpl` is injectable for tests */
 export async function fetchZones(token, fetchImpl = fetch, base = 'https://api.cloudflare.com/client/v4') {
-  const names = [];
+  const names = []; // the zone OBJECTS: parseZones must see `status` (a pending or moved zone is not owned)
   for (let page = 1; page <= 50; page++) {
     const r = await fetchImpl(`${base}/zones?per_page=50&page=${page}`, { headers: { Authorization: `Bearer ${token}` } });
     if (!r.ok) throw new Error(`Cloudflare /zones answered HTTP ${r.status}`);
     const j = await r.json();
     if (j.success === false) throw new Error(`Cloudflare /zones: ${(j.errors ?? []).map((e) => e.message).join('; ') || 'success=false'}`);
-    for (const z of j.result ?? []) names.push(z.name);
+    for (const z of j.result ?? []) names.push(z);
     const total = j.result_info?.total_pages ?? 1;
     if (page >= total) break;
   }

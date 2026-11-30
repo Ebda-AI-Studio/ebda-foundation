@@ -72,7 +72,8 @@ describe('visual-gate (canon M06)', () => {
   it('the workflow runs the gate, lists renames (previous_filename) and re-runs on edited', () => {
     const wf = readFileSync('.github/workflows/pr-quality.yml', 'utf8');
     expect(wf).toMatch(/visual-gate\.mjs/);
-    expect(wf).toMatch(/previous_filename/);
+    // the jq expression itself, not a comment: it must emit .filename AND .previous_filename for every file
+    expect(wf).toMatch(/--jq '\.\[\] \| \.filename, \(\.previous_filename \/\/ empty\)'/);
     // the product trigger is documented in the workflow header and the README; both must name `edited` or a body fix never re-runs the check
     expect(wf).toMatch(/types \[opened, synchronize, reopened, edited, ready_for_review\]/);
     expect(readFileSync('ci/pr-quality/README.md', 'utf8')).toMatch(/types `\[opened, synchronize, reopened, edited, ready_for_review\]`/);
