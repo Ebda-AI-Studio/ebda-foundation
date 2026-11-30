@@ -37,4 +37,26 @@ inv '{"name":"PAY","category":"payment","created":"2025-01-01"}'
 ok "8 --notify sends one Telegram a day and never contains a value" "$(notifies).$(grep -c 'PAY' "$NOTIFY_LOG")" "1.1"
 ok "8b wiring: a daily plist + the Mac-local list install it" "$(grep -c 'key-age-alarm.sh' "$OPS_SRC/launchd/com.ebda.os.key-age-alarm.plist")$(grep -c '^key-age-alarm	' "$OPS_SRC/../launchd/mac-local.list")" "11"
 ok "8c the committed example is valid and fake" "$(python3 -c 'import json;d=json.load(open("'"$OPS_SRC"'/../config/secret-inventory/secret-inventory.example.json"));print(all(s["name"].startswith("EXAMPLE_") for s in d["secrets"]))')" "True"
+# review HOLD fixes: never claim "all within rotation age" having checked nothing
+inv ''; out="$(run)"; rc=$?; ok "9 an empty secrets list is loud, never 'all within rotation age'" "$rc.$(printf '%s' "$out" | grep -c 'has no secrets').$(printf '%s' "$out" | grep -c 'inside its rotation age')" "1.1.0"
+echo '{"secrets":["STRING_ENTRY",42]}' > "$KEY_INVENTORY"; out="$(run)"; rc=$?
+ok "9b non-object inventory entries are loud (one finding each) and not 'all within rotation age'" "$rc.$(printf '%s' "$out" | grep -c 'is not an object').$(printf '%s' "$out" | grep -c 'inside its rotation age')" "1.2.0"
+inv '{"name":"KNOWN","category":"other","created":"2026-11-01"}'
+printf '#!/usr/bin/env bash\nexit 1\n' > "$T/bin/wrangler"; chmod +x "$T/bin/wrangler"
+out="$(KEY_AGE_WRANGLER_DIRS="$T/worker" bash "$S" 2>&1)"; rc=$?
+ok "9c a failing 'wrangler secret list' is a finding (exit 1), not silence" "$rc.$(printf '%s' "$out" | grep -c 'NOT checked').$(printf '%s' "$out" | grep -c 'inside its rotation age')" "1.1.0"
+printf '#!/usr/bin/env bash\necho "not json"\n' > "$T/bin/wrangler"
+out="$(KEY_AGE_WRANGLER_DIRS="$T/worker" bash "$S" 2>&1)"; ok "9d unparseable wrangler output is a finding too" "$?.$(printf '%s' "$out" | grep -c 'NOT checked')" "1.1"
+rm -f "$T/bin/wrangler"; out="$(KEY_AGE_WRANGLER_DIRS="$T/worker" KEY_AGE_WRANGLER_BIN=no-such-wrangler-xyz bash "$S" 2>&1)"
+ok "9e KEY_AGE_WRANGLER_DIRS set but wrangler missing is a finding" "$?.$(printf '%s' "$out" | grep -c 'wrangler is not installed')" "1.1"
+
+inv '{"name":"FUT","category":"other","created":"2027-01-01"}'
+out="$(run)"; ok "10 a future-dated created alarms (no negative age passes silently)" "$?.$(printf '%s' "$out" | grep -c 'in the future')" "1.1"
+inv '{"name":"FUT2","category":"payment","created":"2025-01-01","rotated":"2026-12-25"}'
+out="$(run)"; ok "10b a future-dated rotated alarms too" "$?.$(printf '%s' "$out" | grep -c 'in the future')" "1.1"
+inv '{"name":"PAY","category":"  Payment ","created":"2026-06-03"}'
+out="$(run)"; ok "11 category is trimmed and lower-cased (' Payment ' gets the 180-day rule)" "$?.$(printf '%s' "$out" | grep -c 'rotate at 180')" "1.1"
+inv '{"name":"TYPO","category":"payments","created":"2026-11-01"}'
+out="$(run)"; ok "11b an unknown category is flagged, not silently 365 days" "$?.$(printf '%s' "$out" | grep -c "unknown category 'payments'")" "1.1"
+ok "12 the daily plist passes --notify" "$(grep -c -- '--notify' "$OPS_SRC/launchd/com.ebda.os.key-age-alarm.plist")" "1"
 finish

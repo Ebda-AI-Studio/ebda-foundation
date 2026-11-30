@@ -15,6 +15,7 @@
 	<array>
 		<string>/bin/bash</string>
 		<string>__HOME__/.claude/scripts/key-age-alarm.sh</string>
+		<string>--notify</string>
 	</array>
 	<key>RunAtLoad</key>
 	<true/>

@@ -3,6 +3,7 @@
 # Source: GET repos/{owner}/{repo}/rulesets/rule-suites?rule_suite_result=bypass (works on the Free org: no audit-log plan needed).
 # Repos: ADMIN_BYPASS_REPOS (space separated owner/name), else every repo of ADMIN_BYPASS_ORG (default: the org of OS_REPO_SLUG).
 # State: $OS_STATE_DIR/admin-bypass/seen (rule-suite ids already handled) and log.tsv (append-only ledger of every bypass seen).
+# An id is recorded (seen + ledger) only AFTER notify.sh succeeded; a failed alert is retried on the next run.
 # First run (no state yet) records the existing week WITHOUT alerting so old merges do not page; ADMIN_BYPASS_ALERT_FIRST=1 alerts them.
 # Exit 0 clean/handled, 1 when the API could not be read for any repo (one "blind" alert per day).
 # shellcheck source=lib/os-config.sh
@@ -23,7 +24,7 @@ else repos="$(gh repo list "$ORG" --limit 200 --json nameWithOwner -q '.[].nameW
 blind=0
 if [ -z "$repos" ]; then echo "admin-bypass-watch: no repos listed for $ORG (gh unauthenticated or offline)" >&2; blind=1; fi
 
-new_lines=""; errs=0
+new_lines=""; errs=0; pend_ids=""; pend_ledger=""
 for r in $repos; do
   json="$(gh api "repos/$r/rulesets/rule-suites?rule_suite_result=bypass&time_period=week&per_page=100" 2>/dev/null)" || { errs=$((errs+1)); echo "admin-bypass-watch: cannot read rule-suites for $r" >&2; continue; }
   rows="$(printf '%s' "$json" | python3 -c '
@@ -34,25 +35,29 @@ for s in json.load(sys.stdin):
   while IFS=$'\t' read -r id at actor ref sha; do
     [ -n "$id" ] || continue
     [ -f "$SEEN" ] && grep -qxF "$r#$id" "$SEEN" && continue
-    echo "$r#$id" >> "$SEEN"; printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$r" "$id" "$at" "$actor" "$ref" "$sha" >> "$LEDGER"
+    # NOT recorded yet: an id is marked SEEN only after the alert was delivered (a failed notify must be retried next run)
+    pend_ids="$pend_ids$r#$id"$'\n'; pend_ledger="$pend_ledger$(printf '%s\t%s\t%s\t%s\t%s\t%s' "$r" "$id" "$at" "$actor" "$ref" "$sha")"$'\n'
     new_lines="$new_lines$r: $actor bypassed on ${ref#refs/heads/} ($sha) at $at"$'\n'
   done <<< "$rows"
 done
 [ "$errs" = 0 ] && [ "$blind" = 0 ] && touch "$SEEN"
 
-rc=0
+rc=0; commit=0
 if [ -n "$new_lines" ]; then
   count="$(printf '%s' "$new_lines" | grep -c .)"
   if [ "$first" = 1 ] && [ "${ADMIN_BYPASS_ALERT_FIRST:-0}" != 1 ]; then
     echo "admin-bypass-watch: first run, recorded $count existing bypass(es) without alerting"
+    commit=1
   else
     echo "admin-bypass-watch: $count new bypass(es)"; printf '%s' "$new_lines"
-    "$HERE/notify.sh" "Admin bypass used ($count)" "$new_lines" "Canon D07-002: confirm each was an emergency. Ledger: $LEDGER" || rc=1
+    if "$HERE/notify.sh" "Admin bypass used ($count)" "$new_lines" "Canon D07-002: confirm each was an emergency. Ledger: $LEDGER"; then commit=1
+    else rc=1; echo "admin-bypass-watch: notify failed; the $count bypass(es) stay unseen and are retried next run" >&2; fi
     command -v emit_event >/dev/null 2>&1 && emit_event "admin-bypass" "high" "$count ruleset bypass(es) in $ORG"
   fi
 else
   echo "admin-bypass-watch: no new bypass"
 fi
+if [ "$commit" = 1 ]; then printf '%s' "$pend_ids" >> "$SEEN"; printf '%s' "$pend_ledger" >> "$LEDGER"; fi
 if [ "$blind" = 1 ] || [ "$errs" -gt 0 ]; then
   rc=1; stamp="$STATE/blind-$(date +%Y-%m-%d)"
   if [ ! -f "$stamp" ]; then

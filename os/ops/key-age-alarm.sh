@@ -4,7 +4,7 @@
 # Format and a fake example: os/config/secret-inventory/ (README.md + secret-inventory.example.json).
 # Age = days since max(created, rotated). Optional: KEY_AGE_WRANGLER_DIRS="dir dir" runs `wrangler secret list --format json` (NAMES only) in each
 # dir and reports a Worker secret that has no inventory entry. KEY_AGE_NOW=YYYY-MM-DD pins "today" (tests).
-# Usage: key-age-alarm.sh [--notify]   exit 1 when anything is overdue / missing / unreadable; --notify sends ONE Telegram per day per distinct finding set.
+# Usage: key-age-alarm.sh [--notify]   exit 1 when anything is overdue / missing / unreadable / unchecked (empty or non-object inventory, future date, unknown category, wrangler failure); --notify sends ONE Telegram per day per distinct finding set.
 # shellcheck source=lib/os-config.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/os-config.sh" 2>/dev/null || . "$HOME/.claude/scripts/lib/os-config.sh" 2>/dev/null || true
 command -v os_config_load >/dev/null 2>&1 && os_config_load
@@ -31,19 +31,31 @@ try:
     assert isinstance(items, list)
 except Exception as e:
     print("ERR\tinventory unreadable or not {\"secrets\":[...]}: %s" % e); sys.exit(0)
+if not items:
+    print("ERR\tinventory has no secrets: an empty list checks nothing"); sys.exit(0)
 now = os.environ.get("KEY_AGE_NOW")
 today = datetime.date.fromisoformat(now) if now else datetime.date.today()
 short = {"payment", "whatsapp", "signing"}
-for s in items:
+known = short | {"other"}
+for i, s in enumerate(items):
+    if not isinstance(s, dict):
+        print("ERR\tinventory entry %d is not an object: %r" % (i, str(s)[:40])); continue
     name = s.get("name", "?")
     try:
-        d = max(datetime.date.fromisoformat(x) for x in (s.get("created"), s.get("rotated")) if x)
+        ds = [datetime.date.fromisoformat(x) for x in (s.get("created"), s.get("rotated")) if x]
+        d = max(ds)
     except Exception:
         print("ERR\t%s: created/rotated missing or not YYYY-MM-DD" % name); continue
-    cat = str(s.get("category", "")).lower()
-    limit = 180 if cat in short else 365
+    cat = str(s.get("category", "")).strip().lower()
     age = (today - d).days
     print("NAME\t%s" % name)
+    if age < 0:
+        print("ERR\t%s: created/rotated is %d day(s) in the future (%s): the age cannot be trusted" % (name, -age, d)); continue
+    if cat and cat not in known:
+        print("ERR\t%s: unknown category %r (use payment, whatsapp, signing or other); judged at the 180-day rule until fixed" % (name, cat))
+        limit = 180
+    else:
+        limit = 180 if cat in short else 365
     if age > limit:
         print("OLD\t%s (%s): %d days old, rotate at %d" % (name, cat or "other", age, limit))
 PY
@@ -53,14 +65,24 @@ PY
   [ -n "$findings" ] && findings="$findings"$'\n'
 fi
 
-if [ -n "${KEY_AGE_WRANGLER_DIRS:-}" ] && command -v wrangler >/dev/null 2>&1; then
-  for d in $KEY_AGE_WRANGLER_DIRS; do
-    listed="$(cd "$d" 2>/dev/null && wrangler secret list --format json 2>/dev/null | python3 -c 'import json,sys
+if [ -n "${KEY_AGE_WRANGLER_DIRS:-}" ]; then
+  WRANGLER="${KEY_AGE_WRANGLER_BIN:-wrangler}"   # override only for tests
+  if ! command -v "$WRANGLER" >/dev/null 2>&1; then
+    findings="${findings}KEY_AGE_WRANGLER_DIRS is set but wrangler is not installed: Worker secrets were NOT checked"$'\n'
+  else
+    for d in $KEY_AGE_WRANGLER_DIRS; do
+      raw="$(cd "$d" 2>/dev/null && "$WRANGLER" secret list --format json 2>/dev/null)" || raw=""
+      listed="$(printf '%s' "$raw" | python3 -c 'import json,sys
 for s in json.load(sys.stdin): print(s["name"])' 2>/dev/null)" || listed=""
-    for s in $listed; do
-      grep -qxF "$s" <<<"$names" || findings="${findings}Worker secret $s ($(basename "$d")) has no entry in the inventory"$'\n'
+      if [ -z "$raw" ] || ! printf '%s' "$raw" | python3 -c 'import json,sys; assert isinstance(json.load(sys.stdin), list)' 2>/dev/null; then
+        findings="${findings}wrangler secret list failed or was unreadable in $d: its Worker secrets were NOT checked"$'\n'
+        continue
+      fi
+      for s in $listed; do
+        grep -qxF "$s" <<<"$names" || findings="${findings}Worker secret $s ($(basename "$d")) has no entry in the inventory"$'\n'
+      done
     done
-  done
+  fi
 fi
 
 if [ -z "$findings" ]; then

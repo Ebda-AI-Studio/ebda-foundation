@@ -39,4 +39,12 @@ unset ADMIN_BYPASS_REPOS; rm -rf "$OS_STATE_DIR/admin-bypass"; : > "$NOTIFY_LOG"
 ADMIN_BYPASS_ALERT_FIRST=1 bash "$S" >/dev/null 2>&1
 ok "6 repos come from the org list; ALERT_FIRST alerts on the first run, one batch naming both repos" "$(notifies).$(grep -c "Org/one: " "$NOTIFY_LOG").$(grep -c "Org/two: " "$NOTIFY_LOG")" "1.1.1"
 ok "6b wiring: a plist runs it and the Mac-local list installs it" "$(grep -c 'admin-bypass-watch.sh' "$OPS_SRC/launchd/com.ebda.os.admin-bypass-watch.plist")$(grep -c '^admin-bypass-watch	' "$OPS_SRC/../launchd/mac-local.list")" "11"
+# review HOLD fix: an id is SEEN only after notify.sh succeeded; a failed alert is retried
+rm -rf "$OS_STATE_DIR/admin-bypass"; export ADMIN_BYPASS_REPOS="Org/one"; suite 31; bash "$S" >/dev/null 2>&1   # first run seeds 31 silently
+suite 32; : > "$NOTIFY_LOG"; NOTIFY_FAIL=1 bash "$S" >/dev/null 2>&1; rc=$?
+ok "7 notify fails: exit 1, the id is NOT marked seen, nothing in the ledger" "$rc.$(grep -c 'Org/one#32' "$OS_STATE_DIR/admin-bypass/seen").$(grep -c '	32	' "$OS_STATE_DIR/admin-bypass/log.tsv")" "1.0.0"
+: > "$NOTIFY_LOG"; bash "$S" >/dev/null 2>&1; rc=$?
+ok "7b the next run retries and alerts once" "$rc.$(notifies)" "0.1"
+ok "7c now it is seen and in the ledger once" "$(grep -c 'Org/one#32' "$OS_STATE_DIR/admin-bypass/seen").$(grep -c '	32	' "$OS_STATE_DIR/admin-bypass/log.tsv")" "1.1"
+bash "$S" >/dev/null 2>&1; ok "7d and never again" "$(notifies)" "1"
 finish
