@@ -68,7 +68,7 @@ No eyebrow / kicker label above a heading. Section numbers (01/02/03) only on th
 never negative or positive letter-spacing on Arabic (guard `arabicSpacingIssues`); numbers use Plex tabular numerals.
 
 ### Colour roles
-Gold is the accent only (CTA, active state, one rule line), never a fill for large areas. At most ONE gold CTA per viewport; silver is the secondary state; everything else is outline. Text is ink on cream, cream on night. Forms: control height 44, radius 12 (`--ebda-control-height`, `--ebda-control-radius`); dense admin tables keep `control-md`.
+Gold is the accent only (CTA, active state, one rule line), never a fill for large areas. At most ONE gold CTA per viewport; silver is the secondary state; everything else is outline. Text is ink on cream, cream on night. Forms: control height 44, radius 12 (`--ebda-control-height`, `--ebda-control-radius`); `control-sm` and `control-md` are 44 px since Decision 40, `control-lg` is 48 px.
 
 ### Product visuals
 Marketing and company pages NEVER use raster screenshots of demo stores (Ahmad, 2026-11-30). Product visuals are built in HTML/CSS and crisp at any DPR: the System journey pattern, product cards built from the template's own tokens, and HTML admin fragments (a real-looking order row, an InstaPay confirmation, a product editor crop) with hairline frames, the surface radius and no device bezels. One hero visual, not a collage.

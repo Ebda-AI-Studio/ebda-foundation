@@ -59,8 +59,8 @@ export const SPACE = [4, 8, 12, 16, 24, 32, 48] as const;
 /** Radii in px: control (buttons, inputs, nav items, tabs), surface (cards, popovers, modals), pill. */
 export const RADIUS = { control: 12, surface: 14, pill: 9999 } as const;
 
-/** Interactive control heights in px. md is 44 on phones. */
-export const CONTROL = { sm: 32, md: 40, mdPhone: 44, lg: 44, height: 44, radius: 12 } as const;
+/** Interactive control heights in px (Decision 40, D12-016: 44 everywhere, lg = 48 on one-handed merchant flows). */
+export const CONTROL = { sm: 44, md: 44, mdPhone: 44, lg: 48, height: 44, radius: 12 } as const;
 export const NAV = {
   sidebar: 44,
   tab: 40,

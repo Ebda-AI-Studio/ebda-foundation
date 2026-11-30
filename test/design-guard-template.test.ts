@@ -18,8 +18,10 @@ function run(variant: 'clean' | 'dirty'): { status: number | null; out: string }
   const tpl = readFileSync(join(ROOT, 'design/design-guard.test.template.ts'), 'utf8').replaceAll('<vendored-path>', join(ROOT, 'packages/foundation/src'));
   writeFileSync(join(d, 'tests/design-guard.test.ts'), tpl);
   symlinkSync(join(ROOT, 'node_modules'), join(d, 'node_modules'));
-  const r = spawnSync(process.execPath, [join(ROOT, 'node_modules/vitest/vitest.mjs'), 'run', '--root', d], { cwd: d, encoding: 'utf8' });
-  return { status: r.status, out: r.stdout + r.stderr };
+  const r = spawnSync(process.execPath, [join(ROOT, 'node_modules/vitest/vitest.mjs'), 'run', '--root', d], { cwd: d, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1', FORCE_COLOR: '0' } });
+  // strip ANSI colour codes: CI sets FORCE_COLOR and vitest then colours the summary line
+  // eslint-disable-next-line no-control-regex
+  return { status: r.status, out: (r.stdout + r.stderr).split('\u001b[').map((p, i) => (i === 0 ? p : p.slice(p.indexOf('m') + 1))).join('') };
 }
 
 afterAll(() => { for (const d of made) rmSync(d, { recursive: true, force: true }); });

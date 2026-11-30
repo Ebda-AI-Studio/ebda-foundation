@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { BRAND_ASSET_SHA256 } from './brand-assets';
-import { COOKIE_BAR, isOrange } from './tokens';
+import { CONTROL, COOKIE_BAR, isOrange } from './tokens';
 
 /**
  * Design language v2.1 guards (docs: design/DESIGN.md "Banned" + "Guards"). Pure functions over source text; a product's unit test walks its CSS / TS / HTML
@@ -181,115 +181,370 @@ export function cookieBarIssues(box: { top: number; bottom: number; left: number
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------
 // Decision 40 / D12-016: tap targets >= 44 px everywhere, >= 48 px on one-handed merchant flows. D12-002: one type family (the Plex pair), no orange.
+// Everything below is a LINEAR scan (indexOf / char loops, no nested quantifiers): CodeQL js/polynomial-redos and js/redos clean, bounded by MAX_TAG.
 
 export const TARGET_MIN_PX = 44;
 export const TARGET_MERCHANT_MIN_PX = 48;
+const MAX_TAG = 4000;
 
-const INTERACTIVE_SEL = /(?:^|[\s,>+~])(?:button|a|input|select|summary)(?![\w-])|\[role\s*=\s*["']?(?:button|link|tab|menuitem|switch|checkbox|radio)|[.#][\w-]*(?:btn|button)[\w-]*/i;
-const INTERACTIVE_TAG = /^(?:button|a|input|select|summary)$/i;
-const MERCHANT_MARK = /merchant-flow/;
+const isDigit = (c: string | undefined) => c !== undefined && c >= '0' && c <= '9';
+const isWord = (c: string | undefined) => c !== undefined && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || isDigit(c) || c === '_' || c === '-');
+/** Remove a trailing `!important` (linear; no regex over untrusted whitespace). */
+const noImportant = (v: string): string => { const t = v.trimEnd(); return t.endsWith('!important') ? t.slice(0, -10).trimEnd() : t; };
+const isSpace = (c: string | undefined) => c === ' ' || c === '\n' || c === '\t' || c === '\r' || c === '\f';
 
-/** px value of a CSS length (px, or rem/em at 16px); undefined for var()/%/auto/calc. */
-function px(v: string): number | undefined {
-  const m = /^(-?\d*\.?\d+)(px|rem|em)?$/.exec(v.trim());
-  if (!m) return undefined;
-  const n = Number(m[1]);
-  return m[2] === 'rem' || m[2] === 'em' ? n * 16 : n;
+/** Number with optional unit at the start of `v` (whole string must be consumed); undefined otherwise. */
+function parseNum(v: string): { n: number; unit: string } | undefined {
+  let i = 0;
+  if (v[i] === '-') i++;
+  const start = i;
+  while (isDigit(v[i])) i++;
+  if (v[i] === '.') { i++; while (isDigit(v[i])) i++; }
+  if (i === start || (i === start + 1 && v[start] === '.')) return undefined;
+  const unit = v.slice(i);
+  for (const ch of unit) if (!((ch >= 'a' && ch <= 'z') || ch === '%')) return undefined;
+  return { n: Number(v.slice(0, i)), unit };
 }
 
-/** Tailwind spacing class value in px: `h-11` = 44, `h-[40px]` = 40; undefined if not a plain size. */
-function twPx(v: string): number | undefined {
-  const arb = /^\[(.+)\]$/.exec(v);
-  if (arb) return px(arb[1]!);
-  return /^\d*\.?\d+$/.test(v) ? Number(v) * 4 : undefined;
+/** px value of a CSS length (px, or rem/em at 16px); undefined for %/auto/calc/other units. */
+function px(v: string): number | undefined {
+  const p = parseNum(v.trim());
+  if (!p) return undefined;
+  if (p.unit === '' && p.n !== 0) return undefined; // unitless non-zero is not a CSS length
+  if (p.unit === '' || p.unit === 'px') return p.n;
+  return p.unit === 'rem' || p.unit === 'em' ? p.n * 16 : undefined;
+}
+
+/** CSS custom properties the guard knows without reading the source: the foundation control tokens. Values are px. */
+export const KNOWN_VARS: Readonly<Record<string, number>> = {
+  '--ebda-control-sm': CONTROL.sm, '--ebda-control-md': CONTROL.md, '--ebda-control-lg': CONTROL.lg, '--ebda-control-height': CONTROL.height,
+};
+
+/** `--name: value` declarations of a source (a consumer's own tokens resolve through these). */
+function declaredVars(src: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  let pos = 0;
+  for (;;) {
+    const at = src.indexOf('--', pos);
+    if (at < 0) break;
+    pos = at + 2;
+    if (at > 0 && isWord(src[at - 1])) continue;
+    let j = at + 2;
+    while (isWord(src[j])) j++;
+    let k = j;
+    while (isSpace(src[k])) k++;
+    if (src[k] !== ':') continue;
+    const end = Math.min(...[src.indexOf(';', k), src.indexOf('}', k), src.indexOf('\n', k)].filter((x) => x >= 0), src.length);
+    out[src.slice(at, j)] = src.slice(k + 1, end).trim();
+  }
+  return out;
+}
+
+type Len = number | 'unresolved' | undefined;
+/** Resolve a CSS length: px/rem, or var(--x[, fallback]) through KNOWN_VARS and the source's own declarations. An unknown var is 'unresolved' (a var() is never trusted). */
+function resolveLen(raw: string, vars: Record<string, string>, depth = 0): Len {
+  const v = noImportant(raw.trim());
+  if (v.startsWith('var(') && v.endsWith(')')) {
+    if (depth > 5) return 'unresolved';
+    const inner = v.slice(4, -1);
+    const comma = inner.indexOf(',');
+    const name = (comma < 0 ? inner : inner.slice(0, comma)).trim();
+    const known = KNOWN_VARS[name];
+    if (known !== undefined) return known;
+    if (vars[name] !== undefined) return resolveLen(vars[name]!, vars, depth + 1);
+    if (comma >= 0) return resolveLen(inner.slice(comma + 1), vars, depth + 1);
+    return 'unresolved';
+  }
+  return px(v);
+}
+
+/** `a:b;c:d` declarations -> [lowercase name, value] (linear). */
+function decls(body: string): Array<[string, string]> {
+  const out: Array<[string, string]> = [];
+  for (const part of body.split(';')) {
+    const c = part.indexOf(':');
+    if (c > 0) out.push([part.slice(0, c).trim().toLowerCase(), part.slice(c + 1).trim()]);
+  }
+  return out;
+}
+
+const SIZE_PROPS: ReadonlyArray<{ axis: 'h' | 'w'; fixed: readonly string[]; min: readonly string[] }> = [
+  { axis: 'h', fixed: ['height', 'block-size', 'height'], min: ['min-height', 'min-block-size'] },
+  { axis: 'w', fixed: ['width', 'inline-size'], min: ['min-width', 'min-inline-size'] },
+];
+const CAMEL: Record<string, string> = { height: 'height', blockSize: 'block-size', minHeight: 'min-height', minBlockSize: 'min-block-size', width: 'width', inlineSize: 'inline-size', minWidth: 'min-width', minInlineSize: 'min-inline-size' };
+
+/** Effective px of an axis from declarations: max(fixed, min). 'unresolved' if any relevant value is an unknown var. */
+function axisSize(d: Array<[string, string]>, axis: (typeof SIZE_PROPS)[number], vars: Record<string, string>): number | 'unresolved' | undefined {
+  let eff: number | undefined;
+  for (const [name, value] of d) {
+    if (!axis.fixed.includes(name) && !axis.min.includes(name)) continue;
+    const r = resolveLen(value, vars);
+    if (r === 'unresolved') return 'unresolved';
+    if (r !== undefined) eff = Math.max(eff ?? 0, r);
+  }
+  return eff;
+}
+
+const INTERACTIVE_TAG = new Set(['button', 'a', 'input', 'select', 'summary']);
+const MERCHANT_MARK = 'merchant-flow';
+
+/** Interactive CSS selector: button/a/input/select/summary as a whole word, role=button-ish, or a class/id containing btn/button. */
+function interactiveSelector(sel: string): boolean {
+  const s = sel.toLowerCase();
+  if (/\[role\s*=\s*["']?(?:button|link|tab|menuitem|switch|checkbox|radio)/.test(s)) return true;
+  for (const part of s.split(/[\s,>+~]+/)) {
+    const bare = part.split(/[.#:[]/, 1)[0]!;
+    if (INTERACTIVE_TAG.has(bare)) return true;
+    for (const seg of part.split(/(?=[.#])/)) if ((seg[0] === '.' || seg[0] === '#') && (seg.includes('btn') || seg.includes('button'))) return true;
+  }
+  return false;
+}
+
+interface Tag { index: number; name: string; attrs: Array<[string, string]> }
+
+/** Linear JSX/HTML opening-tag scanner: honours quotes and balanced `{...}` (with strings inside), gives up on a tag longer than MAX_TAG. */
+function* tags(src: string): Generator<Tag> {
+  let pos = 0;
+  for (;;) {
+    const lt = src.indexOf('<', pos);
+    if (lt < 0) return;
+    pos = lt + 1;
+    let i = lt + 1;
+    while (isWord(src[i])) i++;
+    const name = src.slice(lt + 1, i).toLowerCase();
+    if (!name || !isSpace(src[i])) continue;
+    let depth = 0, quote = '';
+    const limit = Math.min(src.length, lt + MAX_TAG);
+    let end = -1;
+    for (let j = i; j < limit; j++) {
+      const c = src[j]!;
+      if (quote) { if (c === '\\' && depth > 0) j++; else if (c === quote) quote = ''; continue; }
+      if (c === '"' || c === "'" || (c === '`' && depth > 0)) { quote = c; continue; }
+      if (c === '{') depth++;
+      else if (c === '}') depth = Math.max(0, depth - 1);
+      else if (c === '>' && depth === 0) { end = j; break; }
+      else if (c === '<' && depth === 0) break;
+    }
+    if (end < 0) continue;
+    yield { index: lt, name, attrs: readAttrs(src.slice(i, end)) };
+    pos = end + 1;
+  }
+}
+
+function readAttrs(t: string): Array<[string, string]> {
+  const out: Array<[string, string]> = [];
+  let i = 0;
+  while (i < t.length) {
+    while (i < t.length && (isSpace(t[i]) || t[i] === '/')) i++;
+    const s = i;
+    while (i < t.length && !isSpace(t[i]) && t[i] !== '=' && t[i] !== '/') i++;
+    const name = t.slice(s, i);
+    if (!name) { i++; continue; }
+    while (isSpace(t[i])) i++;
+    if (t[i] !== '=') { out.push([name, '']); continue; }
+    i++;
+    while (isSpace(t[i])) i++;
+    let v = '';
+    if (t[i] === '"' || t[i] === "'") { const q = t[i]!; const e = t.indexOf(q, i + 1); v = t.slice(i + 1, e < 0 ? t.length : e); i = e < 0 ? t.length : e + 1; }
+    else if (t[i] === '{') {
+      let depth = 0, quote = '';
+      const s2 = i;
+      for (; i < t.length; i++) {
+        const c = t[i]!;
+        if (quote) { if (c === '\\') i++; else if (c === quote) quote = ''; continue; }
+        if (c === '"' || c === "'" || c === '`') quote = c;
+        else if (c === '{') depth++;
+        else if (c === '}' && --depth === 0) { i++; break; }
+      }
+      v = t.slice(s2, i);
+    } else { const s2 = i; while (i < t.length && !isSpace(t[i])) i++; v = t.slice(s2, i); }
+    out.push([name, v]);
+  }
+  return out;
+}
+
+/** String-literal contents inside a JSX expression (`{cn("h-10", x && 'y')}`), or the value itself. */
+function literalWords(v: string): string[] {
+  if (v[0] !== '{') return v.split(/\s+/).filter(Boolean);
+  const out: string[] = [];
+  for (let i = 0; i < v.length; i++) {
+    const q = v[i]!;
+    if (q !== '"' && q !== "'" && q !== '`') continue;
+    const e = v.indexOf(q, i + 1);
+    if (e < 0) break;
+    out.push(...v.slice(i + 1, e).split(/\s+/).filter(Boolean));
+    i = e;
+  }
+  return out;
+}
+
+/** Declarations of an inline style: HTML `style="a:b"` or a JSX object `{{ minHeight: 40, height: '32px' }}` (numbers are px). */
+function inlineStyle(v: string): Array<[string, string]> {
+  if (v[0] !== '{') return decls(v);
+  const out: Array<[string, string]> = [];
+  for (const part of v.replace(/^\{\{?|\}?\}$/g, '').split(',')) {
+    const c = part.indexOf(':');
+    if (c <= 0) continue;
+    const key = CAMEL[part.slice(0, c).trim().replace(/^["']|["']$/g, '')];
+    if (!key) continue;
+    let val = part.slice(c + 1).trim().replace(/^["'`]|["'`]$/g, '');
+    if (parseNum(val) && parseNum(val)!.unit === '') val = `${val}px`;
+    out.push([key, val]);
+  }
+  return out;
+}
+
+/** Tailwind size class -> [axis, kind, px]: `h-11`, `min-w-[44px]`, `size-8`. */
+function twSize(cls: string): { axes: Array<'h' | 'w'>; min: boolean; px: number } | undefined {
+  const c = cls.slice(cls.lastIndexOf(':') + 1);
+  const table: Array<[string, Array<'h' | 'w'>, boolean]> = [['min-h-', ['h'], true], ['min-w-', ['w'], true], ['size-', ['h', 'w'], false], ['h-', ['h'], false], ['w-', ['w'], false]];
+  for (const [prefix, axes, min] of table) {
+    if (!c.startsWith(prefix)) continue;
+    const v = c.slice(prefix.length);
+    if (v.startsWith('[') && v.endsWith(']')) { const p = px(v.slice(1, -1)); return p === undefined ? undefined : { axes, min, px: p }; }
+    const n = parseNum(v);
+    return n && n.unit === '' ? { axes, min, px: n.n * 4 } : undefined;
+  }
+  return undefined;
 }
 
 /**
- * Interactive targets below the floor. Floor = 44 px; 48 px when the element or rule carries the `merchant-flow` marker (a class, a selector, or the whole file via
- * `opts.merchantFlow`). Checks (a) CSS rules on interactive selectors with an explicit height/width (px/rem; var() is trusted), (b) Tailwind `h-/w-/size-/min-h-/min-w-`
- * (and `[Npx]`) on <button>/<a>/<input>/<select>/<summary> or role=button tags. Effective size = max(min-*, fixed). Allow: `design-allow: target-size - <why>`.
+ * Interactive targets below the floor. Floor = 44 px; 48 px when the element or rule carries the `merchant-flow` marker (class, selector, or the whole file via
+ * `opts.merchantFlow`). Checks (a) CSS rules on interactive selectors, (b) inline `style` attributes and JSX style objects, (c) Tailwind `h-/w-/size-/min-*` (and `[Npx]`)
+ * on <button>/<a>/<input>/<select>/<summary>/role=button tags. Effective size = max(min-*, fixed). `var(--ebda-control-*)` resolves to its TOKEN value, a var declared in
+ * the same source resolves through it, an unknown var is itself an issue (never trusted). Allow: `design-allow: target-size - <why>`.
  */
-export function targetSizeIssues(src: string, opts: { merchantFlow?: boolean } = {}): Issue[] {
+export function targetSizeIssues(src: string, opts: { merchantFlow?: boolean; vars?: Record<string, string> } = {}): Issue[] {
   const out: Issue[] = [];
   const lines = src.split('\n');
-  const lineOf = (index: number) => src.slice(0, index).split('\n').length;
+  const vars = { ...declaredVars(src), ...opts.vars };
+  const lineOf = (index: number) => {
+    let n = 1;
+    for (let i = src.indexOf('\n'); i >= 0 && i < index; i = src.indexOf('\n', i + 1)) n++;
+    return n;
+  };
   const floorFor = (marked: boolean) => (opts.merchantFlow || marked ? TARGET_MERCHANT_MIN_PX : TARGET_MIN_PX);
   const push = (index: number, text: string) => {
     const line = lineOf(index);
     if (!allowed(lines, line - 1, 'target-size')) out.push({ rule: 'target-size', line, text: text.slice(0, 140) });
   };
+  const judge = (index: number, what: string, d: Array<[string, string]>, floor: number) => {
+    for (const axis of SIZE_PROPS) {
+      const eff = axisSize(d, axis, vars);
+      if (eff === undefined) continue;
+      if (eff === 'unresolved') { push(index, `${what}: unresolved var() in a ${axis.axis === 'h' ? 'height' : 'width'}: declare it in the source or pass opts.vars`); return; }
+      if (eff < floor) { push(index, `${what}: ${axis.axis === 'h' ? 'height' : 'width'} ${eff}px < ${floor}px`); return; }
+    }
+  };
 
   for (const b of cssBlocks(src)) {
-    if (!INTERACTIVE_SEL.test(b.selector)) continue;
-    const floor = floorFor(MERCHANT_MARK.test(b.selector) || MERCHANT_MARK.test(lines[lineOf(b.index) - 2] ?? ''));
-    for (const axis of [['height', 'block-size'], ['width', 'inline-size']] as const) {
-      const val = (names: readonly string[], prefix: string) => {
-        for (const n of names) {
-          const m = new RegExp(`(?:^|[;{\\s])${prefix}${n}\\s*:\\s*([^;}]+)`).exec(b.body);
-          if (m) return px(m[1]!);
-        }
-        return undefined;
-      };
-      const fixed = val(axis, '');
-      const min = val(axis, 'min-');
-      if (fixed === undefined && min === undefined) continue;
-      const eff = Math.max(fixed ?? 0, min ?? 0);
-      if (eff < floor) push(b.index + b.selector.length, `${b.selector.trim()} { ${axis[0]} ${eff}px } < ${floor}px`);
-    }
+    if (!interactiveSelector(b.selector)) continue;
+    const prevLine = lines[lineOf(b.index) - 2] ?? '';
+    judge(b.index + b.selector.length, b.selector.trim(), decls(b.body), floorFor(b.selector.includes(MERCHANT_MARK) || prevLine.includes(MERCHANT_MARK)));
   }
 
-  for (const m of src.matchAll(/<(\w+)\b((?:[^<>"'`]|"[^"]*"|'[^']*'|`[^`]*`|\{[^{}]*\})*)>/g)) {
-    const tag = m[1]!, attrs = m[2]!;
-    if (!INTERACTIVE_TAG.test(tag) && !/role\s*=\s*["']button["']/.test(attrs)) continue;
-    if (/type\s*=\s*["'](?:hidden|checkbox|radio)["']/.test(attrs) && tag === 'input') continue;
-    const cls = /(?:className|class)\s*=\s*(?:"([^"]*)"|'([^']*)'|\{`([^`]*)`\})/.exec(attrs);
-    if (!cls) continue;
-    const classes = (cls[1] ?? cls[2] ?? cls[3] ?? '').split(/\s+/).map((c) => c.replace(/^(?:[\w-]+:)+/, ''));
-    const floor = floorFor(MERCHANT_MARK.test(attrs));
-    for (const [fixedP, minP] of [['h', 'min-h'], ['w', 'min-w']] as const) {
-      let fixed: number | undefined, min: number | undefined;
-      for (const c of classes) {
-        const mm = /^(h|w|size|min-h|min-w)-(.+)$/.exec(c);
-        if (!mm) continue;
-        const v = twPx(mm[2]!);
-        if (v === undefined) continue;
-        if (mm[1] === fixedP || mm[1] === 'size') fixed = Math.max(fixed ?? 0, v);
-        else if (mm[1] === minP) min = Math.max(min ?? 0, v);
-      }
-      if (fixed === undefined && min === undefined) continue;
-      const eff = Math.max(fixed ?? 0, min ?? 0);
-      if (eff < floor) { push(m.index!, `<${tag}> ${fixedP === 'h' ? 'height' : 'width'} ${eff}px < ${floor}px`); break; }
+  for (const t of tags(src)) {
+    const attr = (n: string) => t.attrs.find(([k]) => k === n)?.[1];
+    const role = attr('role');
+    if (!INTERACTIVE_TAG.has(t.name) && !(role !== undefined && role.replace(/["'{}`\s]/g, '') === 'button')) continue;
+    const type = (attr('type') ?? '').replace(/["'{}`\s]/g, '');
+    if (t.name === 'input' && (type === 'hidden' || type === 'checkbox' || type === 'radio')) continue;
+    const classes = literalWords(attr('className') ?? attr('class') ?? '');
+    const floor = floorFor(classes.some((c) => c.includes(MERCHANT_MARK)) || t.attrs.some(([k, v]) => k.includes(MERCHANT_MARK) || v.includes(MERCHANT_MARK)));
+    const d: Array<[string, string]> = [];
+    for (const c of classes) {
+      const sz = twSize(c);
+      if (!sz) continue;
+      for (const ax of sz.axes) d.push([ax === 'h' ? (sz.min ? 'min-height' : 'height') : sz.min ? 'min-width' : 'width', `${sz.px}px`]);
     }
+    const style = attr('style');
+    if (style) d.push(...inlineStyle(style));
+    judge(t.index, `<${t.name}>`, d, floor);
   }
   return out;
 }
 
-/** The Plex pair (FONT.stack) plus generic/system fallbacks. Anything else in a font-family is a second family. */
-export const ALLOWED_FONT_FAMILIES: readonly string[] = ['ibm plex sans arabic', 'ibm plex sans', 'system-ui', '-apple-system', 'blinkmacsystemfont', 'segoe ui', 'sans-serif', 'ui-sans-serif', 'inherit', 'initial', 'unset', 'revert'];
+/** The Plex pair (FONT.stack), generic/system fallbacks, and monospace generics (code blocks). Anything else in a font-family is a second family. */
+export const ALLOWED_FONT_FAMILIES: readonly string[] = ['ibm plex sans arabic', 'ibm plex sans', 'system-ui', '-apple-system', 'blinkmacsystemfont', 'segoe ui', 'sans-serif', 'ui-sans-serif', 'monospace', 'ui-monospace', 'inherit', 'initial', 'unset', 'revert'];
+
+function badFamily(list: string): string | undefined {
+  for (const raw of list.split(',')) {
+    const fam = noImportant(raw.trim()).replace(/^["']|["']$/g, '').trim().toLowerCase();
+    if (!fam || fam.startsWith('var(')) continue;
+    if (!ALLOWED_FONT_FAMILIES.includes(fam)) return raw.trim();
+  }
+  return undefined;
+}
+
+/** Tokens of a `font` shorthand value, whitespace-split outside quotes/parens. */
+function fontTokens(v: string): string[] {
+  const out: string[] = [];
+  let cur = '', q = '', depth = 0;
+  for (const c of v) {
+    if (q) { cur += c; if (c === q) q = ''; continue; }
+    if (c === '"' || c === "'") { q = c; cur += c; continue; }
+    if (c === '(') depth++;
+    if (c === ')') depth--;
+    if (isSpace(c) && depth === 0) { if (cur) out.push(cur); cur = ''; } else cur += c;
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+/** Values of every `prop:` occurrence in `src` (multi-line aware): [line, value]. */
+function propValues(src: string, prop: string): Array<[number, string]> {
+  const out: Array<[number, string]> = [];
+  let pos = 0;
+  for (;;) {
+    const at = src.indexOf(prop, pos);
+    if (at < 0) break;
+    pos = at + prop.length;
+    if (isWord(src[at - 1]) || isWord(src[pos])) continue;
+    let k = pos;
+    while (isSpace(src[k])) k++;
+    if (src[k] !== ':') continue;
+    const ends = [src.indexOf(';', k), src.indexOf('}', k)].filter((x) => x >= 0);
+    const end = ends.length ? Math.min(...ends) : src.length;
+    let line = 1;
+    for (let i = src.indexOf('\n'); i >= 0 && i < at; i = src.indexOf('\n', i + 1)) line++;
+    out.push([line, src.slice(k + 1, end)]);
+  }
+  return out;
+}
 
 /**
- * One font family (D12-002, DS-FONT-1): every CSS `font-family` / `font` shorthand and Tailwind `font-serif|font-mono|font-[...]` must resolve to the Plex pair.
- * `var(...)` is trusted (tokens are checked at the token). Merchant storefront looks keep their own fonts: `design-allow: font-family - <why>`.
+ * One font family (D12-002, DS-FONT-1): every CSS `font-family` (also across lines) / `font` shorthand and Tailwind `font-serif` / `font-[...]` must resolve to the
+ * Plex pair. Monospace generics are fine (code). `var(...)` is a token reference, checked at the token (tokens.css is guarded by the same function). Merchant storefront
+ * looks keep their own fonts: `design-allow: font-family - <why>`.
  */
 export function fontFamilyIssues(src: string): Issue[] {
   const out: Issue[] = [];
   const lines = src.split('\n');
-  const bad = (list: string): string | undefined => {
-    for (const raw of list.split(',')) {
-      const fam = raw.trim().replace(/^["']|["']$/g, '').replace(/\s*!important$/, '').toLowerCase();
-      if (!fam || /^var\(/.test(fam)) continue;
-      if (!ALLOWED_FONT_FAMILIES.includes(fam)) return raw.trim();
-    }
-    return undefined;
-  };
+  const add = (line: number, what: string) => { if (!allowed(lines, line - 1, 'font-family')) out.push({ rule: 'font-family', line, text: what.slice(0, 120) }); };
+  for (const [line, v] of propValues(src, 'font-family')) { const b = badFamily(v); if (b) add(line, `font-family: ${b}`); }
+  for (const [line, v] of propValues(src, 'font')) {
+    if (v.includes('var(')) continue;
+    const toks = fontTokens(v.trim());
+    const sizeAt = toks.findIndex((t) => { const first = t.split('/')[0]!; const p = parseNum(first); return !!p && p.unit !== '' && (p.unit === 'px' || p.unit === 'rem' || p.unit === 'em' || p.unit === '%'); });
+    if (sizeAt < 0) continue;
+    let rest = toks.slice(sizeAt + 1);
+    while (rest[0] && (rest[0] === '/' || rest[0].startsWith('/'))) rest = rest.slice(rest[0] === '/' ? 2 : 1);
+    const b = badFamily(rest.join(' '));
+    if (b) add(line, `font: ${b}`);
+  }
   lines.forEach((text, i) => {
-    const add = (what: string) => { if (!allowed(lines, i, 'font-family')) out.push({ rule: 'font-family', line: i + 1, text: what.slice(0, 120) }); };
-    for (const m of text.matchAll(/(?<![\w-])font-family\s*:\s*([^;}]+)/g)) { const b = bad(m[1]!); if (b) add(`font-family: ${b}`); }
-    for (const m of text.matchAll(/(?<![\w-])font\s*:\s*([^;}]+)/g)) {
-      const after = /\d(?:px|rem|em|%)?(?:\/[\d.]+[a-z%]*)?\s+(.+)$/.exec(m[1]!.trim());
-      if (after && !/var\(/.test(m[1]!)) { const b = bad(after[1]!); if (b) add(`font: ${b}`); }
+    let pos = 0;
+    for (;;) {
+      const at = text.indexOf('font-', pos);
+      if (at < 0) break;
+      pos = at + 5;
+      if (isWord(text[at - 1]) && text[at - 1] !== ' ') { if (text[at - 1] !== ':' ) continue; }
+      let j = pos;
+      if (text[j] === '[') { const e = text.indexOf(']', j); if (e < 0) continue; const inner = text.slice(j + 1, e); const lead = inner[0]; if (!isDigit(lead) && !/^(?:length|weight|color):/.test(inner)) add(i + 1, `tailwind font-[${inner}]`); continue; }
+      while (isWord(text[j])) j++;
+      if (text.slice(pos, j) === 'serif') add(i + 1, 'tailwind font-serif');
     }
-    for (const m of text.matchAll(/(?<![\w-])font-(serif|mono|\[[^\]]+\])(?![\w-])/g)) if (!/^\[\s*\d/.test(m[1]!) && !/^\[(?:length|weight|color):/.test(m[1]!)) add(`tailwind font-${m[1]}`);
   });
   return out;
 }
@@ -301,19 +556,80 @@ function hslToHex(h: number, s: number, l: number): string {
   const f = (n: number) => { const k = (n + h / 30) % 12; return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); };
   return toHex(f(0) * 255, f(8) * 255, f(4) * 255);
 }
+function oklchToHex(L: number, C: number, H: number): string {
+  const a = C * Math.cos((H * Math.PI) / 180), b = C * Math.sin((H * Math.PI) / 180);
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3, m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3, s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  const lin = [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s];
+  const g = (x: number) => { const c = Math.max(0, Math.min(1, x)); return (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055) * 255; };
+  return toHex(g(lin[0]!), g(lin[1]!), g(lin[2]!));
+}
+
+/** Arguments of every `fn(...)` call in `text`: [matched text, args split on space / comma / slash]. */
+function calls(text: string, fn: string): Array<[string, string[]]> {
+  const out: Array<[string, string[]]> = [];
+  let pos = 0;
+  for (;;) {
+    const at = text.indexOf(`${fn}(`, pos);
+    if (at < 0) break;
+    pos = at + fn.length + 1;
+    if (isWord(text[at - 1])) continue;
+    const end = text.indexOf(')', pos);
+    if (end < 0) break;
+    out.push([text.slice(at, end + 1), text.slice(pos, end).split(/[\s,/]+/).filter(Boolean)]);
+  }
+  return out;
+}
+const chan = (t: string, scale: number): number => (t.endsWith('%') ? (parseFloat(t) / 100) * scale : parseFloat(t));
+/** Remove `/* ... *\/` spans from one line (linear). */
+function stripComments(t: string): string {
+  let out = '', i = 0;
+  for (;;) {
+    const a = t.indexOf('/*', i);
+    if (a < 0) return out + t.slice(i);
+    out += t.slice(i, a);
+    const b = t.indexOf('*/', a + 2);
+    if (b < 0) return out;
+    i = b + 2;
+  }
+}
+const NAMED_ORANGE = new Set(['orange', 'darkorange', 'orangered']);
 
 /**
- * No orange hue in any Ebda surface (D12-002; merchants choose their own colours inside their storefront). Detects `#rgb`, `#rrggbb`, `rgb()` and `hsl()` whose
- * colour `isOrange` (hue 20-40 deg, saturation > 0.8; brass/gold #B08D57 is metal and passes, Ruling METAL-1). Allow: `design-allow: orange - <why>`.
+ * No orange hue in any Ebda surface (D12-002; merchants choose their own colours inside their storefront). Detects `#rgb`, `#rrggbb`, `rgb()`, `hsl()`, `oklch()`,
+ * the keywords orange / darkorange / orangered in a value, and Tailwind `*-orange-*` classes. A colour is orange when `isOrange` (hue 20-40 deg, saturation > 0.8;
+ * brass/gold #B08D57 is metal and passes, Ruling METAL-1). Allow: `design-allow: orange - <why>`.
  */
 export function orangeIssues(src: string): Issue[] {
   const out: Issue[] = [];
   const lines = src.split('\n');
   lines.forEach((text, i) => {
     const hits: string[] = [];
-    for (const m of text.matchAll(/#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})(?![0-9a-zA-Z])/g)) if (isOrange(hex6(m[0]))) hits.push(m[0]);
-    for (const m of text.matchAll(/rgba?\(\s*(\d{1,3})[\s,]+(\d{1,3})[\s,]+(\d{1,3})/g)) { const h = toHex(+m[1]!, +m[2]!, +m[3]!); if (isOrange(h)) hits.push(m[0] + ')'); }
-    for (const m of text.matchAll(/hsla?\(\s*(-?[\d.]+)(?:deg)?[\s,]+([\d.]+)%[\s,]+([\d.]+)%/g)) { const h = hslToHex(((+m[1]! % 360) + 360) % 360, +m[2]! / 100, +m[3]! / 100); if (isOrange(h)) hits.push(m[0] + ')'); }
+    for (let at = text.indexOf('#'); at >= 0; at = text.indexOf('#', at + 1)) {
+      let j = at + 1;
+      while (isWord(text[j]) && text[j] !== '-' && text[j] !== '_') j++;
+      const h = text.slice(at, j);
+      if ((h.length === 7 || h.length === 4) && /^#[0-9a-fA-F]+$/.test(h) && isOrange(hex6(h))) hits.push(h);
+    }
+    for (const fn of ['rgb', 'rgba']) for (const [m, a] of calls(text, fn)) if (a.length >= 3 && isOrange(toHex(chan(a[0]!, 255), chan(a[1]!, 255), chan(a[2]!, 255)))) hits.push(m);
+    for (const fn of ['hsl', 'hsla']) for (const [m, a] of calls(text, fn)) if (a.length >= 3 && isOrange(hslToHex(((parseFloat(a[0]!) % 360) + 360) % 360, parseFloat(a[1]!) / 100, parseFloat(a[2]!) / 100))) hits.push(m);
+    for (const [m, a] of calls(text, 'oklch')) if (a.length >= 3 && a[0] !== 'from' && isOrange(oklchToHex(chan(a[0]!, 1), parseFloat(a[1]!), parseFloat(a[2]!)))) hits.push(m);
+    const code = stripComments(text);
+    const trimmed = code.trim();
+    if (!trimmed.startsWith('//') && !trimmed.startsWith('*')) {
+      for (let at = code.indexOf('orange'); at >= 0; at = code.indexOf('orange', at + 1)) {
+        let s = at, e = at + 6;
+        while (s > 0 && (isWord(code[s - 1]) && code[s - 1] !== '_')) s--;
+        while (isWord(code[e]) && code[e] !== '_') e++;
+        const word = code.slice(s, e).toLowerCase();
+        const before = code.slice(0, s).trimEnd();
+        let q = before.length;
+        while (q > 0 && (before[q - 1] === '"' || before[q - 1] === "'" || before[q - 1] === '`')) q--;
+        const lastCh = before.slice(q - 1, q);
+        const valueContext = before.includes(':') || lastCh === '=' || lastCh === '(';
+        const tw = /(?:^|-)orange-\d+/.test(word) || word.endsWith('-orange');
+        if (tw || (NAMED_ORANGE.has(word) && valueContext)) hits.push(word);
+      }
+    }
     for (const hit of hits) if (!allowed(lines, i, 'orange')) out.push({ rule: 'orange', line: i + 1, text: hit });
   });
   return out;

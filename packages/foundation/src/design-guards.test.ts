@@ -166,7 +166,7 @@ describe('product panel', () => {
   });
 });
 
-import { fontFamilyIssues, orangeIssues, targetSizeIssues } from './design-guards';
+import { KNOWN_VARS, fontFamilyIssues, orangeIssues, targetSizeIssues } from './design-guards';
 
 describe('target size (Decision 40, D12-016)', () => {
   it('flags CSS targets under 44 px, accepts 44 and var()', () => {
@@ -213,7 +213,7 @@ describe('one font family (D12-002)', () => {
     expect(fontFamilyIssues('.a{font-family:"Playfair Display",serif}')).toHaveLength(1);
     expect(fontFamilyIssues('.a{font:500 16px/1.5 Georgia,serif}')).toHaveLength(1);
     expect(fontFamilyIssues('<p className="font-serif">x</p>')).toHaveLength(1);
-    expect(fontFamilyIssues('<p className="font-mono">x</p>')).toHaveLength(1);
+    expect(fontFamilyIssues('<p className="font-mono">x</p>')).toEqual([]);
     expect(fontFamilyIssues(`<p className="font-['Lora']">x</p>`)).toHaveLength(1);
     expect(fontFamilyIssues('<p className="font-semibold font-[600]">x</p>')).toEqual([]);
   });
@@ -240,5 +240,62 @@ describe('no orange hue (D12-002)', () => {
     expect(orangeIssues('.a{color:#ff6e01} /* design-allow: orange */')).toHaveLength(1);
     expect(orangeIssues(readFileSync(new URL('./tokens.css', import.meta.url), 'utf8'))).toEqual([]);
     expect(orangeIssues(readFileSync(new URL('./components.css', import.meta.url), 'utf8'))).toEqual([]);
+  });
+});
+
+describe('review round: var() resolution, inline styles, blind spots, ReDoS bounds', () => {
+  it('var(--ebda-control-*) resolves to the token value, unknown var is an issue, declared vars resolve', () => {
+    expect(targetSizeIssues('.ebda-btn{min-block-size:var(--ebda-control-height)}')).toEqual([]);
+    expect(targetSizeIssues('.ebda-btn{min-height:var(--ebda-control-lg)}', { merchantFlow: true })).toEqual([]);
+    expect(targetSizeIssues('button{min-height:var(--mystery)}')[0]?.text).toMatch(/unresolved var/);
+    expect(targetSizeIssues(':root{--tap:32px}\nbutton{min-height:var(--tap)}')[0]?.text).toMatch(/32px < 44px/);
+    expect(targetSizeIssues(':root{--tap:44px}\nbutton{min-height:var(--tap)}')).toEqual([]);
+    expect(targetSizeIssues('button{min-height:var(--mystery, 44px)}')).toEqual([]);
+    expect(targetSizeIssues('button{min-height:var(--mystery)}', { vars: { '--mystery': '48px' } })).toEqual([]);
+  });
+  it('the foundation control tokens are all at least 44 px (Decision 40)', () => {
+    for (const [name, v] of Object.entries(KNOWN_VARS)) expect(v, name).toBeGreaterThanOrEqual(44);
+    expect(KNOWN_VARS['--ebda-control-lg']).toBe(48);
+  });
+  it('inline style attribute and JSX style object', () => {
+    expect(targetSizeIssues('<button style="height:32px">x</button>')).toHaveLength(1);
+    expect(targetSizeIssues('<button style="min-height:44px">x</button>')).toEqual([]);
+    expect(targetSizeIssues('<button style={{ height: 32 }}>x</button>')).toHaveLength(1);
+    expect(targetSizeIssues("<button style={{ minHeight: '40px' }}>x</button>")).toHaveLength(1);
+    expect(targetSizeIssues('<button style={{ minHeight: 44 }}>x</button>')).toEqual([]);
+    expect(targetSizeIssues('<a href="/x" style={{ width: 20, height: 20 }}>x</a>')).toHaveLength(1);
+  });
+  it('className expressions and multi-line tags', () => {
+    expect(targetSizeIssues('<button className={cn("h-8 px-2", open && "bg-x")}>x</button>')).toHaveLength(1);
+    expect(targetSizeIssues('<button\n  type="button"\n  className="h-8"\n>x</button>')).toHaveLength(1);
+    expect(targetSizeIssues('<button onClick={() => a > b}>x</button>')).toEqual([]);
+  });
+  it('orange: keyword, oklch, Tailwind class; prose and comments are not flagged', () => {
+    expect(orangeIssues('.a{color:orange}')).toHaveLength(1);
+    expect(orangeIssues('.a{border:1px solid darkorange}')).toHaveLength(1);
+    expect(orangeIssues('.a{color:oklch(0.72 0.19 50)}')).toHaveLength(1);
+    expect(orangeIssues('.a{color:oklch(70% 0.04 85)}')).toEqual([]);
+    expect(orangeIssues('<p className="text-orange-500">x</p>')).toHaveLength(1);
+    expect(orangeIssues('<p className="bg-gold">an orange is a fruit</p>')).toEqual([]);
+    expect(orangeIssues('/* no orange here */\n.a{color:#B08D57}')).toEqual([]);
+  });
+  it('font-family spans lines; monospace generics pass; serif and unknown families do not', () => {
+    expect(fontFamilyIssues('.a{\n  font-family:\n    "IBM Plex Sans Arabic",\n    Inter,\n    sans-serif;\n}')).toHaveLength(1);
+    expect(fontFamilyIssues('code{font-family:ui-monospace,monospace}')).toEqual([]);
+    expect(fontFamilyIssues('code{font-family:monospace}')).toEqual([]);
+    expect(fontFamilyIssues('.a{font-family:serif}')).toHaveLength(1);
+  });
+  it('pathological input stays linear (time bound)', () => {
+    const big = (n: number) => ({
+      spaces: ' '.repeat(n), tags: '<a '.repeat(n), quotes: `<button className="${'h-1 '.repeat(n)}`, braces: `<button x={${'{'.repeat(n)}`, hex: '#'.repeat(n), fn: 'rgb('.repeat(n), font: `font-family:${' '.repeat(n)}x`, imp: `font-family:x${' '.repeat(n)}!`, vars: `--a:${'var(--a)'.repeat(n / 8)}`,
+    });
+    const run = (n: number) => {
+      const t = Date.now();
+      for (const v of Object.values(big(n))) { targetSizeIssues(v); fontFamilyIssues(v); orangeIssues(v); targetSizeIssues(`button{height:${v}}`); }
+      return Date.now() - t;
+    };
+    run(2000); // warm up
+    const t = run(20000);
+    expect(t).toBeLessThan(3000);
   });
 });
