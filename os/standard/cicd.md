@@ -77,7 +77,7 @@ the GitHub API only: `gh api orgs/<org>/actions/runners` per org in `RUNNER_ORGS
 ## Main-first CI (starved main run)
 GitHub does not schedule self-hosted jobs FIFO across runs, so many builder PRs can hold both heavy runners
 (`self-hosted` + `ebda-mac`) while the main-branch CI run sits `queued` for hours. A red/pending main stops the store
-merge drain (only fixes-main PRs merge), so every other approved PR stalls. Measured 3x on 2026-11-14.
+merge drain (only fixes-main-red PRs merge), so every other approved PR stalls. Measured 3x on 2026-11-14.
 
 `ops/main-first.sh` (launchd `com.ebda.os.main-first`, every 5 min; `--dry-run` supported; log
 `~/Library/Logs/ebda-main-first.log`; ledger `~/.whisky-os-state/main-first/`) automates the controller's manual fix,
@@ -85,7 +85,7 @@ per repo in `MAIN_FIRST_REPOS` (default ebda-store, ebda-whatsapp, ebda-foundati
 queued/in_progress and one of its jobs has been queued longer than `MAIN_FIRST_MIN` (10) minutes:
 1. cancel older main CI runs whose head is an ancestor of the newest main head (compare API);
 2. cancel QUEUED `pull_request` runs with a queued job asking for `MAIN_FIRST_LABEL` (`ebda-mac`) - never in_progress
-   runs, never a branch in `MAIN_FIRST_ALLOW_BRANCHES`, never a PR labelled `fixes-main`; one PR comment per head;
+   runs, never a branch in `MAIN_FIRST_ALLOW_BRANCHES`, never a PR labelled `fixes-main-red`; one PR comment per head;
 3. when the newest main CI run completes `success`, re-request each cancelled run once (approved PRs first, oldest
    approval first, `MAIN_FIRST_RERUN_CAP` (2) per tick); a closed PR or a moved head is dropped (the push already
    started a fresh run); ledger entries expire after 24 h. A red main re-runs nothing.
@@ -99,7 +99,7 @@ A cancel on a QUEUED self-hosted run often does nothing: after ~20 s (`MAIN_FIRS
 Main lease (Ruling MAIN-LEASE-1, 2026-11-17): GitHub gives queued jobs to runners newest-first, so a PR queue that refills between 5-minute
 ticks starved main CI twice in one day (61 min). While a repo's newest main run has a QUEUED job (older than 30 s) main holds a lease: after the
 normal pass a 30 s loop (270 s budget) cancels each newly queued non-protected PR run on arrival (all jobs still queued, heavy label; protected:
-drain batch PRs, fixes-main PRs, allow-listed branches, runs already started) into `<slug>.lease.tsv`, and the moment main has no queued job left
+drain batch PRs, fixes-main-red PRs, allow-listed branches, runs already started) into `<slug>.lease.tsv`, and the moment main has no queued job left
 it releases the lease (main completed, or 2 steps in a row with no queued job) and re-runs them, each re-run confirmed and retried until it takes (cap 10, phase-3 checks; runs held by a fresh batch go to the normal ledger). Both pools count: a queued main job on ebda-mac OR ebda-mac-light holds the lease. Never held without a queued
 main job; `MAIN_FIRST_LEASE=0` turns it off. All reads happen before any cancel; a 5xx/504 or unparsable response skips the repo for that tick. Tests:
 `ops/tests/main-first.test.sh` (fake `gh`).
