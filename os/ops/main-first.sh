@@ -3,7 +3,7 @@
 #
 # Problem (measured 3x on 2026-11-14): the main-branch CI run of ebda-store sat `queued` for hours because the
 # self-hosted heavy runners (labels self-hosted + ebda-mac) were taken by pull_request runs; GitHub does not
-# schedule self-hosted jobs FIFO across runs. While main CI is not green the merge drain only merges fixes-main PRs,
+# schedule self-hosted jobs FIFO across runs. While main CI is not green the merge drain only merges fixes-main-red PRs,
 # so every other approved PR stalls. This script does by machine what the controller did by hand.
 #
 # Per repo in $MAIN_FIRST_REPOS, if the NEWEST main CI run is queued/in_progress AND any of its jobs has been
@@ -11,7 +11,7 @@
 #   1. cancel OLDER main CI runs whose head is an ancestor of the newest main head (superseded);
 #   2. cancel QUEUED pull_request runs holding a queued job that asks for the heavy label ($MAIN_FIRST_LABEL,
 #      default ebda-mac) - never in_progress runs, never a branch in $MAIN_FIRST_ALLOW_BRANCHES or a PR labelled
-#      $MAIN_FIRST_ALLOW_LABEL (default fixes-main); one PR comment per head;
+#      $MAIN_FIRST_ALLOW_LABEL (default fixes-main-red); one PR comment per head;
 #   3. once the newest main CI run completes `success`, re-run the cancelled PR runs once (approved PRs first,
 #      oldest approval first), at most $MAIN_FIRST_RERUN_CAP (default 2) per tick; a run whose PR closed or whose head
 #      moved (a push already started a fresh run) is dropped, not re-run. Entries expire after 24 h.
@@ -28,7 +28,7 @@
 #   The writer rewrites it (touch) every drain tick; mtime older than $MAIN_FIRST_BATCH_MAX_AGE_MIN (default 15) or a
 #   missing/empty file = feature OFF (today's behaviour; logged once per transition).
 #   When main's newest CI run is green and the file is fresh: QUEUED pull_request runs whose head branch is not a
-#   batch PR's head (and not main / allowlisted / fixes-main) are cancelled, but only if EVERY job of the run is
+#   batch PR's head (and not main / allowlisted / fixes-main-red) are cancelled, but only if EVERY job of the run is
 #   still queued (a run with any in_progress/completed job is left alone). push/schedule runs are never touched.
 #   Cancelled runs go to the ledger. Re-run order while a batch is fresh: batch PRs first (oldest approval first),
 #   non-batch entries are HELD (re-running them would only be re-cancelled next tick) until the batch file goes
@@ -39,7 +39,7 @@
 # job that starts at once costs nothing) main holds a LEASE: after the normal pass the tick keeps running a short loop ($MAIN_FIRST_LEASE_TICK s,
 # default 30, for at most $MAIN_FIRST_LEASE_BUDGET s, default 270, inside the 5-minute launchd interval) that cancels every NEWLY queued,
 # non-protected PR run on arrival (every job still queued, asking for the heavy OR the light label; protected = a batch PR from the drain's batch file, a
-# fixes-main PR, an allow-listed branch, main/push/schedule runs), logging each to the lease ledger. The lease is released the moment main has
+# fixes-main-red PR, an allow-listed branch, main/push/schedule runs), logging each to the lease ledger. The lease is released the moment main has
 # no queued job left for TWO steps in a row (main queues in waves: `needs:`), or main completed, or the run is gone: the logged runs are re-run
 # and each re-run is CONFIRMED (queued / in progress / higher attempt); a run still cancelling or whose re-run did not take stays in the lease ledger
 # and is retried each step (5 steps, then LEASE-RERUN-FAILED); a run the lease already re-ran for this main run is never cancelled again. Both pools
@@ -48,7 +48,7 @@
 # CROSS-REPO FAIRNESS (G16, 2026-11-15): the heavy runners are an ORG pool shared by ebda-store, ebda-whatsapp and ebda-foundation, but
 # the rules above only cancel the STARVED repo's own PR runs, so one repo's PR backlog could hold the pool while another repo's main CI
 # starved (its own queue had nothing left to cancel). Main-before-PR stays rule one; after a starved repo's own PR runs are cancelled,
-# the OTHER repos' queued PR runs (heavy label, EVERY job still queued, not main / allowlisted / fixes-main) are cancelled too, but
+# the OTHER repos' queued PR runs (heavy label, EVERY job still queued, not main / allowlisted / fixes-main-red) are cancelled too, but
 #   - round-robin by repo: one run per repo per round (newest-queued first, so the longest-waiting keep their place), at most
 #     $MAIN_FIRST_FAIR_CAP (default 3) per repo and $MAIN_FIRST_FAIR_TOTAL (default 6) overall per starved repo per tick, so no single
 #     repo pays for another's starvation alone;
@@ -83,7 +83,7 @@ REPOS="$MAIN_FIRST_REPOS"
 MIN="${MAIN_FIRST_MIN:-10}"
 LABEL="${MAIN_FIRST_LABEL:-ebda-mac}"
 ALLOW_BRANCHES="${MAIN_FIRST_ALLOW_BRANCHES:-}"
-ALLOW_LABEL="${MAIN_FIRST_ALLOW_LABEL:-fixes-main}"
+ALLOW_LABEL="${MAIN_FIRST_ALLOW_LABEL:-fixes-main-red}"
 CAP="${MAIN_FIRST_RERUN_CAP:-2}"
 WORKFLOW="${MAIN_FIRST_WORKFLOW:-CI}"
 STATE="${MAIN_FIRST_STATE:-$HOME/.whisky-os-state/main-first}"
@@ -686,7 +686,7 @@ sys.exit(1)' 2>/dev/null)" || continue
       labels="$(api "repos/$repo/issues/$prn/labels")" || { log "$repo: lease: API failure reading labels of #$prn; skip this step"; return; }
       if printf '%s' "$labels" | AL="$ALLOW_LABEL" python3 -c '
 import sys,json,os
-sys.exit(0 if any(l.get("name")==os.environ["AL"] for l in json.load(sys.stdin)) else 1)' 2>/dev/null; then continue; fi   # fixes-main: protected
+sys.exit(0 if any(l.get("name")==os.environ["AL"] for l in json.load(sys.stdin)) else 1)' 2>/dev/null; then continue; fi   # fixes-main-red: protected
     fi
     if cancel_run "$repo" "$rid" "lease: cancel PR run $rid on arrival ($repo PR #$prn, head $sha, pool=$pool) so main run $nid gets a runner"; then
       [ "$DRY" = 1 ] || printf '%s\t%s\t%s\t%s\n' "$rid" "$prn" "$sha" "$NOW" >> "$lledger"
