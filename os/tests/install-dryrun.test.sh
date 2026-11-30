@@ -102,6 +102,16 @@ LOADED_DIR="$T/loaded8" OS_HANDS_LOCAL=1 OS_LINK_ANY_CHECKOUT=1 bash "$INSTALL" 
 [ -e "$H8/Library/LaunchAgents/com.ebda.os.hands-mac-local.plist" ] && [ -f "$T/loaded8/com.ebda.os.hands-mac-local" ] && ok "OS_HANDS_LOCAL=1 installs and loads hands-mac-local" || no "opt-in did not install hands-mac-local"
 LOADED_DIR="$T/loaded8" OS_LINK_ANY_CHECKOUT=1 bash "$INSTALL" --home "$H8" >/dev/null 2>&1
 [ ! -e "$H8/Library/LaunchAgents/com.ebda.os.hands-mac-local.plist" ] && [ ! -f "$T/loaded8/com.ebda.os.hands-mac-local" ] && ok "dropping the opt-in unloads and removes hands-mac-local" || no "hands-mac-local kept after opt-out"
+# INSTALL-2: pr-shepherd + both drains are opt-in (the controller agent owns merges; canon M03/M04). Default install set excludes them.
+L="$ROOT/os/launchd/mac-local.list"
+grep -q $'^pr-shepherd\t.*\toptin=EBDA_OS_PR_SHEPHERD$' "$L" && grep -q $'^drain-ebda-store\t.*\toptin=EBDA_OS_DRAINS$' "$L" && grep -q $'^drain-ebda-foundation\t.*\toptin=EBDA_OS_DRAINS$' "$L" && ok "shepherd + drains carry optin= flags" || no "shepherd/drains not opt-in in mac-local.list"
+H10="$T/h10"; mkdir -p "$H10" "$T/loaded10"
+out10="$(LOADED_DIR="$T/loaded10" OS_LINK_ANY_CHECKOUT=1 bash "$INSTALL" --dry-run --home "$H10" 2>&1)"
+n10="$(grep -cE '^bootstrap com\.ebda\.os\.(pr-shepherd|drain-ebda-store|drain-ebda-foundation)$' <<<"$out10")"
+[ "$n10" = 0 ] && grep -q 'skip   com.ebda.os.pr-shepherd (opt-in' <<<"$out10" && ok "default install set excludes pr-shepherd + both drains" || no "default set bootstraps $n10 of shepherd/drains"
+out10b="$(LOADED_DIR="$T/loaded10" EBDA_OS_PR_SHEPHERD=1 EBDA_OS_DRAINS=1 OS_LINK_ANY_CHECKOUT=1 bash "$INSTALL" --dry-run --home "$H10" 2>&1)"
+n10b="$(grep -cE '^bootstrap com\.ebda\.os\.(pr-shepherd|drain-ebda-store|drain-ebda-foundation)$' <<<"$out10b")"
+[ "$n10b" = 3 ] && ok "EBDA_OS_PR_SHEPHERD=1 + EBDA_OS_DRAINS=1 include all three" || no "opt-in set bootstraps $n10b of 3"
 H9="$T/h9"; mkdir -p "$H9/os/launchd"
 # a malformed flag column fails loudly instead of silently installing or skipping
 cp -R "$ROOT/os" "$T/r9" 2>/dev/null; mkdir -p "$T/repo9"; mv "$T/r9" "$T/repo9/os"

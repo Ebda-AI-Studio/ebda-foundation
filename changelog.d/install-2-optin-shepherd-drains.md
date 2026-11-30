@@ -1,0 +1,1 @@
+- INSTALL-2 (os/launchd/mac-local.list, os/tests/install-dryrun.test.sh, os/MANIFEST.md, docs/RULINGS.md): pr-shepherd, drain-ebda-store and drain-ebda-foundation are opt-in (EBDA_OS_PR_SHEPHERD / EBDA_OS_DRAINS); install.sh no longer bootstraps them by default (3 failures per run gone), the controller agent owns merges.
