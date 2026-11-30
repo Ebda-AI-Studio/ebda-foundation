@@ -2,7 +2,8 @@
 # Ebda AI OS - drain.sh: the durable merge loop for ONE repo (replaces the controller's drain2.sh / drain-fdn.sh).
 #
 #   drain.sh --repo OWNER/NAME --dir CHECKOUT [--gate PATH] [--hold-risky] [--name N] [--interval S]
-#            [--stall-min 60] [--held-min 120] [--max-wait-min 20] [--main-workflow CI|none] [--review-workflow "AI review"] [--max-ahead 3] [--starve-min 20] [--freeze] [--thaw-top 10] [--once]
+#            [--stall-min 60] [--held-min 120] [--max-wait-min 20] [--main-workflow CI|none] [--review-workflow "AI review"] [--max-ahead 3] [--starve-min 20] [--freeze] [--thaw-top 10] [--max-builders 2] [--once]
+#            --max-builders N (default OS_MAX_BUILDERS=2, constitution M05): at most N PRs are healed (cancelled runs re-run) per cycle.
 #
 # Every cycle: list open PRs into main that are green and mergeable, and merge each through the merge gate (head pinned, three
 # consecutive polls, explicit required checks: never `gh pr merge` directly). With --hold-risky a PR labelled `risky-path` (set by
@@ -58,13 +59,13 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/lib/args.sh" 2>/dev/null || . "$HOME/.claude/scripts/lib/args.sh" || exit 2
 args_help "${BASH_SOURCE[0]}" "$@"
-REPO=""; DIR=""; GATE="$HOME/.claude/scripts/merge-gate.sh"; HOLD=0; NAME=""; INTERVAL=60; STALL_MIN=60; HELD_MIN=120; MAXWAIT=20; ONCE=0; MAIN_WF="CI"; REVIEW_WF="AI review"; PRLIST=(); EXPLICIT=0; FIRST_CYCLE=1; MAX_AHEAD=3; STARVE_MIN=20; STARVE_CAP=2; FREEZE=0; THAW_TOP=10
+REPO=""; DIR=""; GATE="$HOME/.claude/scripts/merge-gate.sh"; HOLD=0; NAME=""; INTERVAL=60; STALL_MIN=60; HELD_MIN=120; MAXWAIT=20; ONCE=0; MAIN_WF="CI"; REVIEW_WF="AI review"; PRLIST=(); EXPLICIT=0; FIRST_CYCLE=1; MAX_AHEAD=3; STARVE_MIN=20; STARVE_CAP=2; FREEZE=0; THAW_TOP=10; MAX_BUILDERS=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --repo) REPO="${2:?}"; shift ;; --dir) DIR="${2:?}"; shift ;; --gate) GATE="${2:?}"; shift ;; --hold-risky) HOLD=1 ;;
     --name) NAME="${2:?}"; shift ;; --interval) INTERVAL="${2:?}"; shift ;; --stall-min) STALL_MIN="${2:?}"; shift ;;
     --held-min) HELD_MIN="${2:?}"; shift ;; --max-wait-min) MAXWAIT="${2:?}"; shift ;; --once) ONCE=1 ;;
-    --main-workflow) MAIN_WF="${2:?}"; shift ;; --review-workflow) REVIEW_WF="${2:?}"; shift ;; --max-ahead) MAX_AHEAD="${2:?}"; shift ;; --starve-min) STARVE_MIN="${2:?}"; shift ;; --freeze) FREEZE=1 ;; --thaw-top) THAW_TOP="${2:?}"; shift ;;
+    --main-workflow) MAIN_WF="${2:?}"; shift ;; --review-workflow) REVIEW_WF="${2:?}"; shift ;; --max-ahead) MAX_AHEAD="${2:?}"; shift ;; --starve-min) STARVE_MIN="${2:?}"; shift ;; --freeze) FREEZE=1 ;; --thaw-top) THAW_TOP="${2:?}"; shift ;; --max-builders) MAX_BUILDERS="${2:?}"; shift ;;
     -*) args_unknown "${BASH_SOURCE[0]}" "$1" ;;
     *) EXPLICIT=1
        case "$1" in
@@ -87,6 +88,7 @@ case "$GATE" in /*) ;; *) GATE="$DIR/$GATE" ;; esac
 
 # shellcheck source=lib/os-config.sh
 . "$HERE/lib/os-config.sh" 2>/dev/null && os_config_load 2>/dev/null || true
+: "${MAX_BUILDERS:=${OS_MAX_BUILDERS:-2}}"; case "$MAX_BUILDERS" in ''|*[!0-9]*) echo "drain: --max-builders must be a whole number" >&2; exit 2 ;; esac
 # shellcheck source=lib/single-instance.sh
 . "$HERE/lib/single-instance.sh" 2>/dev/null || . "$HOME/.claude/scripts/lib/single-instance.sh" || exit 2
 # shellcheck source=lib/brain-post.sh
@@ -425,7 +427,7 @@ EOS
     fi
     log "main not green ($MAIN_VERDICT $MAIN_SHA, +$MAIN_AHEAD since green): only fixes-main PRs"; fixes_only=1
   elif [ "$MAIN_VERDICT" = green ]; then
-    heal_room=$((MAX_AHEAD - MAIN_AHEAD)); [ "$heal_room" -gt 0 ] && heal_pass "$heal_room"
+    heal_room=$((MAX_AHEAD - MAIN_AHEAD)); [ "$heal_room" -gt "$MAX_BUILDERS" ] && heal_room="$MAX_BUILDERS"; [ "$heal_room" -gt 0 ] && heal_pass "$heal_room"
   fi
   ahead0="$MAIN_AHEAD"
   while read -r p sha risky passed fixes moneyneeded airisky; do

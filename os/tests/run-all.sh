@@ -9,11 +9,15 @@ T0=$SECONDS
 # `slow <section>`: a section that took >= SLOW_S seconds says so, as it finishes (a 25-minute CI timeout once left no clue where the time went).
 slow() { local d=$(( SECONDS - T0 )); [ "$d" -lt "$SLOW_S" ] || echo "  slow  $1 ${d}s"; return 0; }
 echo "== no-force-strings =="; T0=$SECONDS; bash "$ROOT/os/tests/no-force-strings.test.sh" || rc=1; slow "no-force-strings"
+echo "== no-update-branch =="; T0=$SECONDS; bash "$ROOT/os/tests/no-update-branch.test.sh" || rc=1; slow "no-update-branch"
 echo "== no-pipe-grep-q =="; T0=$SECONDS; bash "$ROOT/os/tests/no-pipe-grep-q.test.sh" || rc=1; slow "no-pipe-grep-q"
 echo "== no-literal-config =="; T0=$SECONDS; bash "$ROOT/os/tests/no-literal-config.test.sh" || rc=1; slow "no-literal-config"
 echo "== standard-links =="; T0=$SECONDS; node "$ROOT/os/tests/standard-links.test.mjs" || rc=1; slow "standard-links"
 echo "== os-local-list =="; T0=$SECONDS; bash "$ROOT/os/tests/os-local-list.test.sh" || rc=1; slow "os-local-list"
+echo "== handoff-lint =="; T0=$SECONDS; bash "$ROOT/os/tests/handoff-lint.test.sh" || rc=1; slow "handoff-lint"
+echo "== hook-boundary =="; T0=$SECONDS; bash "$ROOT/os/tests/hook-boundary.test.sh" || rc=1; slow "hook-boundary"
 echo "== os-config-parity =="; T0=$SECONDS; bash "$ROOT/os/tests/os-config-parity.test.sh" || rc=1; slow "os-config-parity"
+echo "== open-pr-cap =="; T0=$SECONDS; bash "$ROOT/os/tests/open-pr-cap.test.sh" || rc=1; slow "open-pr-cap"
 echo "== install-dryrun =="; T0=$SECONDS; bash "$ROOT/os/tests/install-dryrun.test.sh" || rc=1; slow "install-dryrun"
 echo "== wt-safety (lib) =="; T0=$SECONDS; for t in "$ROOT"/os/ops/lib/__tests__/wt-*.test.sh; do bash "$t" || rc=1; done; slow "wt-safety (lib)"
 echo "== no-bare-fetch-default =="; T0=$SECONDS; bash "$ROOT/os/tests/no-bare-fetch-default.test.sh" || rc=1; slow "no-bare-fetch-default"

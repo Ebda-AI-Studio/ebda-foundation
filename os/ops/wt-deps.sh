@@ -33,6 +33,15 @@
 #                         it never runs npm/pnpm/yarn (their lockfile/.npmrc/registry/pnpmfile/yarnPath are repo-controlled
 #                         code paths); (3) no husky re-arm (that would execute dependency code).
 #
+# Hooks guarantee (2026-11-30): whatever path the run takes (clone, fresh install, already-populated, hook mode, plain-install
+# fallback), a repo whose own core.hooksPath is `.husky/_` must end with that directory present and its pre-push executable,
+# else git silently runs NO hook (ebda-store: three ungated pushes). post_hooks() below repairs it, then hooks-installed-check.sh
+# is the gate: wt-deps exits NON-ZERO rather than report success over a fail-open gate. Repair, in order: (1) outside hook mode,
+# the repo's OWN `husky <dir>` (exactly what its `prepare` runs: cannot drift from what husky generates); (2) in hook mode
+# (which must not execute dependency code) or without a husky binary, clone the gitignored `.husky/_` dir from the main
+# checkout, only when node_modules/husky's version equals the main checkout's (the stubs are static + path-independent).
+# Repos with no repo-level core.hooksPath are a no-op.
+#
 # Key = sha256(lockfile + package.json + origin url)[:16] + node major + arch. Cache entry = <repo>/<key>/tree/<relpath>/node_modules
 # for the root AND every workspace's nested node_modules, snapshotted (cloned) from a real install.
 # Miss -> install once in THIS worktree (npm ci | pnpm --frozen-lockfile | yarn --frozen-lockfile),
@@ -51,6 +60,64 @@ KEEP="${WT_DEPS_KEEP:-2}"
 log() { echo "wt-deps: $*" >&2; }
 
 [ -f "$WT/package.json" ] || { [ "$CHECK" = 1 ] && exit 1; log "no package.json in $WT - nothing to do"; exit 0; }
+
+# --- hooks guarantee wrapper (see header): run the real body in a child, then repair + verify hooks whatever path it took ---
+git_clean() { env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE git "$@"; }
+# shellcheck source=lib/hooks-path-guard.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/hooks-path-guard.sh" 2>/dev/null || . "$HOME/.claude/scripts/lib/hooks-path-guard.sh" 2>/dev/null || hooks_path_write_ok() { echo "hooks-guard: lib/hooks-path-guard.sh missing - refusing to write" >&2; return 1; }
+husky_ver() { sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$1/node_modules/husky/package.json" 2>/dev/null | head -1; }
+post_hooks() {   # $1 = worktree, $2 = body exit code. Returns the final exit code.
+  local wt="$1" rc="$2" hp dir main src chk hp_before hp_after
+  [ "$rc" = 0 ] || return "$rc"
+  chk="$(dirname "${BASH_SOURCE[0]}")/hooks-installed-check.sh"; [ -x "$chk" ] || chk="$HOME/.claude/scripts/hooks-installed-check.sh"
+  if [ ! -x "$chk" ]; then log "ERROR: hooks-installed-check.sh missing - cannot verify git hooks in $wt (fail closed). Reinstall: bash os/install.sh (from a main-branch ebda-foundation checkout)"; return 1; fi
+  # hook mode only touches repos it already trusted (the body exits 0 doing nothing for any other)
+  if [ "${WT_DEPS_HOOK:-0}" = 1 ]; then
+    { . "$(dirname "${BASH_SOURCE[0]}")/lib/trusted-origin.sh" 2>/dev/null && wt_trusted_repo "$wt"; } || return 0
+  fi
+  "$chk" "$wt" >/dev/null 2>&1 && return 0
+  hp="$(git_clean -C "$wt" config --local --get core.hooksPath 2>/dev/null || true)"
+  if [ -n "$hp" ]; then
+    # ONE guard for every write below (husky re-arm + clone): relative, no `..`, no symlink component, inside the worktree
+    # Only the husky default `.husky/_` is ever repaired: real husky runs `git config core.hooksPath <dir>/_` on the SHARED repo
+    # config, so `husky <dirname>` for any other hooksPath would rewrite it for the main checkout + every worktree.
+    if [ "$hp" != ".husky/_" ]; then
+      log "WARN: core.hooksPath '$hp' is not .husky/_ - repair SKIPPED in $wt, nothing written (the check below will fail loud)"
+    elif ! hooks_path_write_ok "$wt" "$hp"; then
+      log "WARN: core.hooksPath '$hp' is unsafe to write - repair SKIPPED in $wt (the check below will fail loud)"
+    else
+    dir="$wt/$hp"
+    if [ "${WT_DEPS_HOOK:-0}" != 1 ] && [ -x "$wt/node_modules/.bin/husky" ]; then
+      hp_before="$(git_clean -C "$wt" config --local --get core.hooksPath 2>/dev/null || true)"
+      (cd "$wt" && node_modules/.bin/husky .husky >/dev/null 2>&1) && log "husky hooks re-armed in $wt" || log "WARN: husky re-arm failed in $wt"
+      hp_after="$(git_clean -C "$wt" config --local --get core.hooksPath 2>/dev/null || true)"
+      if [ "$hp_after" != "$hp_before" ]; then   # husky writes the SHARED config: restore + fail
+        if git_clean -C "$wt" config --local core.hooksPath "$hp_before"; then
+          log "ERROR: husky changed core.hooksPath ('$hp_before' -> '$hp_after'); restored"
+        else
+          log "ERROR: restore of core.hooksPath FAILED (wanted $hp_before; husky left '$hp_after')"
+        fi
+        return 1
+      fi
+    fi
+    if ! "$chk" "$wt" >/dev/null 2>&1; then
+      main="$(dirname "$(git_clean -C "$wt" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)")"; src="$main/$hp"
+      if [ "$main" != "$wt" ] && [ -d "$src" ] && [ ! -L "$src" ] && [ -n "$(husky_ver "$wt")" ] && [ "$(husky_ver "$wt")" = "$(husky_ver "$main")" ]; then
+        hooks_path_write_ok "$wt" "$hp" || return 1
+        rm -rf "${dir:?}"; mkdir -p "$(dirname "$dir")"
+        hooks_path_write_ok "$wt" "$hp" || return 1   # re-check after mkdir: nothing may have turned into a link
+        { cp -cR "$src" "$dir" 2>/dev/null || cp -R "$src" "$dir"; } && log "git hooks dir cloned from the main checkout into $dir"
+      fi
+    fi
+    fi
+  fi
+  "$chk" "$wt" || { log "ERROR: git hooks are NOT installed in $wt - refusing to report success"; return 1; }
+  return 0
+}
+if [ "$CHECK" = 0 ] && [ -z "${WT_DEPS_INNER:-}" ]; then
+  WT_DEPS_INNER=1 bash "${BASH_SOURCE[0]}" "$WT"; body_rc=$?
+  post_hooks "$WT" "$body_rc"; exit $?
+fi
 
 # Prisma client guarantee (see header). $1 = worktree root. Returns 0 when nothing to do or generated, 1 when generate failed.
 prisma_client_ok() {
@@ -252,12 +319,7 @@ if clone_in; then
   if [ -n "$IGN" ] && has_prisma_schema "$WT" && ! prisma_client_ok "$WT"; then
     log "hook mode: prisma client in $WT is a stub - run by hand: bash ~/.claude/scripts/wt-deps.sh $WT (or WT_DEPS_REFRESH=1 to rebuild the cache entry)"
   fi
-  # husky's `prepare` never ran in a clone, so its (gitignored) .husky/_ stubs are missing and the repo's
-  # git hooks (pre-commit/commit-msg/pre-push) would silently not fire in this worktree. Re-run husky (offline, instant).
-  # NOT in hook mode: it would execute dependency code (that is what --ignore-scripts exists to prevent).
-  if [ -z "$IGN" ] && [ -x "$WT/node_modules/.bin/husky" ] && grep -q '"husky' "$WT/package.json" 2>/dev/null && [ ! -d "$WT/.husky/_" ]; then
-    (cd "$WT" && node_modules/.bin/husky >/dev/null 2>&1) && log "husky hooks re-armed in $WT" || log "WARN: husky re-arm failed in $WT"
-  fi
+  # husky's .husky/_ stubs (gitignored; `prepare` never ran in a clone) are restored by post_hooks() above, on EVERY path.
   exit 0
 fi
 log "clone failed"; plain_install
