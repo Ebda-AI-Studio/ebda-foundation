@@ -5,7 +5,7 @@ Canon D09-045 (strict CSP everywhere, never break a third party we use), D07-011
 ```
 node scripts/foundation/headers-live.mjs \
   --url slug-host=https://<slug>.myebda.com/ --url custom-domain=https://<merchant-domain>/ \
-  --url myebda=https://myebda.com/ --url admin=https://admin.ebda.app/ --url accounts=https://accounts.ebda.app/ \
+  --url myebda=https://myebda.com/ --url admin=https://store.ebda.app/ --url accounts=https://accounts.ebda.app/ \
   [--schedules live-schedules.json]
 ```
 
@@ -28,4 +28,4 @@ A header check proves a policy is SENT and ADMITS the listed origins on the URL 
 - [ ] a path-restricted source (`https://www.facebook.com/tr`) is counted as its origin here; the probe proves the path is the one the pixel calls
 - [ ] each third party's origins in `headers-live.policy.json` are `verified:false` until confirmed against the live product
 
-Rules the check applies that are easy to miss: a concrete host satisfies a wildcard need (a Sentry ingest host satisfies `https://*.ingest.sentry.io`); a store uses one payment gateway, so payments pass with any one of Paymob / Kashier / Fawry and fail with none; with `'strict-dynamic'` browsers ignore host sources, so a script need is met only by nonce/hash + `'strict-dynamic'`; `'nonce-..' 'strict-dynamic' https: 'unsafe-inline'` is the accepted CSP3 fallback pattern; `frameAncestorsAllow` is per host class (storefront classes may be framed by the admin preview); a class with an empty or missing `uses` is an error.
+Rules the check applies that are easy to miss: a concrete host satisfies a wildcard need (a Sentry ingest host satisfies `https://*.ingest.sentry.io`); a store uses one payment gateway, so payments pass with any one of Paymob / Kashier / Fawry and fail with none; with `'strict-dynamic'` browsers ignore host sources, so a script need is met only by nonce/hash + `'strict-dynamic'`; `'nonce-..' 'strict-dynamic' https: 'unsafe-inline'` is the accepted CSP3 fallback pattern; `frameAncestorsAllow` is per host class (storefront classes may be framed by the builder at https://store.ebda.app (source: ebda-store apps/web/src/lib/csp.ts frameAncestors(), env STOREFRONT_FRAME_ANCESTORS; verified:false TODO)); a class with an empty or missing `uses` is an error.

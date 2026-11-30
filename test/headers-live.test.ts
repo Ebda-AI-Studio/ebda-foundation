@@ -159,8 +159,8 @@ describe('review round: real third parties must not fail', () => {
     const noNonce = parseCsp("script-src 'strict-dynamic' https://us-assets.i.posthog.com; connect-src https://us.i.posthog.com");
     expect(thirdPartyProblems([noNonce], ['posthog'], tp)[0]).toMatch(/posthog: script-src blocks/);
   });
-  it('frame-ancestors is per class: the storefront classes admit the admin preview origin, admin does not', async () => {
-    const csp = (cls: string) => goodCsp(ALL(cls)).replace("frame-ancestors 'none'", 'frame-ancestors https://admin.ebda.app');
+  it('frame-ancestors is per class: the storefront classes admit the builder origin (store.ebda.app), admin does not', async () => {
+    const csp = (cls: string) => goodCsp(ALL(cls)).replace("frame-ancestors 'none'", 'frame-ancestors https://store.ebda.app');
     expect(failed(await run('slug-host', hdrs({ 'content-security-policy': csp('slug-host') }, 'slug-host')))).toEqual([]);
     expect(failed(await run('admin', hdrs({ 'content-security-policy': csp('admin') })))).toContain('frame-ancestors');
   });

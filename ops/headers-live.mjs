@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Live security-header check per HOST CLASS (canon D09-045 strict CSP everywhere but never break a third party; D07-011 verify every host class after a deploy).
-//   node headers-live.mjs [--policy ops/headers-live.policy.json] --url slug-host=https://dahab.myebda.com/ --url admin=https://admin.ebda.app/ ... [--schedules file.json]
+//   node headers-live.mjs [--policy ops/headers-live.policy.json] --url slug-host=https://dahab.myebda.com/ --url admin=https://store.ebda.app/ ... [--schedules file.json]
 // For each url, the final response (up to 3 redirect hops) must carry: an ENFORCED strict CSP (report-only is accepted only for a class marked "report-only-ok", i.e. embeds),
 // HSTS with the class's max-age, a frame-ancestors inside the class allowlist, the required headers, and a CSP that does NOT block any third party the class uses
 // (the allowlist lives in the policy file: PostHog, Meta Pixel, Sentry, Cloudflare Insights, fonts, maps, 3D viewer, payments).
