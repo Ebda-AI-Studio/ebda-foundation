@@ -21,7 +21,7 @@ mkdir -p node_modules/.bin node_modules/husky
 echo '{"name":"husky","version":"9.1.7"}' > node_modules/husky/package.json
 cat > node_modules/.bin/husky <<'H'
 #!/bin/sh
-d="${1:-.husky}"; mkdir -p "$d/_"; echo '*' > "$d/_/.gitignore"
+d="${1:-.husky}"; git config core.hooksPath "$d/_"; mkdir -p "$d/_"; echo '*' > "$d/_/.gitignore"
 printf '#!/usr/bin/env sh\ns=$(dirname "$(dirname "$0")")/$(basename "$0")\n[ -f "$s" ] || exit 0\nsh -e "$s" "$@"\n' > "$d/_/h"
 for n in pre-commit pre-push commit-msg; do printf '#!/usr/bin/env sh\n. "$(dirname "$0")/h"\n' > "$d/_/$n"; done
 chmod +x "$d"/_/*
@@ -57,7 +57,7 @@ mkdir -p "$W0/.husky/_"
 ok "check: dir present but pre-push missing -> exit 1" "$("$OPS/hooks-installed-check.sh" "$W0" >/dev/null 2>&1; echo $?)" "1"
 printf '#!/bin/sh\n' > "$W0/.husky/_/pre-push"
 ok "check: pre-push not executable -> exit 1" "$("$OPS/hooks-installed-check.sh" "$W0" >/dev/null 2>&1; echo $?)" "1"
-chmod +x "$W0/.husky/_/pre-push"
+echo x > "$W0/.husky/_/h"; chmod +x "$W0/.husky/_/pre-push"
 ok "check: complete husky dir -> exit 0" "$("$OPS/hooks-installed-check.sh" "$W0" >/dev/null 2>&1; echo $?)" "0"
 ok "check: not a git dir -> exit 2" "$("$OPS/hooks-installed-check.sh" "$TMP/bin" >/dev/null 2>&1; echo $?)" "2"
 
@@ -106,6 +106,45 @@ bash "$OPS/wt-deps.sh" "$W5" >"$TMP/o5" 2>&1; rc=$?
 ok "unrepairable: wt-deps exits non-zero" "$([ "$rc" != 0 ] && echo yes || echo no)" "yes"
 ok "unrepairable: says it refuses to report success" "$(grep -c 'NOT installed.*refusing to report success' "$TMP/o5")" "1"
 mv "$TMP/_stash" "$R/.husky/_"
+
+# 8b. SECURITY (WT-HOOKS-1 hold): a hostile core.hooksPath / symlink must never make a repair write OUTSIDE the worktree.
+# Every case runs in HOOK MODE (the clone path = rm -rf + cp -R). The sentinel dir + file must survive untouched, the repair
+# must be skipped with a warning, and wt-deps must then fail loud (exit non-zero) instead of reporting success.
+mk_sentinel(){ rm -rf "$1"; mkdir -p "$1/_"; echo keep > "$1/_/keep"; echo keep > "$1/keep"; }
+sent_ok(){ [ "$(cat "$1/_/keep" 2>/dev/null)" = keep ] && [ "$(cat "$1/keep" 2>/dev/null)" = keep ] && echo intact || echo DAMAGED; }
+unsafe_case(){  # $1=label  $2=hooksPath to set  $3=prep fn run with worktree dir after a good install
+  local w; w="$(mkwt "u-$1")"; bash "$OPS/wt-deps.sh" "$w" >/dev/null 2>&1
+  mk_sentinel "$TMP/outside"; mk_sentinel "$TMP/outside2"
+  "$3" "$w"
+  sandbox_git "$R" config core.hooksPath "$2"
+  WT_TRUST_ROOT="$TMP" WT_DEPS_HOOK=1 bash "$OPS/wt-deps.sh" "$w" >"$TMP/ou-$1" 2>&1; local rc=$?
+  sandbox_git "$R" config core.hooksPath .husky/_
+  ok "unsafe $1: outside sentinel untouched" "$(a="$(sent_ok "$TMP/outside")"; b="$(sent_ok "$TMP/outside2")"; [ "$a$b" = intactintact ] && echo intact || echo DAMAGED)" "intact"
+  ok "unsafe $1: SKIPPED warning present" "$([ "$(grep -c 'SKIPPED' "$TMP/ou-$1")" -ge 1 ] && echo y || echo n)" "y"
+  ok "unsafe $1: wt-deps fails loud" "$([ "$rc" != 0 ] && echo y || echo n)" "y"
+}
+prep_none(){ :; }
+prep_link_husky(){ rm -rf "$1/.husky"; ln -s "$TMP/outside2" "$1/.husky"; }
+prep_link_us(){ rm -rf "$1/.husky/_"; ln -s "$TMP/outside/_" "$1/.husky/_"; }
+unsafe_case dotdot "../outside/_" prep_none
+unsafe_case abs "$TMP/outside/_" prep_none
+unsafe_case linkhusky ".husky/_" prep_link_husky
+unsafe_case linkunderscore ".husky/_" prep_link_us
+ok "unsafe: symlinked .husky/_ still a link (never followed or replaced)" "$([ -L "$TMP/u-linkunderscore/.husky/_" ] && echo y || echo n)" "y"
+# 8c. a non-.husky/_ hooksPath with its dir missing: a husky that (like the real one) writes core.hooksPath must NEVER run
+wg="$(mkwt wg)"; bash "$OPS/wt-deps.sh" "$wg" >/dev/null 2>&1
+sandbox_git "$R" config core.hooksPath .githooks
+bash "$OPS/wt-deps.sh" "$wg" >"$TMP/og" 2>&1; rc=$?
+ok "custom hooksPath: shared core.hooksPath unchanged" "$(sandbox_git "$R" config --local --get core.hooksPath)" ".githooks"
+ok "custom hooksPath: nothing created" "$([ ! -e "$wg/.githooks" ] && [ ! -e "$wg/_" ] && echo y || echo n)" "y"
+ok "custom hooksPath: wt-deps fails loud" "$([ "$rc" != 0 ] && echo y || echo n)" "y"
+sandbox_git "$R" config core.hooksPath .husky/_
+# 8d. husky dispatcher h missing -> check fails
+wh="$(mkwt wh)"; bash "$OPS/wt-deps.sh" "$wh" >/dev/null 2>&1; rm -f "$wh/.husky/_/h"
+ok "check: _/h missing -> exit 1" "$("$OPS/hooks-installed-check.sh" "$wh" >/dev/null 2>&1; echo $?)" "1"
+GUARD="$OPS/lib/hooks-path-guard.sh"; . "$GUARD"
+ok "guard: sane relative path ok" "$(hooks_path_write_ok "$TMP/w1" .husky/_ 2>/dev/null; echo $?)" "0"
+ok "guard: sibling-prefix escape refused" "$(mkdir -p "$TMP/w1-evil"; ln -sfn "$TMP/w1-evil" "$TMP/w1/lnk"; hooks_path_write_ok "$TMP/w1" lnk/_ 2>/dev/null; echo $?)" "1"; rm -f "$TMP/w1/lnk"
 
 # 9. new-task-worktree.sh: ends with working hooks; refuses success when it cannot
 sandbox_git "$R" remote set-url origin "$TMP/origin.git"; git init -q --bare -b main "$TMP/origin.git"

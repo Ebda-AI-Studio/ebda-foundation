@@ -63,31 +63,49 @@ log() { echo "wt-deps: $*" >&2; }
 
 # --- hooks guarantee wrapper (see header): run the real body in a child, then repair + verify hooks whatever path it took ---
 git_clean() { env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE git "$@"; }
+# shellcheck source=lib/hooks-path-guard.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/hooks-path-guard.sh" 2>/dev/null || . "$HOME/.claude/scripts/lib/hooks-path-guard.sh" 2>/dev/null || hooks_path_write_ok() { echo "hooks-guard: lib/hooks-path-guard.sh missing - refusing to write" >&2; return 1; }
 husky_ver() { sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$1/node_modules/husky/package.json" 2>/dev/null | head -1; }
 post_hooks() {   # $1 = worktree, $2 = body exit code. Returns the final exit code.
-  local wt="$1" rc="$2" hp dir main src chk
+  local wt="$1" rc="$2" hp dir main src chk hp_before hp_after
   [ "$rc" = 0 ] || return "$rc"
   chk="$(dirname "${BASH_SOURCE[0]}")/hooks-installed-check.sh"; [ -x "$chk" ] || chk="$HOME/.claude/scripts/hooks-installed-check.sh"
-  if [ ! -x "$chk" ]; then log "WARN: hooks-installed-check.sh missing - cannot verify git hooks in $wt"; return 0; fi
+  if [ ! -x "$chk" ]; then log "ERROR: hooks-installed-check.sh missing - cannot verify git hooks in $wt (fail closed). Reinstall: bash os/install.sh (from a main-branch ebda-foundation checkout)"; return 1; fi
   # hook mode only touches repos it already trusted (the body exits 0 doing nothing for any other)
   if [ "${WT_DEPS_HOOK:-0}" = 1 ]; then
     { . "$(dirname "${BASH_SOURCE[0]}")/lib/trusted-origin.sh" 2>/dev/null && wt_trusted_repo "$wt"; } || return 0
   fi
   "$chk" "$wt" >/dev/null 2>&1 && return 0
   hp="$(git_clean -C "$wt" config --local --get core.hooksPath 2>/dev/null || true)"
-  case "$hp" in ""|/*) ;; *)
+  if [ -n "$hp" ]; then
+    # ONE guard for every write below (husky re-arm + clone): relative, no `..`, no symlink component, inside the worktree
+    # Only the husky default `.husky/_` is ever repaired: real husky runs `git config core.hooksPath <dir>/_` on the SHARED repo
+    # config, so `husky <dirname>` for any other hooksPath would rewrite it for the main checkout + every worktree.
+    if [ "$hp" != ".husky/_" ]; then
+      log "WARN: core.hooksPath '$hp' is not .husky/_ - repair SKIPPED in $wt, nothing written (the check below will fail loud)"
+    elif ! hooks_path_write_ok "$wt" "$hp"; then
+      log "WARN: core.hooksPath '$hp' is unsafe to write - repair SKIPPED in $wt (the check below will fail loud)"
+    else
     dir="$wt/$hp"
     if [ "${WT_DEPS_HOOK:-0}" != 1 ] && [ -x "$wt/node_modules/.bin/husky" ]; then
-      (cd "$wt" && node_modules/.bin/husky "$(dirname "$hp")" >/dev/null 2>&1) && log "husky hooks re-armed in $wt" || log "WARN: husky re-arm failed in $wt"
+      hp_before="$(git_clean -C "$wt" config --local --get core.hooksPath 2>/dev/null || true)"
+      (cd "$wt" && node_modules/.bin/husky .husky >/dev/null 2>&1) && log "husky hooks re-armed in $wt" || log "WARN: husky re-arm failed in $wt"
+      hp_after="$(git_clean -C "$wt" config --local --get core.hooksPath 2>/dev/null || true)"
+      if [ "$hp_after" != "$hp_before" ]; then   # husky writes the SHARED config: restore + fail
+        git_clean -C "$wt" config --local core.hooksPath "$hp_before"; log "ERROR: husky changed core.hooksPath ('$hp_before' -> '$hp_after'); restored"; return 1
+      fi
     fi
     if ! "$chk" "$wt" >/dev/null 2>&1; then
       main="$(dirname "$(git_clean -C "$wt" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)")"; src="$main/$hp"
-      if [ "$main" != "$wt" ] && [ -d "$src" ] && [ -n "$(husky_ver "$wt")" ] && [ "$(husky_ver "$wt")" = "$(husky_ver "$main")" ]; then
-        rm -rf "$dir"; mkdir -p "$(dirname "$dir")"
+      if [ "$main" != "$wt" ] && [ -d "$src" ] && [ ! -L "$src" ] && [ -n "$(husky_ver "$wt")" ] && [ "$(husky_ver "$wt")" = "$(husky_ver "$main")" ]; then
+        hooks_path_write_ok "$wt" "$hp" || return 1
+        rm -rf "${dir:?}"; mkdir -p "$(dirname "$dir")"
+        hooks_path_write_ok "$wt" "$hp" || return 1   # re-check after mkdir: nothing may have turned into a link
         { cp -cR "$src" "$dir" 2>/dev/null || cp -R "$src" "$dir"; } && log "git hooks dir cloned from the main checkout into $dir"
       fi
-    fi ;;
-  esac
+    fi
+    fi
+  fi
   "$chk" "$wt" || { log "ERROR: git hooks are NOT installed in $wt - refusing to report success"; return 1; }
   return 0
 }

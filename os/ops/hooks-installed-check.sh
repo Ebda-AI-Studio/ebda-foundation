@@ -26,6 +26,7 @@ husky_layout=0
 { [ "$(basename "$hp")" = "_" ] || [ -e "$(dirname "$dir")/pre-push" ]; } && husky_layout=1
 if [ "$husky_layout" = 1 ]; then
   if [ ! -e "$dir/pre-push" ]; then echo "HOOKS NOT INSTALLED: $dir/pre-push is missing - pushes from $TOP would be ungated. Fix: $fix" >&2; exit 1; fi
+  if [ ! -e "$dir/h" ]; then echo "HOOKS NOT INSTALLED: $dir/h (husky's dispatcher) is missing - the stubs would run nothing. Fix: $fix" >&2; exit 1; fi
   if [ ! -x "$dir/pre-push" ]; then echo "HOOKS NOT INSTALLED: $dir/pre-push is not executable - git skips it silently. Fix: $fix" >&2; exit 1; fi
 fi
 exit 0
