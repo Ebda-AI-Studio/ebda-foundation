@@ -90,6 +90,35 @@ describe('weaken guard: residual bypasses (v0.4.7), each from a fixture file', (
       expect(r.some((x) => re.test(x)), `${name}: ${r.join(' | ')}`).toBe(true);
     });
   }
+  const ROUND2: Array<[string, string, RegExp]> = [
+    ['exit 0 as its own line in a multi-line run block', 'exit0-own-line.yml', /^early exit \(a line that is only `exit 0`/],
+    ['cmd || exit 0', 'exit0-or.yml', /^early exit \(`\|\| exit 0`/],
+    ['set +eu', 'set-plus-eu.yml', /^errexit off/],
+    ['set +ex', 'set-plus-ex.yml', /^errexit off/],
+    ['set -u +e', 'set-minus-u-plus-e.yml', /^errexit off/],
+    ['the deploy command only inside echo "..."', 'deploy-in-echo.yml', /^deploy command \(removed from job deploy/],
+    ['the deploy command only in a trailing comment', 'deploy-in-comment.yml', /^deploy command \(removed from job deploy/],
+    ['SKIP_SMOKE: 1 # temp (trailing comment)', 'env-skip-comment.yml', /^skip flag \(env/],
+    ['SKIP_SMOKE: ${{ true }}', 'env-skip-expr.yml', /^skip flag \(env/],
+    ['inline SKIP_SMOKE=1 node ...', 'env-skip-inline.yml', /^skip flag \(inline/],
+    ['SKIP_SMOKE at job level env', 'env-skip-job.yml', /^skip flag \(env/],
+    ['SKIP_VERIFY at workflow level env', 'env-skip-workflow.yml', /^skip flag \(env/],
+    ["branches: [main, '!main']", 'branch-negated.yml', /^trigger branch filter \(push: branches now negates !main\)/],
+    ["paths-ignore: ['**']", 'paths-ignore-all.yml', /^trigger paths filter \(push: paths-ignore now ignores everything/],
+    ['a paths filter added to a trigger that had none', 'paths-added.yml', /^trigger paths filter \(push: a paths filter was added/],
+  ];
+  for (const [name, file, re] of ROUND2) {
+    it(`flags (round 2): ${name}`, () => {
+      const r = weakened(BASE, fx(file)) as string[];
+      expect(r.some((x) => re.test(x)), `${name}: ${r.join(' | ')}`).toBe(true);
+    });
+  }
+  it('round 2 benign: exit 0 && after grep inside the health loop is base behaviour; echo of a deploy name; paths-ignore of docs; set -e kept', () => {
+    expect(weakened(BASE, sub(BASE, '      - name: Deploy worker\n', '      - run: echo "deploying with wrangler deploy next"\n      - name: Deploy worker\n'))).toEqual([]);
+    expect(weakened(BASE, sub(BASE, 'branches: [main]', "branches: [main]\n    paths-ignore: ['docs/**']"))).toEqual([]);
+    expect(weakened(BASE, sub(BASE, '        run: node scripts/smoke.mjs', '        run: |\n          set -eu\n          node scripts/smoke.mjs'))).toEqual([]);
+    expect(weakened(BASE, sub(BASE, '        run: npm test', '        env:\n          CI: 1\n        run: npm test'))).toEqual([]);
+  });
   it('flags: a push trigger with no filter gains branches-ignore: [main] (no-filter-base.yml -> branch-ignore.yml)', () => {
     const r = weakened(fx('no-filter-base.yml'), fx('branch-ignore.yml')) as string[];
     expect(r.some((x) => /^trigger branch filter \(push: branches-ignore now excludes main\)/.test(x)), r.join(' | ')).toBe(true);
