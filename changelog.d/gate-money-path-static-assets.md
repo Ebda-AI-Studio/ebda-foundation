@@ -1,0 +1,1 @@
+- FIX-GATE-STATIC-1 (ops/merge-gate.sh, os/ops/merge-gate.sh, os/standard/merge-gate.md, os/tests/merge-gate-canon.test.sh): the D05-002 money/auth path check no longer counts static assets (images, fonts, non-code files under public/) as sensitive, so deleting apps/marketing/public/logos/paymob.webp is not refused; src/payments/paymob.ts and public/*.ts|js still are
