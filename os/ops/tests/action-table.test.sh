@@ -237,6 +237,36 @@ ok "python3 heredoc urllib to kashier"         "$(bash_rc $'python3 <<EOF\nimpor
 ok "python3 -c unrelated: allow"               "$(bash_rc 'python3 -c "print(1+1)"')" 0
 ok "ruby -e to fawry"                          "$(bash_rc "ruby -e 'require \"net/http\"; Net::HTTP.post(URI(\"https://atfawry.com/x\"), \"a\")'")" 2
 
+echo "--- fourth review: rename-then-run, write-then-run, raw sockets, curl config, concatenated names: each must DENY"
+ok "ln -s \$(which stripe) then run it"        "$(bash_rc 'ln -s $(which stripe) /tmp/x; /tmp/x refunds create')" 2
+ok "cp the stripe binary then run the copy"    "$(bash_rc 'cp /opt/homebrew/bin/stripe /tmp/s2; /tmp/s2 refunds create')" 2
+ok "mv the stripe binary"                      "$(bash_rc 'mv /opt/homebrew/bin/stripe /tmp/pay')" 2
+ok "install sendmail elsewhere"                "$(bash_rc 'install /usr/sbin/sendmail /tmp/m')" 2
+ok "which stripe (locating it to copy)"        "$(bash_rc 'which stripe')" 2
+ok "cp of a substituted path"                  "$(bash_rc 'cp $(command -v stripe) /tmp/s3')" 2
+ok "echo text > f; bash f"                     "$(bash_rc 'echo "stripe refunds create --charge ch_1" > f; bash f')" 2
+ok "printf > script; sh script"                "$(bash_rc 'printf "stripe payouts create" > /tmp/g.sh; sh /tmp/g.sh')" 2
+ok "append >> then run"                        "$(bash_rc 'echo x >> run.sh; bash run.sh')" 2
+ok "tee a file then execute it"                "$(bash_rc 'echo x | tee /tmp/h.sh; /tmp/h.sh')" 2
+ok "write a script with python then run it"    "$(bash_rc 'echo "print(1)" > t.py; python3 t.py')" 2
+ok "cp a script then run the copy"             "$(bash_rc 'cp x.sh y.sh; bash y.sh')" 2
+ok "curl -K config file"                       "$(bash_rc 'curl -K cfg.txt')" 2
+ok "curl --config"                             "$(bash_rc 'curl --config=cfg.txt https://x.example')" 2
+ok "nc to api.stripe.com"                      "$(bash_rc 'nc api.stripe.com 443')" 2
+ok "openssl s_client to api.stripe.com"        "$(bash_rc 'openssl s_client -connect api.stripe.com:443')" 2
+ok "socat to paymob"                           "$(bash_rc 'socat - TCP:accept.paymob.com:443')" 2
+ok "ncat to graph.facebook.com"                "$(bash_rc 'ncat graph.facebook.com 443')" 2
+ok "node -e with a concatenated host"          "$(bash_rc 'node -e "fetch(\"https://api.str\"+\"ipe.com/v1/refunds\")"')" 2
+ok "python -c with a concatenated module name" "$(bash_rc 'python3 -c "import os; getattr(__import__(\"ur\"+\"llib.request\"),\"urlopen\")(\"x\")"')" 2
+ok "ruby -e with concatenated http call"       "$(bash_rc "ruby -e 'require \"net/\"+\"http\"'")" 2
+ok "echo text > file then cat it: allow"       "$(bash_rc 'echo hi > out.log; cat out.log')" 0
+ok "build log redirect then tail: allow"       "$(bash_rc 'npm run build > out.log 2>&1; tail out.log')" 0
+ok "cp a plain file: allow"                    "$(bash_rc 'cp a.txt b.txt')" 0
+ok "ln -s a plain file: allow"                 "$(bash_rc 'ln -s a b')" 0
+ok "which git: allow"                          "$(bash_rc 'which git')" 0
+ok "nc to localhost: allow"                    "$(bash_rc 'nc -z localhost 22')" 0
+ok "python3 -c string concat without network: allow" "$(bash_rc 'python3 -c "print(\"a\"+\"b\")"')" 0
+
 echo "--- fail closed"
 ok "missing config denies Bash"                 "$(echo '{"tool_name":"Bash","tool_input":{"command":"ls"}}' | ACTION_TABLE_CONFIG="$T/none.json" bash "$HOOK" >/dev/null 2>&1; echo $?)" 2
 out="$(echo '{"tool_name":"Bash","tool_input":{"command":"ls"}}' | ACTION_TABLE_CONFIG="$T/none.json" bash "$HOOK" 2>&1)"

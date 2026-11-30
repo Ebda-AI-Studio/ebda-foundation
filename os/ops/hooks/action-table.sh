@@ -179,10 +179,16 @@ def main():
         for bt in re.findall(r"`([^`]*)`", cmd):
             yield from simple_commands(bt, env, depth + 1)
         toks, segs, cur = lex(cmd), [], []
+        created, pending = set(), False  # names this command writes (> >> tee cp mv ln install): running one in the same command is denied
         for t in toks:
             if t and set(t) <= PUNCT:
                 if cur: segs.append(cur)
                 cur = []
+                pending = t in (">", ">>", ">|")
+            elif pending:
+                created.add(t)
+                created.add(t.rsplit("/", 1)[-1])
+                pending = False
             else:
                 cur.append(t)
         if cur: segs.append(cur)
@@ -230,6 +236,20 @@ def main():
                 yield from simple_commands(" ".join(seg), dict(env), depth + 1)
                 continue
             prog = seg[0].rsplit("/", 1)[-1]
+            if prog in created or seg[0] in created or (prog in SHELLS | INTERP and any(t in created or t.rsplit("/", 1)[-1] in created for t in seg[1:])):
+                yield ("$dyn", "runs a file this same command wrote, copied or linked", seg)
+                continue
+            if prog in ("cp", "ln", "mv", "install", "rsync", "ditto", "tee"):
+                args = [t for t in seg[1:] if not t.startswith("-")]
+                if prog != "tee" and any(t.rsplit("/", 1)[-1] in PURE or t == "$" or re.search(r"\$\(|`", t) for t in args):
+                    yield ("$dyn", "copying or linking a queued program (or a substituted path) can rename it past the gate", seg)
+                    continue
+                for t in (args if prog == "tee" else args[-1:]):
+                    created.add(t)
+                    created.add(t.rsplit("/", 1)[-1])
+            if prog in ("which", "whereis") and any(t.rsplit("/", 1)[-1] in PURE for t in seg[1:]):
+                yield ("$dyn", "locating a queued program to alias or copy it", seg)
+                continue
             if prog in cfg.get("http_progs", []):
                 seg = expand_clusters(seg)
             if (re.search(r"\$|`", seg[0]) and not re.match(r"^\$\{?HOME\}?/", seg[0])) or not seg[0]:

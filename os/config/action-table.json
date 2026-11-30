@@ -255,6 +255,34 @@
           "(?i)(api\\.stripe\\.com|paymob|kashier|fawry|instapay|graph\\.facebook\\.com|api\\.whatsapp|api\\.paypal)"
         ]
       }
+    },
+    {
+      "id": "http-config-file",
+      "class": "money-out",
+      "bash": {
+        "prog": "$http_progs",
+        "argv_re": "(^|\\s)(-K|--config)(\\s|=|\\S)"
+      }
+    },
+    {
+      "id": "raw-socket-to-api",
+      "class": "money-out",
+      "bash": {
+        "prog": ["nc", "ncat", "netcat", "socat", "telnet", "openssl"],
+        "argv_re": "(?i)(api\\.stripe\\.com|stripe\\.com|paymob|kashier|fawry|instapay|graph\\.facebook\\.com|api\\.whatsapp|whatsapp\\.net|api\\.paypal)"
+      }
+    },
+    {
+      "id": "inline-concat-network",
+      "class": "money-out",
+      "bash": {
+        "prog": "$inline_progs",
+        "argv_all": [
+          "(^|\\s)(-c|-e|-p|-r|--eval|--print)(\\s|=)",
+          "[\"'`]\\s*\\+|\\+\\s*[\"'`]",
+          "(?i)(fetch|http|urllib|request|socket|axios|XMLHttp|curl|wget|__import__|getattr|require\\(|child_process|subprocess|os\\.system)"
+        ]
+      }
     }
   ],
   "inline_progs": [
@@ -270,5 +298,6 @@
     "lua",
     "awk",
     "gawk"
-  ]
+  ],
+  "payment_hosts": "(?i)(api\\.stripe\\.com|stripe\\.com|paymob|kashier|fawry|instapay|graph\\.facebook\\.com|api\\.whatsapp|whatsapp\\.net|api\\.paypal)"
 }
