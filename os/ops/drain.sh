@@ -16,17 +16,17 @@
 #              --max-ahead (default 3, DRAIN-BATCH-1) merges sit on top of the last green main commit (so up to 3 PRs may merge in a row; main is
 #              re-read before EVERY gate call, and a main that turned red/pending mid-cycle stops the cycle). If the merge's own push run is not
 #              registered yet the previous green run is the newest: bounded by --max-ahead. Unreadable = not green (fail closed). A PR
-#              labelled `fixes-main` may merge while main is red (one per cycle) so the fix for a red main is never deadlocked. A main
+#              labelled `fixes-main-red` may merge while main is red (one per cycle) so the fix for a red main is never deadlocked. A main
 #              run that ended CANCELLED on the newest commit is re-run once per run id+attempt (every main commit gets a full run).
 #   HEAL (G47, DRAIN-HEAL-6/7): a PR whose only red is a CANCELLED/TIMED_OUT run (main-first preemption, hung job) gets that workflow's
 #              run re-run once per run id+attempt (cap 20), for ANY workflow incl. "Deploy change label" - never only the required ones -
 #              but ONLY while main is green with batch room and no main run is queued/in progress (a heal then is a cancel/re-run loop
 #              that starves main CI), and at most (max-ahead - ahead) PRs per cycle, oldest first (DRAIN-HEAL-4).
-#   STARVE (DRAIN-STARVE-1): runners take the NEWEST queued job first, so a required check on a `fixes-main` PR head can sit queued for
-#              hours (#884, 2h20m). Any run on a fixes-main PR's current head queued > --starve-min (default 20) is cancelled and re-run
+#   STARVE (DRAIN-STARVE-1): runners take the NEWEST queued job first, so a required check on a `fixes-main-red` PR head can sit queued for
+#              hours (#884, 2h20m). Any run on a fixes-main-red PR's current head queued > --starve-min (default 20) is cancelled and re-run
 #              (back of the queue, picked next), at most 2 times per RUN ID and --starve-min apart (createdAt does not move on a re-run). Only current
-#              fixes-main heads are touched, never one labelled `hold` (old ghost runs 409). Every re-run is read back and confirmed (RERUN-VERIFIED-1).
-#   FREEZE (--freeze, Ruling MAIN-RED-FREEZE-1): while main CI is RED, every QUEUED run that is not on main and not a fixes-main PR head is
+#              fixes-main-red heads are touched, never one labelled `hold` (old ghost runs 409). Every re-run is read back and confirmed (RERUN-VERIFIED-1).
+#   FREEZE (--freeze, Ruling MAIN-RED-FREEZE-1): while main CI is RED, every QUEUED run that is not on main and not a fixes-main-red PR head is
 #              cancelled (they compete for the runners that main's fix needs; 101 queued runs once starved #884 for 3 h) and recorded in
 #              <name>.frozen; a run whose cancel is refused (409, a ghost that holds no runner) is remembered and never retried. When main turns
 #              green the --thaw-top (default 10) oldest PRs' frozen runs are re-run, AI review first, a batch per cycle; the rest follow.
@@ -320,7 +320,7 @@ money_at_head() { # $1 = PR, $2 = head sha
   rm -f "$st"; return $rc
 }
 
-# DRAIN-STARVE-1: requeue runs of fixes-main PR heads that sat queued too long. Runs every cycle, whatever main's state (main is red when this matters).
+# DRAIN-STARVE-1: requeue runs of fixes-main-red PR heads that sat queued too long. Runs every cycle, whatever main's state (main is red when this matters).
 starve_pass() {
   local p sha id att now n last
   now="$(epoch)"
@@ -344,7 +344,7 @@ starve_pass() {
         else echo "$STARVE_CAP" > "$SD/$NAME.starve-n-$id"; fi   # cancel refused (409 ghost, holds no runner): never retried
       done
   done <<EOS
-$(gh pr list --repo "$REPO" --state open --base main --label fixes-main --limit 30 --json number,headRefOid,labels --jq '.[]|select(all(.labels[]; .name != "hold"))|"\(.number) \(.headRefOid)"' 2>/dev/null)
+$(gh pr list --repo "$REPO" --state open --base main --label fixes-main-red --limit 30 --json number,headRefOid,labels --jq '.[]|select(all(.labels[]; .name != "hold"))|"\(.number) \(.headRefOid)"' 2>/dev/null)
 EOS
 }
 
@@ -353,7 +353,7 @@ EOS
 freeze_pass() {
   [ "$FREEZE" = 1 ] && [ "$MAIN_VERDICT" = red ] || return 0
   local keep id br sha wf att cout crc
-  keep="$(gh pr list --repo "$REPO" --state open --label fixes-main --limit 30 --json headRefName --jq '[.[].headRefName]|join(",")' 2>/dev/null)" || return 0
+  keep="$(gh pr list --repo "$REPO" --state open --label fixes-main-red --limit 30 --json headRefName --jq '[.[].headRefName]|join(",")' 2>/dev/null)" || return 0
   gh run list --repo "$REPO" --status queued --limit 300 --json databaseId,headBranch,headSha,workflowName,attempt 2>/dev/null \
     | python3 -I "$DE" --mode freeze --keep "$keep" 2>/dev/null | while IFS=$'\t' read -r id br sha wf att; do
       [ -n "$id" ] || continue
@@ -425,7 +425,7 @@ EOS
       [ "$UNK_STREAK" -ge 3 ] && log "ALERT: no main $MAIN_WF run could be read for $UNK_STREAK cycles in a row; if the workflow name is wrong pass --main-workflow, or --main-workflow none"
       return 3
     fi
-    log "main not green ($MAIN_VERDICT $MAIN_SHA, +$MAIN_AHEAD since green): only fixes-main PRs"; fixes_only=1
+    log "main not green ($MAIN_VERDICT $MAIN_SHA, +$MAIN_AHEAD since green): only fixes-main-red PRs"; fixes_only=1
   elif [ "$MAIN_VERDICT" = green ]; then
     heal_room=$((MAX_AHEAD - MAIN_AHEAD)); [ "$heal_room" -gt "$MAX_BUILDERS" ] && heal_room="$MAX_BUILDERS"; [ "$heal_room" -gt 0 ] && heal_pass "$heal_room"
   fi
@@ -447,7 +447,7 @@ EOS
     fi
     eligible=$((eligible + 1))
     if [ "$fixes_only" = 1 ]; then
-      # red main: only a PR labelled fixes-main may merge, one per cycle, and only when main is red (not pending/full/unverified)
+      # red main: only a PR labelled fixes-main-red may merge, one per cycle, and only when main is red (not pending/full/unverified)
       if [ "$fixes" != 1 ] || [ "$MAIN_VERDICT" != red ] || [ "$merged" -gt 0 ]; then continue; fi
     fi
     if [ "$moneyneeded" = 1 ] && ! money_at_head "$p" "$sha"; then log "HOLD #$p no ${MONEY_CONTEXT} success on head ${sha:0:8} (a PASS covers one head; fetch errors refuse)"; continue; fi

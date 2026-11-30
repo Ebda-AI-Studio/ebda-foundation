@@ -91,11 +91,11 @@ echo "actions/runs/11/jobs" > "$FK/fail"; rm -f "$T/state/o__r.cancelled.tsv"
 run; [ -z "$(posts)" ] && pass "504 midway (partial data) -> no mutation at all" || fail "504 midway acted ($(posts | tr '\n' ' '))"
 echo "actions/runs?branch=main" > "$FK/fail"; run; [ -z "$(posts)" ] && pass "504 on main runs -> no action" || fail "504 main runs"
 
-# 5. allowlisted branch + fixes-main label untouched
+# 5. allowlisted branch + fixes-main-red label untouched
 reset; main 90:aaa:queued:; jobs 90 "$OLD"; prq 11:fix/main-red:p1:101 13:feat-z:p3:103; jobs 11 "$NEW"; jobs 13 "$NEW"
-echo '[{"name":"fixes-main"}]' > "$FK/labels_103.json"
+echo '[{"name":"fixes-main-red"}]' > "$FK/labels_103.json"
 ALLOW="fix/main-red" run
-[ -z "$(posts)" ] && pass "allowlisted branch and fixes-main label untouched" || fail "allowlist ($(posts | tr '\n' ' '))"
+[ -z "$(posts)" ] && pass "allowlisted branch and fixes-main-red label untouched" || fail "allowlist ($(posts | tr '\n' ' '))"
 
 # 6. main not starved (job queued 2m) -> no action
 reset; main 90:aaa:queued:; jobs 90 "$NEW"; prq 11:feat-x:p1:101; jobs 11 "$NEW"
@@ -298,19 +298,19 @@ reset; main 90:aaa:queued:
 # main jobs read, in call order: 1 = the normal pass, 2 = lease step 1, 3 = step 2 (refill arrives), 4 = step 3 (last job started)
 qjob jobs_90_q.json "$OLD"; sjob jobs_90_s.json "$OLD"; printf 'jobs_90_q.json\njobs_90_q.json\njobs_90_q.json\njobs_90_s.json\n' > "$FK/jobs_90.json.seq"; : > "$FK/jobs_90.json"
 echo '{"workflow_runs":[]}' > "$FK/prq_0.json"
-# arrivals: 21 plain (cancelled), 22 batch PR (protected), 23 fixes-main label (protected), 24 allow-listed branch (protected), 25 already started (left alone)
+# arrivals: 21 plain (cancelled), 22 batch PR (protected), 23 fixes-main-red label (protected), 24 allow-listed branch (protected), 25 already started (left alone)
 runs_json 21:feat-a:pa:201 22:feat-b:pb:202 23:feat-c:pc:203 24:fix/main-red:pd:204 25:feat-e:pe:205 > "$FK/prq_1.json"
 printf 'prq_0.json\nprq_1.json\n' > "$FK/prq.json.seq"; : > "$FK/prq.json"
 for n in 21 22 23 24; do qjob "jobs_$n.json" "$NEW"; done
 echo '{"jobs":[{"status":"queued","created_at":"'"$NEW"'","labels":["self-hosted","ebda-mac"]},{"status":"in_progress","created_at":"'"$NEW"'","labels":["self-hosted","ebda-mac"]}]}' > "$FK/jobs_25.json"
-echo '[{"name":"fixes-main"}]' > "$FK/labels_203.json"
+echo '[{"name":"fixes-main-red"}]' > "$FK/labels_203.json"
 mkdir -p "$T/state"; echo 202 > "$T/state/drain-batch-o__r"
 # the cancelled run is completed+cancelled afterwards, its PR open on the same head, approved
 echo '{"status":"completed","conclusion":"cancelled","run_attempt":1,"head_sha":"pa"}' > "$FK/run_21.json"
 echo '{"state":"open","head":{"sha":"pa"}}' > "$FK/pull_201.json"; echo '[]' > "$FK/reviews_201.json"
 ALLOW="fix/main-red" run
 cancels="$(posts | grep -c '/cancel$')"
-has "actions/runs/21/cancel" && [ "$cancels" = 1 ] && pass "lease: the refill (run 21) is cancelled on arrival; batch PR, fixes-main PR, allow-listed branch and a started run are untouched" || fail "lease cancel set ($(posts | tr '\n' ' '))"
+has "actions/runs/21/cancel" && [ "$cancels" = 1 ] && pass "lease: the refill (run 21) is cancelled on arrival; batch PR, fixes-main-red PR, allow-listed branch and a started run are untouched" || fail "lease cancel set ($(posts | tr '\n' ' '))"
 grep -q "lease ACQUIRED" "$T/log" && pass "lease: acquired when main has a queued job" || fail "no lease acquired"
 grep -q "lease: cancel PR run 21 on arrival .*pool=ebda-mac) so main run" "$T/log" && pass "lease: the cancel log line names the HEAVY pool (pool=ebda-mac)" || fail "heavy cancel line lacks pool=ebda-mac: $(grep 'cancel PR run 21' "$T/log" | head -1)"
 [ ! -e "$T/state/o__r.lease" ] && [ ! -s "$T/state/o__r.lease.tsv" ] && grep -q "lease released" "$T/log" && pass "lease: lease file and lease ledger cleared on release" || fail "lease state left behind"
@@ -322,11 +322,11 @@ reset; main 90:aaa:queued:
 qjob jobs_90_q.json "$OLD"; sjob jobs_90_s.json "$OLD"; printf 'jobs_90_q.json\njobs_90_q.json\njobs_90_q.json\njobs_90_s.json\n' > "$FK/jobs_90.json.seq"; : > "$FK/jobs_90.json"
 echo '{"workflow_runs":[]}' > "$FK/prq_0.json"; runs_json 21:feat-a:pa:201 23:feat-c:pc:203 > "$FK/prq_1.json"
 printf 'prq_0.json\nprq_1.json\n' > "$FK/prq.json.seq"; : > "$FK/prq.json"
-qjob jobs_21.json "$NEW"; qjob jobs_23.json "$NEW"; echo '[{"name":"fixes-main"}]' > "$FK/labels_203.json"
+qjob jobs_21.json "$NEW"; qjob jobs_23.json "$NEW"; echo '[{"name":"fixes-main-red"}]' > "$FK/labels_203.json"
 echo '{"status":"completed","conclusion":"cancelled","run_attempt":1,"head_sha":"pa"}' > "$FK/run_21.json"
 echo '{"state":"open","head":{"sha":"pa"}}' > "$FK/pull_201.json"; echo '[]' > "$FK/reviews_201.json"
 run
-has "actions/runs/21/rerun" && ! has "actions/runs/23/" && [ "$(posts | grep -n 'runs/21/cancel' | cut -d: -f1)" -lt "$(posts | grep -n 'runs/21/rerun' | cut -d: -f1)" ] && grep -q "lease released" "$T/log" && pass "lease: released when main's last job starts, the cancelled run is re-run at once (after its cancel), the fixes-main run never touched" || fail "no release re-run ($(posts | tr '\n' ' '))"
+has "actions/runs/21/rerun" && ! has "actions/runs/23/" && [ "$(posts | grep -n 'runs/21/cancel' | cut -d: -f1)" -lt "$(posts | grep -n 'runs/21/rerun' | cut -d: -f1)" ] && grep -q "lease released" "$T/log" && pass "lease: released when main's last job starts, the cancelled run is re-run at once (after its cancel), the fixes-main-red run never touched" || fail "no release re-run ($(posts | tr '\n' ' '))"
 
 # MAIN-FIRST-MQ-1 on the LEASE path: the same release, but the merge queue has a run in progress: the non-launch run is NOT re-requested, it is handed to the normal ledger
 reset; main 90:aaa:queued:
