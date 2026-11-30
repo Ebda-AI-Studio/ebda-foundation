@@ -1,2 +1,1 @@
 - FDN-GATE-PRETTIER-1 (ops/pre-push-gate.sh, test/pre-push-gate.test.ts, docs/rulings/FDN-GATE-PRETTIER-1.md): optional repo-root `.ebda-gate.json` `{"prettier": "changed-only" | "off"}` scopes the gate's prettier step per repo (default unchanged); ebda-whatsapp has no prettier config and must not be mass-reformatted
-- BUMP-FIXTURE-1 (test/bump-consumers.test.ts): the fixture foundation copies headers-live.mjs and headers-live.policy.json; main CI was red since #223 added them to OPS_FILES

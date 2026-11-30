@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path';
 // @ts-expect-error plain .mjs without types
 import { cmpTag, decide, prBody, run } from '../ops/bump-consumers.mjs';
 // @ts-expect-error plain .mjs without types
-import { check, sync } from '../lib/foundation.mjs';
+import { check, sync, OPS_FILES } from '../lib/foundation.mjs';
 
 const ROOT = resolve(__dirname, '..');
 const g = (cwd: string, ...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd, encoding: 'utf8' });
@@ -143,7 +143,8 @@ describe('apply (local consumer, bare remote, fake gh)', () => {
   it('stages the consumer opsDir: a new and a changed ops script land in the bump commit (lock and files agree)', async () => {
     const src = fixtureFoundation();
     mkdirSync(join(src, 'ops'), { recursive: true });
-    for (const f of ['merge-gate.sh', 'merge-gate-required.mjs', 'pre-push-gate.sh', 'deploy-verify.mjs', 'cron-lint.mjs', 'headers-live.mjs', 'headers-live.policy.json', 'logpush-setup.sh', 'migration-guard.mjs', 'tenant-isolation.mjs', 'two-store.mjs']) cpSync(join(ROOT, 'ops', f), join(src, 'ops', f));
+    // the REAL vendored set (OPS_FILES), never a copy of it: adding a vendored ops file must not break this fixture
+    for (const f of OPS_FILES as string[]) cpSync(join(ROOT, 'ops', f), join(src, 'ops', f));
     g(src, 'add', '.');
     g(src, 'commit', '-qm', 'ops');
     const bare = mkdtempSync(join(tmpdir(), 'bump-bare-'));
