@@ -12,12 +12,12 @@ export function parse(text: string): Entry[] {
     .split(/^\s*- package-ecosystem:/m)
     .slice(1)
     .map((blk) => {
-      const eco = /^\s*['"]?([\w-]+)['"]?/.exec(blk)![1];
+      const eco = /^\s*['"]?([\w-]+)['"]?/.exec(blk)?.[1] ?? '';
       const dirs: string[] = [];
       const one = /^\s*directory:\s*['"]?([^'"\s]+)/m.exec(blk);
-      if (one) dirs.push(one[1]);
+      if (one?.[1]) dirs.push(one[1]);
       const many = /^\s*directories:\s*\n((?:\s+- .+\n?)+)/m.exec(blk);
-      if (many) for (const m of many[1].matchAll(/-\s*['"]?([^'"\s]+)/g)) dirs.push(m[1]);
+      for (const m of (many?.[1] ?? '').matchAll(/-\s*['"]?([^'"\s]+)/g)) if (m[1]) dirs.push(m[1]);
       return { eco, dirs, interval: /interval:\s*['"]?(\w+)/.exec(blk)?.[1] ?? '', grouped: /^\s*groups:/m.test(blk) };
     });
 }
