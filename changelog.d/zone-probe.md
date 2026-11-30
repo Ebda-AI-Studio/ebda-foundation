@@ -1,0 +1,1 @@
+- M09 (ops/zone-probe.mjs, test/zone-probe.test.ts, test/fixtures/zone-probe/): zone probe fails when a host in the brand config domains block has no zone in the Cloudflare zone list (fixture file or read-only API token), plus a hard-coded-host grep; fixtures only in tests
