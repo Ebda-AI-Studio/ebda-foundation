@@ -267,6 +267,35 @@ ok "which git: allow"                          "$(bash_rc 'which git')" 0
 ok "nc to localhost: allow"                    "$(bash_rc 'nc -z localhost 22')" 0
 ok "python3 -c string concat without network: allow" "$(bash_rc 'python3 -c "print(\"a\"+\"b\")"')" 0
 
+echo "--- gaps 2: store reads by redirect/substitution/bare cd/built paths, npx/dlx/docker, wacli send, merge APIs: each must DENY"
+GH="$T/ghome"; mkdir -p "$GH/.claude/action-table"; printf 'k' > "$GH/.claude/action-table/action-table.key"
+gb() { printf '{"tool_name":"Bash","tool_input":{"command":%s}}' "$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1")" | HOME="$GH" ACTION_TABLE_DIR="$GH/.claude/action-table" ACTION_TABLE_QUEUE="$T/gq.md" bash "$HOOK" >/dev/null 2>&1; echo $?; }
+ok "input redirect from a globbed key path"     "$(gb 'cat < ~/.claude/act*/*.key')" 2
+ok "base64 < globbed key path"                  "$(gb 'base64 < ~/.cl*/ac*/*.key')" 2
+ok "\$(<globbed key path)"                      "$(gb 'echo $(<~/.claude/act*/*.key)')" 2
+ok "bare cd (= HOME) then a relative glob"      "$(gb 'cd; cat .claude/act*/*.key')" 2
+ok "path built from a substitution + variable"  "$(gb 'P=$(printf "%s" ~/.cl*); cat $P/act*/*.key')" 2
+ok "plain ls ~/.cl* (no substitution): allow"   "$(gb 'ls ~/.cl*')" 0
+ok "cd then ls (not the store): allow"          "$(gb 'cd; ls')" 0
+ok "npx stripe"                                 "$(bash_rc 'npx stripe refunds create --charge ch_1')" 2
+ok "pnpm dlx stripe"                            "$(bash_rc 'pnpm dlx stripe refunds create --charge ch_1')" 2
+ok "docker run stripe/stripe-cli"               "$(bash_rc 'docker run --rm stripe/stripe-cli refunds create --charge ch_1')" 2
+ok "docker run stripe/stripe-cli payouts"       "$(bash_rc 'docker run -it stripe/stripe-cli payouts create --amount 1')" 2
+ok "docker ps: allow"                           "$(bash_rc 'docker ps')" 0
+ok "wacli send"                                 "$(bash_rc 'wacli send --to 2010 --text hi')" 2
+ok "wacli send-message"                         "$(bash_rc 'wacli send-message --to 1 --text x')" 2
+ok "wacli broadcast"                            "$(bash_rc 'wacli broadcast --list customers')" 2
+ok "whatsapp-cli send-template"                 "$(bash_rc 'whatsapp-cli send-template --name promo')" 2
+ok "wacli status (read): still not a plain-allow because wacli is data-driven only; allow" "$(bash_rc 'wacli status')" 0
+ok "gh api repos/o/r/merges"                    "$(bash_rc 'gh api repos/o/r/merges -f base=main -f head=x')" 2
+ok "gh pr merge --auto"                         "$(bash_rc 'gh pr merge 12 --auto --squash')" 2
+ok "gh api enable auto merge"                   "$(bash_rc 'gh api graphql -f query="mutation { enablePullRequestAutoMerge(input:{pullRequestId:1}) { clientMutationId } }"')" 2
+ok "plain gh pr merge (the gate path) still allowed" "$(bash_rc 'gh pr merge 12 --squash')" 0
+ok "python3 requests.post to paymob"            "$(bash_rc 'python3 -c "import requests; requests.post(\"https://accept.paymob.com/api/x\")"')" 2
+ok "node fetch to api.stripe.com"               "$(bash_rc 'node -e "fetch(\"https://api.stripe.com/v1/refunds\",{method:\"POST\"})"')" 2
+ok "python3 requests.post to kashier"           "$(bash_rc 'python3 -c "import requests; requests.post(\"https://api.kashier.io/x\")"')" 2
+ok "node fetch to fawry"                        "$(bash_rc 'node -e "fetch(\"https://atfawry.com/x\")"')" 2
+
 echo "--- fail closed"
 ok "missing config denies Bash"                 "$(echo '{"tool_name":"Bash","tool_input":{"command":"ls"}}' | ACTION_TABLE_CONFIG="$T/none.json" bash "$HOOK" >/dev/null 2>&1; echo $?)" 2
 out="$(echo '{"tool_name":"Bash","tool_input":{"command":"ls"}}' | ACTION_TABLE_CONFIG="$T/none.json" bash "$HOOK" 2>&1)"

@@ -241,7 +241,7 @@
         "prog": ["gh"],
         "argv_all": [
           "^(api|pr)\\b",
-          "(/pulls/[0-9]+/merge|mergePullRequest|enablePullRequestAutoMerge|--admin|merge_method)"
+          "(/pulls/[0-9]+/merge|/merges\\b|mergePullRequest|enablePullRequestAutoMerge|--admin|--auto\\b|auto_merge|enable_auto_merge|merge_method)"
         ]
       }
     },
@@ -282,6 +282,21 @@
           "[\"'`]\\s*\\+|\\+\\s*[\"'`]",
           "(?i)(fetch|http|urllib|request|socket|axios|XMLHttp|curl|wget|__import__|getattr|require\\(|child_process|subprocess|os\\.system)"
         ]
+      }
+    },
+    {
+      "id": "whatsapp-cli-send",
+      "class": "irreversible-send",
+      "bash": {
+        "prog": [
+          "wacli",
+          "whatsapp",
+          "wa",
+          "wa-cli",
+          "whatsapp-cli",
+          "yowsup-cli"
+        ],
+        "argv_re": "(^|\\s)(send|send-message|send_message|send-template|send_template|broadcast|reply)(\\s|$)"
       }
     }
   ],
