@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v0.4.5
+- UIUX-F3-F4-F5 (design/{components.md,DESIGN.md,copy-glossary.md}, packages/foundation/src/glossary.ts): `AuthShell` spec, copy glossary (auth + onboarding vocabulary, ar + en), guard G8 `glossaryIssues` (banned variants over `messages/*.json`), cookie bar rule (reserves height, never on auth/onboarding routes).
+- UIUX-F1-F2-F6-F7 (design/DESIGN.md, design/components.md, packages/foundation/src/{tokens.ts,tokens.css,guards.ts,change.ts,slugs.ts}, vectors/{change,slugs}.json): icon rule + IconButton spec + guard G7 `iconGlyphIssues`/`baselineViolations`; `info` role is steel (`INFO`, `--ebda-info*`); `formatChange`/`formatRate` small-base rule; `transliterateArabic`/`suggestStoreSlugs` for host slugs.
+
 ## v0.4.4
 - BINDING-LIST-2 (packages/foundation/src/smart-layer/rails/binding-claims.ts, ui-truth.ts, tests): a numbered block whose first step was dropped restarts at 1 (it started at 2 in v0.4.3); a removed marker or label no longer leaves a space before the following punctuation
 
