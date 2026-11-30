@@ -15,6 +15,7 @@ echo "== no-literal-config =="; T0=$SECONDS; bash "$ROOT/os/tests/no-literal-con
 echo "== standard-links =="; T0=$SECONDS; node "$ROOT/os/tests/standard-links.test.mjs" || rc=1; slow "standard-links"
 echo "== os-local-list =="; T0=$SECONDS; bash "$ROOT/os/tests/os-local-list.test.sh" || rc=1; slow "os-local-list"
 echo "== os-config-parity =="; T0=$SECONDS; bash "$ROOT/os/tests/os-config-parity.test.sh" || rc=1; slow "os-config-parity"
+echo "== open-pr-cap =="; T0=$SECONDS; bash "$ROOT/os/tests/open-pr-cap.test.sh" || rc=1; slow "open-pr-cap"
 echo "== install-dryrun =="; T0=$SECONDS; bash "$ROOT/os/tests/install-dryrun.test.sh" || rc=1; slow "install-dryrun"
 echo "== wt-safety (lib) =="; T0=$SECONDS; for t in "$ROOT"/os/ops/lib/__tests__/wt-*.test.sh; do bash "$t" || rc=1; done; slow "wt-safety (lib)"
 echo "== no-bare-fetch-default =="; T0=$SECONDS; bash "$ROOT/os/tests/no-bare-fetch-default.test.sh" || rc=1; slow "no-bare-fetch-default"
