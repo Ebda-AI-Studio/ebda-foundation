@@ -165,3 +165,174 @@ describe('product panel', () => {
     expect(chatExchangeHtml({ label: 'l', customer: '<b>', ai: 'a', aiTag: 't' })).toContain('&lt;b&gt;');
   });
 });
+
+import { KNOWN_VARS, fontFamilyIssues, orangeIssues, targetSizeIssues } from './design-guards';
+
+describe('target size (Decision 40, D12-016)', () => {
+  it('flags CSS targets under 44 px, accepts 44 and var()', () => {
+    expect(targetSizeIssues('.ebda-btn{min-block-size:40px}').map((i) => i.rule)).toEqual(['target-size']);
+    expect(targetSizeIssues('button{height:32px}')).toHaveLength(1);
+    expect(targetSizeIssues('a.cta{min-height:2.5rem}')).toHaveLength(1);
+    expect(targetSizeIssues('.ebda-btn{min-block-size:44px;inline-size:100%}')).toEqual([]);
+    expect(targetSizeIssues('button{min-height:var(--ebda-control-height)}')).toEqual([]);
+    expect(targetSizeIssues('.card{height:20px}')).toEqual([]);
+  });
+  it('48 px on a merchant-flow (selector, tag marker, or file option)', () => {
+    expect(targetSizeIssues('.merchant-flow button{min-height:44px}')).toHaveLength(1);
+    expect(targetSizeIssues('.merchant-flow button{min-height:48px}')).toEqual([]);
+    expect(targetSizeIssues('<button className="merchant-flow min-h-11">x</button>')).toHaveLength(1);
+    expect(targetSizeIssues('<button className="merchant-flow min-h-12">x</button>')).toEqual([]);
+    expect(targetSizeIssues('.ebda-btn{min-height:44px}', { merchantFlow: true })).toHaveLength(1);
+    expect(targetSizeIssues('.ebda-btn{min-height:44px}')).toEqual([]);
+  });
+  it('Tailwind classes: h-10 fails, h-11 and min-h-11 pass, min-h wins over small h, variants are stripped, non-interactive ignored', () => {
+    expect(targetSizeIssues('<button className="h-10 px-3">x</button>')).toHaveLength(1);
+    expect(targetSizeIssues('<a href="/x" class="size-8">x</a>')).toHaveLength(1);
+    expect(targetSizeIssues('<button className="h-[32px]">x</button>')).toHaveLength(1);
+    expect(targetSizeIssues('<button className="h-11">x</button>')).toEqual([]);
+    expect(targetSizeIssues('<button className="h-8 min-h-11">x</button>')).toEqual([]);
+    expect(targetSizeIssues('<button className="md:h-6">x</button>')).toHaveLength(1);
+    expect(targetSizeIssues('<div className="h-4 w-4">x</div>')).toEqual([]);
+    expect(targetSizeIssues('<button className="px-3">x</button>')).toEqual([]);
+  });
+  it('the allow-list needs a reason', () => {
+    expect(targetSizeIssues('/* design-allow: target-size - dense admin table */\nbutton{height:32px}')).toEqual([]);
+    expect(targetSizeIssues('/* design-allow: target-size */\nbutton{height:32px}')).toHaveLength(1);
+  });
+  it('the foundation components.css itself passes', () => {
+    expect(targetSizeIssues(readFileSync(new URL('./components.css', import.meta.url), 'utf8'))).toEqual([]);
+  });
+});
+
+describe('one font family (D12-002)', () => {
+  it('accepts the Plex pair, the token stack and var()', () => {
+    expect(fontFamilyIssues('body{font-family:"IBM Plex Sans Arabic","IBM Plex Sans",system-ui,sans-serif}\n.a{font-family:var(--ebda-font-ui)}\n.b{font:500 1rem/1.5 var(--ebda-font-ui)}')).toEqual([]);
+  });
+  it('flags a second family, in font-family, font shorthand and Tailwind', () => {
+    expect(fontFamilyIssues('body{font-family:Inter,sans-serif}').map((i) => i.rule)).toEqual(['font-family']);
+    expect(fontFamilyIssues('.a{font-family:"Playfair Display",serif}')).toHaveLength(1);
+    expect(fontFamilyIssues('.a{font:500 16px/1.5 Georgia,serif}')).toHaveLength(1);
+    expect(fontFamilyIssues('<p className="font-serif">x</p>')).toHaveLength(1);
+    expect(fontFamilyIssues('<p className="font-mono">x</p>')).toEqual([]);
+    expect(fontFamilyIssues(`<p className="font-['Lora']">x</p>`)).toHaveLength(1);
+    expect(fontFamilyIssues('<p className="font-semibold font-[600]">x</p>')).toEqual([]);
+  });
+  it('allow needs a reason; the foundation CSS passes', () => {
+    expect(fontFamilyIssues('/* design-allow: font-family - merchant storefront look */\n.a{font-family:Lora}')).toEqual([]);
+    expect(fontFamilyIssues(readFileSync(new URL('./components.css', import.meta.url), 'utf8'))).toEqual([]);
+    expect(fontFamilyIssues(readFileSync(new URL('./tokens.css', import.meta.url), 'utf8'))).toEqual([]);
+  });
+});
+
+describe('no orange hue (D12-002)', () => {
+  it('flags #ff7a00 in hex, 3-digit hex, rgb and hsl forms', () => {
+    expect(orangeIssues('.a{color:#ff7a00}').map((i) => i.rule)).toEqual(['orange']);
+    expect(orangeIssues('.a{color:#F60}')).toHaveLength(1);
+    expect(orangeIssues('.a{color:rgb(255,110,1)}')).toHaveLength(1);
+    expect(orangeIssues('.a{color:rgba(255 110 1 / .5)}')).toHaveLength(1);
+    expect(orangeIssues('.a{color:hsl(26 100% 50%)}')).toHaveLength(1);
+  });
+  it('gold, brass, night, white pass (METAL-1)', () => {
+    expect(orangeIssues('.a{color:#B08D57;background:#0b0f1a;border:1px solid #fff;fill:rgb(176,141,87);stroke:hsl(38 35% 50%)}')).toEqual([]);
+  });
+  it('allow needs a reason; foundation CSS and tokens pass', () => {
+    expect(orangeIssues('/* design-allow: orange - merchant preview swatch */\n.a{color:#ff7a00}')).toEqual([]);
+    expect(orangeIssues('.a{color:#ff7a00} /* design-allow: orange */')).toHaveLength(1);
+    expect(orangeIssues(readFileSync(new URL('./tokens.css', import.meta.url), 'utf8'))).toEqual([]);
+    expect(orangeIssues(readFileSync(new URL('./components.css', import.meta.url), 'utf8'))).toEqual([]);
+  });
+});
+
+describe('review round: var() resolution, inline styles, blind spots, ReDoS bounds', () => {
+  it('var(--ebda-control-*) resolves to the token value, unknown var is an issue, declared vars resolve', () => {
+    expect(targetSizeIssues('.ebda-btn{min-block-size:var(--ebda-control-height)}')).toEqual([]);
+    expect(targetSizeIssues('.ebda-btn{min-height:var(--ebda-control-lg)}', { merchantFlow: true })).toEqual([]);
+    expect(targetSizeIssues('button{min-height:var(--mystery)}')[0]?.text).toMatch(/unresolved var/);
+    expect(targetSizeIssues(':root{--tap:32px}\nbutton{min-height:var(--tap)}')[0]?.text).toMatch(/32px < 44px/);
+    expect(targetSizeIssues(':root{--tap:44px}\nbutton{min-height:var(--tap)}')).toEqual([]);
+    expect(targetSizeIssues('button{min-height:var(--mystery, 44px)}')).toEqual([]);
+    expect(targetSizeIssues('button{min-height:var(--mystery)}', { vars: { '--mystery': '48px' } })).toEqual([]);
+  });
+  it('the foundation control tokens are all at least 44 px (Decision 40)', () => {
+    for (const [name, v] of Object.entries(KNOWN_VARS)) expect(v, name).toBeGreaterThanOrEqual(44);
+    expect(KNOWN_VARS['--ebda-control-lg']).toBe(48);
+  });
+  it('every interactive size token (CONTROL, NAV) is at least 44 px', async () => {
+    const { CONTROL, NAV } = await import('./tokens');
+    for (const [k, v] of [...Object.entries(CONTROL).filter(([k]) => k !== 'radius'), ...Object.entries(NAV)]) expect(v, k).toBeGreaterThanOrEqual(44);
+  });
+  it('inline style attribute and JSX style object', () => {
+    expect(targetSizeIssues('<button style="height:32px">x</button>')).toHaveLength(1);
+    expect(targetSizeIssues('<button style="min-height:44px">x</button>')).toEqual([]);
+    expect(targetSizeIssues('<button style={{ height: 32 }}>x</button>')).toHaveLength(1);
+    expect(targetSizeIssues("<button style={{ minHeight: '40px' }}>x</button>")).toHaveLength(1);
+    expect(targetSizeIssues('<button style={{ minHeight: 44 }}>x</button>')).toEqual([]);
+    expect(targetSizeIssues('<a href="/x" style={{ width: 20, height: 20 }}>x</a>')).toHaveLength(1);
+  });
+  it('className expressions and multi-line tags', () => {
+    expect(targetSizeIssues('<button className={cn("h-8 px-2", open && "bg-x")}>x</button>')).toHaveLength(1);
+    expect(targetSizeIssues('<button\n  type="button"\n  className="h-8"\n>x</button>')).toHaveLength(1);
+    expect(targetSizeIssues('<button onClick={() => a > b}>x</button>')).toEqual([]);
+  });
+  it('orange: keyword, oklch, Tailwind class; prose and comments are not flagged', () => {
+    expect(orangeIssues('.a{color:orange}')).toHaveLength(1);
+    expect(orangeIssues('.a{border:1px solid darkorange}')).toHaveLength(1);
+    expect(orangeIssues('.a{color:oklch(0.72 0.19 50)}')).toHaveLength(1);
+    expect(orangeIssues('.a{color:oklch(70% 0.04 85)}')).toEqual([]);
+    expect(orangeIssues('<p className="text-orange-500">x</p>')).toHaveLength(1);
+    expect(orangeIssues('<p className="bg-gold">an orange is a fruit</p>')).toEqual([]);
+    expect(orangeIssues('/* no orange here */\n.a{color:#B08D57}')).toEqual([]);
+  });
+  it('font-family spans lines; monospace generics pass; serif and unknown families do not', () => {
+    expect(fontFamilyIssues('.a{\n  font-family:\n    "IBM Plex Sans Arabic",\n    Inter,\n    sans-serif;\n}')).toHaveLength(1);
+    expect(fontFamilyIssues('code{font-family:ui-monospace,monospace}')).toEqual([]);
+    expect(fontFamilyIssues('code{font-family:monospace}')).toEqual([]);
+    expect(fontFamilyIssues('.a{font-family:serif}')).toHaveLength(1);
+  });
+  it('pathological input stays linear (time bound)', () => {
+    const big = (n: number) => ({
+      spaces: ' '.repeat(n), tags: '<a '.repeat(n), quotes: `<button className="${'h-1 '.repeat(n)}`, braces: `<button x={${'{'.repeat(n)}`, hex: '#'.repeat(n), fn: 'rgb('.repeat(n), font: `font-family:${' '.repeat(n)}x`, imp: `font-family:x${' '.repeat(n)}!`, vars: `--a:${'var(--a)'.repeat(n / 8)}`,
+    });
+    const run = (n: number) => {
+      const t = Date.now();
+      for (const v of Object.values(big(n))) { targetSizeIssues(v); fontFamilyIssues(v); orangeIssues(v); targetSizeIssues(`button{height:${v}}`); }
+      return Date.now() - t;
+    };
+    run(2000); // warm up
+    const t = run(20000);
+    expect(t).toBeLessThan(3000);
+  });
+});
+
+describe('review round 3: colour/font gaps and real linearity', () => {
+  it('orange: alpha hex, hwb, lch, color(), uppercase keyword and function names', () => {
+    expect(orangeIssues('.a{color:#ff7a0080}')).toHaveLength(1);
+    expect(orangeIssues('.a{color:#f70a}')).toHaveLength(1);
+    expect(orangeIssues('.a{color:hwb(28 0% 0%)}')).toHaveLength(1);
+    expect(orangeIssues('.a{color:lch(70% 100 60)}')).toHaveLength(1);
+    expect(orangeIssues('.a{color:color(srgb 1 0.48 0)}')).toHaveLength(1);
+    expect(orangeIssues('.a{color:ORANGE}')).toHaveLength(1);
+    expect(orangeIssues('.a{color:RGB(255,122,0)}')).toHaveLength(1);
+    expect(orangeIssues('.a{color:#B08D5780;background:hwb(38 30% 40%);fill:lch(60% 40 80);stroke:color(srgb 0.69 0.55 0.34)}')).toEqual([]);
+  });
+  it('font: JS fontFamily key (string and template values), quoted key, identifiers ignored', () => {
+    expect(fontFamilyIssues("const s = { fontFamily: 'Inter, sans-serif' }")).toHaveLength(1);
+    expect(fontFamilyIssues('const s = { fontFamily: "Playfair Display" }')).toHaveLength(1);
+    expect(fontFamilyIssues('const s = { "fontFamily": `Lora, serif` }')).toHaveLength(1);
+    expect(fontFamilyIssues("const s = { fontFamily: '\"IBM Plex Sans Arabic\", sans-serif' }")).toEqual([]);
+    expect(fontFamilyIssues('const s = { fontFamily: FONT.stack }')).toEqual([]);
+  });
+  it('repeated and minified input is linear (time bound per input, all three guards)', () => {
+    const cases: Record<string, string> = {
+      'font-family x20000': 'font-family:'.repeat(20000), 'font-family x200000': 'font-family:'.repeat(200000),
+      'minified font-family 340KB': 'a{font-family:x;}'.repeat(20000), 'minified orange 300KB': 'a{color:orange}'.repeat(20000),
+      'minified hex': 'a{color:#ff7a00}'.repeat(20000), 'open braces': '{'.repeat(50000), 'buttons': 'button{height:1px}'.repeat(20000),
+      'tags': '<button className="h-1">'.repeat(20000), 'lt-brace': '<a {'.repeat(20000), 'js keys': "fontFamily:'x',".repeat(20000), 'hash': '#abc '.repeat(60000),
+    };
+    for (const [name, v] of Object.entries(cases)) {
+      const t = Date.now();
+      targetSizeIssues(v); fontFamilyIssues(v); orangeIssues(v);
+      expect(Date.now() - t, name).toBeLessThan(1500);
+    }
+  });
+});

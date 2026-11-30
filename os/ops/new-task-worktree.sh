@@ -59,6 +59,21 @@ if [ "${WT_FORCE:-0}" != "1" ] && [ "${free_kb:-0}" -lt $((MIN_FREE_GB*1024*1024
   exit 3
 fi
 
+# Open-PR cap (constitution M05, OS_OPEN_PR_CAP in os/config/os.env, default 15): too many open PRs for the repo = no new worktree.
+# Unreadable GitHub (no gh, no network, no origin slug) cannot be counted, so it does not block (the cap is a WIP limit, not a safety gate).
+# WT_FORCE=1 overrides, like the disk floor. The cap is per repo, counted with `gh pr list --state open`.
+CAP="${OS_OPEN_PR_CAP:-15}"
+SLUGPATH="$(git -C "$ROOT" remote get-url origin 2>/dev/null | sed -E 's#/+$##; s#^.*[:/]([^/:]+/[^/]+)$#\1#; s#\.git$##')"
+if [ "${WT_FORCE:-0}" != "1" ] && [ -n "$SLUGPATH" ]; then
+  open_n="$(gh pr list --repo "$SLUGPATH" --state open --limit 200 --json number --jq length 2>/dev/null || true)"
+  case "$open_n" in ''|*[!0-9]*) ;; *)
+    if [ "$open_n" -gt "$CAP" ]; then
+      printf 'REFUSING: %s has %s open PRs, above the cap of %s (OS_OPEN_PR_CAP, constitution M05). Merge or close PRs first; WT_FORCE=1 overrides.\n' "$SLUGPATH" "$open_n" "$CAP" >&2
+      exit 4
+    fi ;;
+  esac
+fi
+
 SLUG="$(printf '%s' "$BRANCH" | tr '/' '-')"
 WT="$WT_ROOT_DIR/${REPO}__${SLUG}"
 # Already created on the OTHER volume (e.g. before the SSD was mounted)? Reuse it rather than make a twin.
@@ -75,7 +90,7 @@ DEF="$(git -C "$ROOT" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/d
 if [ -z "$DEF" ]; then for b in main master; do git -C "$ROOT" show-ref --verify --quiet "refs/remotes/origin/$b" && { DEF="$b"; break; }; done; fi
 [ -z "$DEF" ] && DEF="main"
 if grep -qx "worktree $WT" < <(git -C "$ROOT" worktree list --porcelain); then
-  echo "already exists: $WT"; exit 0
+  echo "already exists: $WT"; bash "$(dirname "$0")/hooks-installed-check.sh" "$WT" || exit 1; exit 0
 fi
 # Reuse the branch if it already exists (e.g. resuming), else create off fresh default.
 if git -C "$ROOT" show-ref --verify --quiet "refs/heads/$BRANCH"; then
@@ -91,6 +106,12 @@ fi
 # Deps via the shared APFS-clone cache (near-zero disk). Non-fatal; WT_SKIP_DEPS=1 to skip.
 if [ "${WT_SKIP_DEPS:-0}" != "1" ] && [ -f "$WT/package.json" ] && [ -x "$(dirname "$0")/wt-deps.sh" ]; then
   bash "$(dirname "$0")/wt-deps.sh" "$WT" || echo "WARN: wt-deps failed - run: wt-deps.sh $WT" >&2
+fi
+# Hooks gate (2026-11-30): a repo that declares core.hooksPath (husky -> .husky/_) but has no such dir in the new worktree runs
+# NO pre-push hook, silently (ebda-store: three ungated pushes). wt-deps.sh repairs it; this refuses to report success otherwise.
+# Runs even with WT_SKIP_DEPS=1 / no package.json: skipping deps never excuses a fail-open gate.
+if ! bash "$(dirname "$0")/hooks-installed-check.sh" "$WT"; then
+  echo "ERROR: worktree $WT was created but its git hooks are not installed - do NOT push from it until fixed." >&2; exit 1
 fi
 echo "✅ worktree: $WT"
 echo "   branch:   $BRANCH (off origin/$DEF)"

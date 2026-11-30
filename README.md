@@ -18,11 +18,12 @@ Why one repo: Ruling FDN-OS-1 (`docs/rulings/FDN-OS-1.md`). The OS port is in pr
 | Module | Exports | Example |
 |---|---|---|
 | `brand` | `EBDA` (names en/ar, products, colours, domains), `brandName`, `BARE_EN`, `BARE_AR` | `brandName('ar')` |
-| `tokens` | `TOKENS`, `isOrange`, `tokens.css` (night, gold, lift, cream; no orange) | `isOrange('#FF6E01')` |
+| `tokens` | `TOKENS`, `INFO`, `isOrange`, `tokens.css` (night, gold, lift, cream; no orange) | `isOrange('#FF6E01')` |
 | `phone` | `normaliseE164`, `isE164`, `isEgyptianNational`, `asciiDigits`, `stripBidi` | `normaliseE164('٠١٠٠١٢٣٤٥٦٧')` |
 | `buyer` | `buyerKey`, `buyerKeyProbe` (HMAC-SHA256 of the E.164, lowercase hex) | `await buyerKey(secret, '+201001234567')` |
 | `text` | `foldArabic`, `indexTokens`, `phoneDigits` | `foldArabic('أحذية')` |
-| `slugs` | `RESERVED_SLUGS`, `isReservedSlug`, `isDemoShowroomSlug`, `slugFormatError` | `isReservedSlug('wa')` |
+| `change` | `formatChange`, `formatRate` (small-base rule: % only when prev >= 10 and <= 999%, rate only when denominator >= 30) | `formatChange(1, 3, 'en')` |
+| `slugs` | `RESERVED_SLUGS`, `isReservedSlug`, `isDemoShowroomSlug`, `slugFormatError`, `transliterateArabic`, `suggestStoreSlugs` | `isReservedSlug('wa')` |
 | `observe` (`@ebda/foundation/observe`) | `telegramAlert`, `buildAlertText`, `memoryThrottle`, `scrubEvent`, `maskPhones`, `redactEmails`, `maskPhone`, `maskEmail`, `scrubEmails`, `redactFreeText`, `safeMessage`, `errClass`, `redactSensitiveQuery`, `redactPathSecrets`, `scrubSentryEvent`, `scrubPostHogCapture` | `maskPhones('01012345678')` is `[phone]`; vectors in `vectors/redaction.json` |
 | `web/search` (`@ebda/foundation/web/search`) | `useLiveSearch` (1 char, 150 ms, abort stale), `useListboxNav` (ARIA combobox), `highlightSegments`; `text` also has `searchTokens`, `escapeLike`, the hamza fold (`foldArabicHamza`, `searchWordPairs`, `indexTextBoth`, `sameSearchTerm`). Imports `react` (the product's own; no peer pin) | vectors in `vectors/arabic-search.json` |
 | `studio-pages` | `createStudioPages(brand, markSvg)` -> `renderStudioPage` (the shared 404 / coming-soon / reserved shell, ar + en), `studioHostPlan`, `STUDIO_PAGE_HEADERS`; `pickStudioLang`, `HSTS_VALUE`, `StudioBrand` | `createStudioPages(BRAND, brandMarkSvg).renderStudioPage({ lang: 'ar', kind: 'not-found' })` |
@@ -33,8 +34,9 @@ Why one repo: Ruling FDN-OS-1 (`docs/rulings/FDN-OS-1.md`). The OS port is in pr
 | `instapay-state` | `nextAutoState`, `autoConfirmKey`, `revertKey`, `revertGraceUntil`, `firstPaymentCapMinor`, `FREE_PLAN_FIRST_PAYMENT_CAP_MINOR`, `isCleanPayment`, `unusedCreditsToRemove` | lifecycle table, 48 h grace, first-payment cap (one plan month; a free plan 500 EGP, INSTAPAY-CAP-2), clean payment = in a SENT digest and not reverted (INSTAPAY-CLEAN-1) |
 | `instapay-dedupe` | `DuplicateIndex`, `D1DuplicateIndex`, `MemoryDuplicateIndex`, `DEDUPE_SCHEMA_SQL`, `duplicateIndexContract` | platform-global reference + image index; each product runs the contract on its real D1 |
 | `instapay-digest` | `formatDigestPages` (every payment gets a tap button, 20 per message), `formatDigest`, `formatWaiting`, `encodeTap`, `decodeTap`, `signBridge(secret, body, ts, 'notify'\|'revert')`, `verifyBridge` | digest text, `ip:` Telegram tap codec, direction-labelled HMAC bridge signature with a 5 minute window |
+| `glossary` | `GLOSSARY_BANNED`, `GLOSSARY_SCOPES`, `glossaryIssues` (G8: banned Arabic auth/onboarding variants in `messages/*.json`; list in `design/copy-glossary.md`) | `glossaryIssues('ar.json', messages)` |
 
-`vectors/*.json` are the shared test vectors (phone, buyer-key, buyer-key-probe, arabic, arabic-hamza, arabic-search, redaction, slugs, instapay-decision, instapay-extract). `legal/` holds the counsel-approved clauses and Chat legal texts, vendored byte for byte under `<dir>/legal/` (Ruling FDN-LEGAL-1). `ops/` holds the shared gate scripts, vendored with `--ops` (Ruling FDN-OPS-1). Not shared yet (planned, see the program plan): search hooks, contracts, identity, observe, erasure, guard, ops scripts.
+`vectors/*.json` are the shared test vectors (change, phone, buyer-key, buyer-key-probe, arabic, arabic-hamza, arabic-search, redaction, slugs, instapay-decision, instapay-extract). `legal/` holds the counsel-approved clauses and Chat legal texts, vendored byte for byte under `<dir>/legal/` (Ruling FDN-LEGAL-1). `ops/` holds the shared gate scripts, vendored with `--ops` (Ruling FDN-OPS-1). Not shared yet (planned, see the program plan): search hooks, contracts, identity, observe, erasure, guard, ops scripts.
 
 **Not shared:** anything that imports a product's DB, env or domain types (tenants, checkout, payments, schema, migrations, flags, `wrangler.jsonc`, full legal documents, product copy).
 
@@ -44,7 +46,7 @@ Why one repo: Ruling FDN-OS-1 (`docs/rulings/FDN-OS-1.md`). The OS port is in pr
 
 ## Commands
 
-- `sync --target <repo> --dir <dir> --parity <path> [--ops <dir>]` (`--ops scripts/foundation` also vendors `merge-gate.sh`, `merge-gate-required.mjs`, `pre-push-gate.sh`, `deploy-verify.mjs`, `cron-lint.mjs`, `logpush-setup.sh`; once the lock names an ops dir, later syncs keep it) (needs a clean, committed foundation checkout; the lock records its commit)
+- `sync --target <repo> --dir <dir> --parity <path> [--ops <dir>]` (`--ops scripts/foundation` also vendors `merge-gate.sh`, `merge-gate-required.mjs`, `pre-push-gate.sh`, `deploy-verify.mjs`, `cron-lint.mjs`, `headers-live.mjs`, `headers-live.policy.json`, `logpush-setup.sh`, `migration-guard.mjs`, `tenant-isolation.mjs`, `two-store.mjs`; once the lock names an ops dir, later syncs keep it) (needs a clean, committed foundation checkout; the lock records its commit)
 - `check [--target <repo>]` lock vs files, naming the offending file
 - `status <repo>...` locks of the repos, the latest tag (`git ls-remote`) and whether the vendored content is identical
 - `new ebda-<x> [--display "Ebda X"] [--display-ar "…"] [--no-remote] [--no-install] [--out <dir>]` scaffold a Hono + D1 + Durable Object Worker, vendor the foundation, `git init`, and (unless `--no-remote`) create `Ebda-AI-Studio/ebda-<x>` privately and set `EBDA_RUNS_ON`

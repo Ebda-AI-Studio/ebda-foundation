@@ -1,0 +1,28 @@
+# CODEOWNERS for ebda-foundation (canon D05-044, D07-007). The last matching pattern wins.
+# These are the paths that gate merges and production: a PR touching them is reviewed by the owner below.
+# Whether review is REQUIRED is a repo ruleset setting (main-protection, "Require review from Code Owners"), changed separately by Ahmad, not by this file.
+# test/codeowners.test.ts fails when a path below loses its owner; docs/codeowners/ holds the ready-to-copy files for ebda-store and ebda-whatsapp.
+
+# default: everything is owned
+*                                   @voidengineer-911
+
+# workflows, the PR template, dependabot, and this file itself (a PR cannot widen its own gate)
+/.github/                           @voidengineer-911
+/create/skeleton/.github/           @voidengineer-911
+
+# merge gate, deploy and ops scripts, the OS layer's ops, hooks and cloud runtime
+/ops/                               @voidengineer-911
+/os/ops/                            @voidengineer-911
+/os/cloud/                          @voidengineer-911
+/os/install.sh                      @voidengineer-911
+
+# CI guards (pr-quality, ai-review, risky paths)
+/ci/                                @voidengineer-911
+
+# shared library every product consumes
+/lib/                               @voidengineer-911
+
+# auth, webhook and money-adjacent standards
+/os/standard/auth*.md               @voidengineer-911
+/os/standard/js-ts-authz.md         @voidengineer-911
+/os/standard/webhook-*.md           @voidengineer-911

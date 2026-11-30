@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 // @ts-expect-error plain .mjs without types
 import { cmpTag, decide, prBody, run } from '../ops/bump-consumers.mjs';
 // @ts-expect-error plain .mjs without types
-import { check, sync } from '../lib/foundation.mjs';
+import { check, sync, OPS_FILES } from '../lib/foundation.mjs';
 
 const ROOT = resolve(__dirname, '..');
 const g = (cwd: string, ...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd, encoding: 'utf8' });
@@ -133,6 +134,49 @@ describe('apply (local consumer, bare remote, fake gh)', () => {
       // second run: the branch is on the remote and the lock is current -> nothing more
       const again = await lines((log) => run(['--consumers', 'ebda-store=Ebda-AI-Studio/ebda-store', '--consumer-dir', `ebda-store=${store}`], log, { root: src }));
       expect(again.join('\n')).toContain('nothing to do');
+    } finally {
+      delete process.env.EBDA_BUMP_GH;
+      delete process.env.FAKE_LOG;
+    }
+  });
+
+  it('stages the consumer opsDir: a new and a changed ops script land in the bump commit (lock and files agree)', async () => {
+    const src = fixtureFoundation();
+    mkdirSync(join(src, 'ops'), { recursive: true });
+    // the REAL vendored set (OPS_FILES), never a copy of it: adding a vendored ops file must not break this fixture
+    for (const f of OPS_FILES as string[]) cpSync(join(ROOT, 'ops', f), join(src, 'ops', f));
+    g(src, 'add', '.');
+    g(src, 'commit', '-qm', 'ops');
+    const bare = mkdtempSync(join(tmpdir(), 'bump-bare-'));
+    g(bare, 'init', '-q', '--bare');
+    const store = mkdtempSync(join(tmpdir(), 'bump-store-'));
+    g(store, 'init', '-q', '-b', 'main');
+    sync({ target: store, dir: 'vendor/foundation', parity: 'test/foundation-parity.test.ts', ops: 'scripts/foundation', root: src });
+    const lock = JSON.parse(readFileSync(join(store, 'foundation.lock.json'), 'utf8'));
+    // the consumer is behind: it lacks two-store.mjs and holds an old merge-gate.sh, and its lock says so
+    delete lock.files['scripts/foundation/two-store.mjs'];
+    writeFileSync(join(store, 'scripts/foundation/merge-gate.sh'), '# old gate\n');
+    lock.files['scripts/foundation/merge-gate.sh'] = createHash('sha256').update('# old gate\n').digest('hex');
+    writeFileSync(join(store, 'foundation.lock.json'), JSON.stringify({ ...lock, tag: 'v0.3.2' }, null, 2));
+    rmSync(join(store, 'scripts/foundation/two-store.mjs'));
+    g(store, 'add', '.');
+    g(store, 'commit', '-qm', 'old');
+    g(store, 'remote', 'add', 'origin', bare);
+    g(store, 'push', '-q', 'origin', 'main');
+    process.env.EBDA_BUMP_GH = fakeGh();
+    process.env.FAKE_LOG = join(mkdtempSync(join(tmpdir(), 'bump-log-')), 'calls');
+    try {
+      const out = await lines((log) => run(['--consumers', 'ebda-store=Ebda-AI-Studio/ebda-store', '--consumer-dir', `ebda-store=${store}`], log, { root: src }));
+      expect(out.join('\n')).toContain('ebda-store: opened');
+      const branch = `chore/foundation-${TAG}`;
+      expect(g(bare, 'show', `${branch}:scripts/foundation/two-store.mjs`)).toContain('two');
+      expect(g(bare, 'show', `${branch}:scripts/foundation/merge-gate.sh`)).not.toContain('# old gate');
+      const pushedLock = JSON.parse(g(bare, 'show', `${branch}:foundation.lock.json`));
+      expect(Object.keys(pushedLock.files)).toContain('scripts/foundation/two-store.mjs');
+      // the branch as committed is internally consistent: a clean checkout of it passes the parity check
+      const clone = mkdtempSync(join(tmpdir(), 'bump-clone-'));
+      g(clone, 'clone', '-q', '-b', branch, bare, 'c');
+      expect(check(join(clone, 'c'))).toEqual([]);
     } finally {
       delete process.env.EBDA_BUMP_GH;
       delete process.env.FAKE_LOG;

@@ -1,0 +1,330 @@
+{
+  "version": 1,
+  "doc": "Action table (canon D02-015, constitution rule 9). os/ops/hooks/action-table.sh reads this file. A tool call that matches a `queued` rule is DENIED (exit 2) and parked in the approvals-queue file with decision / default taken / cost if wrong, so the session keeps executing the rest of its plan; Ahmad approves by marking the entry (see approved_when). Everything else is allowed: `auto` rules are explicit carve-outs for ONE simple command checked FIRST (they never hide a following command), and an unmatched call is allowed (reversible or informational). The hook fails closed on a missing config, an unparsable payload or command, and an internal error. Matching is per shell segment after shlex tokenising, so `git commit -m 'refund fix'` and `echo stripe refunds create` never match. Limits: legal-promise detection is by channel (e-sign, outbound mail), not by message content.",
+  "queue_file": {
+    "env": "ACTION_TABLE_QUEUE",
+    "default": "~/.claude/handoff/approvals-queue.md"
+  },
+  "approved_when": "the action id has a line in approved.tsv (default ~/.claude/action-table/) whose HMAC-SHA256 over id + quote verifies with the 600-mode key there; written only by os/ops/action-table-approve.sh from Ahmad's own terminal (needs a TTY); the quote is Ahmad's words relayed by the main session (M19); one approval allows that exact action; a hand-written status in the queue file is ignored",
+  "shell_progs": [
+    "awk",
+    "bash",
+    "bun",
+    "deno",
+    "gawk",
+    "lua",
+    "node",
+    "npm",
+    "npx",
+    "perl",
+    "php",
+    "pnpm",
+    "python",
+    "python3",
+    "ruby",
+    "sh",
+    "tsx",
+    "wacli",
+    "yarn",
+    "zsh"
+  ],
+  "http_progs": ["curl", "wget", "http", "https", "xh"],
+  "http_write_re": "(?i)(-X\\s*(POST|PUT|PATCH|DELETE)|--request[=\\s]\\s*(POST|PUT|PATCH|DELETE)|(^|\\s)-d(\\s|=|\\S)|--data|--json|(^|\\s)-F\\s|--form|(^|\\s)-T\\s|--upload-file|--post-data|--post-file|--body-data|--body-file|--method[=\\s]\\s*(POST|PUT|PATCH|DELETE)|^(POST|PUT|PATCH|DELETE)\\s)",
+  "classes": {
+    "money-out": {
+      "decision": "Ahmad approves money leaving an account (payout, transfer, charge, wallet or ledger write) before it runs",
+      "default_taken": "denied: nothing was moved; the session continued with the rest of its plan",
+      "cost_if_wrong": "a payout or charge that should have happened is late by one approval cycle; one that should not have happened is real money out that may not reverse"
+    },
+    "refund": {
+      "decision": "Ahmad approves each refund before it runs (refunds are decided by the merchant or Ahmad, never by an agent)",
+      "default_taken": "denied: no refund was issued; the order stays as it is",
+      "cost_if_wrong": "a customer waits one approval cycle longer; a wrong refund is money out and, if it exceeds the charge, a bookkeeping hole"
+    },
+    "dispute": {
+      "decision": "Ahmad answers or closes each payment dispute (the evidence window is short, so queue it early)",
+      "default_taken": "denied: no dispute response or closure was sent",
+      "cost_if_wrong": "a missed evidence window loses the dispute and the amount; a wrong response can lose it too"
+    },
+    "legal-promise": {
+      "decision": "Ahmad approves anything that commits Ebda legally (a contract sent for signature, a signed or voided envelope, a guarantee)",
+      "default_taken": "denied: nothing was sent or signed",
+      "cost_if_wrong": "a deal waits one approval cycle; a wrong commitment binds the company and cannot be unsent"
+    },
+    "irreversible-send": {
+      "decision": "Ahmad approves a message that reaches a customer, merchant or third party (WhatsApp, email, broadcast) before it is sent",
+      "default_taken": "denied: nothing was sent; the draft stays local",
+      "cost_if_wrong": "a message goes out one approval cycle late; a wrong one cannot be recalled and may breach consent or promise something"
+    },
+    "merge-bypass": {
+      "decision": "merging goes through ops/merge-gate.sh only; a direct API or --admin merge needs Ahmad (admin bypass is logged and alerted the same hour)",
+      "default_taken": "denied: nothing was merged",
+      "cost_if_wrong": "the PR waits for the gate; a merge around it can put a red or unreviewed change on main"
+    },
+    "unresolved-command": {
+      "decision": "the program or code cannot be judged (variable/substitution command word, alias, a shell or interpreter reading code from stdin, a pipe or process substitution, eval of dynamic text); write the command out so it can be judged",
+      "default_taken": "denied: nothing ran",
+      "cost_if_wrong": "a harmless command is retried once with the program spelled out; an unjudged one could be any of the classes above"
+    }
+  },
+  "auto": [
+    {
+      "id": "merge-gate",
+      "bash": {
+        "prog": ["merge-gate.sh", "merge-train.sh", "drain.sh"],
+        "argv_re": ""
+      },
+      "why": "the scripted merge gate is the allowed path"
+    },
+    {
+      "id": "notify-ahmad",
+      "bash": {
+        "prog": ["brain-send", "brain-send.sh", "notify.sh"],
+        "argv_re": ""
+      },
+      "why": "informational: a message to Ahmad himself"
+    },
+    {
+      "id": "test-runners",
+      "bash": {
+        "prog": ["npx", "npm", "pnpm", "yarn", "bun"],
+        "argv_re": "^((run\\s+)?(test|lint|typecheck|vitest|jest|playwright)\\b)"
+      },
+      "why": "tests and linters (anchored at the start of the arguments, so `node refund.mjs test` does not match)"
+    },
+    {
+      "id": "mcp-read",
+      "mcp": {
+        "tool_re": "__(list|get|search|read|find|query|describe|fetch|retrieve|show)_(?![a-z_]*(send|create|update|delete|issue|capture|pay|transfer|close|void|sign|reply|forward))[a-z_]*$"
+      },
+      "why": "read-only MCP verbs are informational"
+    }
+  ],
+  "queued": [
+    {
+      "id": "stripe-money-out",
+      "class": "money-out",
+      "bash": {
+        "prog": ["stripe"],
+        "argv_re": "\\b(payouts?|transfers?|topups?|payment_intents?|charges?|invoices?)\\s+(create|capture|confirm|pay|finalize|send)\\b|(^|\\s)(post|delete)\\s+/"
+      }
+    },
+    {
+      "id": "stripe-refund",
+      "class": "refund",
+      "bash": {
+        "prog": ["stripe"],
+        "argv_re": "\\brefunds?\\s+(create|update|cancel)\\b"
+      }
+    },
+    {
+      "id": "stripe-dispute",
+      "class": "dispute",
+      "bash": {
+        "prog": ["stripe"],
+        "argv_re": "\\bdisputes?\\s+(update|close)\\b"
+      }
+    },
+    {
+      "id": "payment-host-write",
+      "class": "money-out",
+      "bash": {
+        "prog": "$http_progs",
+        "argv_all": [
+          "(paymob|kashier|fawry|instapay|stripe\\.com|paypal|myfatoorah)",
+          "$http_write_re"
+        ]
+      }
+    },
+    {
+      "id": "d1-money-write",
+      "class": "money-out",
+      "bash": {
+        "prog": ["wrangler", "npx", "pnpm", "yarn", "bunx", "bun", "npm"],
+        "argv_all": [
+          "\\bd1\\s+execute\\b",
+          "--remote",
+          "(?i)(\\b(update|insert|delete|drop|alter|replace|create)\\b|--file|(^|\\s)-f\\b)"
+        ]
+      }
+    },
+    {
+      "id": "sdk-money-call",
+      "class": "money-out",
+      "bash": {
+        "prog": "$shell_progs",
+        "argv_re": "(?i)stripe[._]?(refund|payout|transfer|charge|paymentintent|topup|dispute)s?[._](create|modify|update|capture|confirm|close|cancel)"
+      }
+    },
+    {
+      "id": "refund-script",
+      "class": "refund",
+      "bash": {
+        "prog": "$shell_progs",
+        "argv_re": "(?i)(^|[\\s/_.-])refunds?([\\s._-]|$)"
+      }
+    },
+    {
+      "id": "dispute-script",
+      "class": "dispute",
+      "bash": {
+        "prog": "$shell_progs",
+        "argv_re": "(?i)(^|[\\s/_.-])disputes?([\\s._-]|$)"
+      }
+    },
+    {
+      "id": "whatsapp-http-send",
+      "class": "irreversible-send",
+      "bash": {
+        "prog": "$http_progs",
+        "argv_all": [
+          "graph\\.facebook\\.com.*messages|api\\.whatsapp",
+          "$http_write_re"
+        ]
+      }
+    },
+    {
+      "id": "whatsapp-script-send",
+      "class": "irreversible-send",
+      "bash": {
+        "prog": "$shell_progs",
+        "argv_re": "\\bsend[-_]?(message|template|whatsapp|wa|broadcast|campaign)\\b|\\bwhatsapp[-_ ]send\\b"
+      }
+    },
+    {
+      "id": "mail-send",
+      "class": "irreversible-send",
+      "bash": {
+        "prog": ["sendmail", "mail", "mutt", "msmtp", "swaks"],
+        "argv_re": ""
+      }
+    },
+    {
+      "id": "mcp-money-out",
+      "class": "money-out",
+      "mcp": {
+        "tool_re": "(?i)__[a-z_]*(payout|transfer|charge|topup|pay_?bill|pay_?invoice|send_?money|capture)[a-z_]*$|__(create_?)?payment[a-z_]*$"
+      }
+    },
+    {
+      "id": "mcp-refund",
+      "class": "refund",
+      "mcp": {
+        "tool_re": "(?i)__\\w*refund\\w*$"
+      }
+    },
+    {
+      "id": "mcp-dispute",
+      "class": "dispute",
+      "mcp": {
+        "tool_re": "(?i)__\\w*dispute\\w*$"
+      }
+    },
+    {
+      "id": "mcp-send",
+      "class": "irreversible-send",
+      "mcp": {
+        "tool_re": "(?i)__[a-z_]*(send_?message|send_?email|send_?template|send_?sms|post_?message|broadcast)[a-z_]*$|__(reply|forward)$"
+      }
+    },
+    {
+      "id": "mcp-legal",
+      "class": "legal-promise",
+      "mcp": {
+        "tool_re": "(?i)docusign\\w*__(send|create_?envelope|sign|void)\\w*|__(sign|esign)\\w*$"
+      }
+    },
+    {
+      "id": "merge-around-gate",
+      "class": "merge-bypass",
+      "bash": {
+        "prog": ["gh"],
+        "argv_all": [
+          "^(api|pr)\\b",
+          "(/pulls/[0-9]+/merge|/merges\\b|mergePullRequest|enablePullRequestAutoMerge|--admin|--auto\\b|auto_merge|enable_auto_merge|merge_method)"
+        ]
+      }
+    },
+    {
+      "id": "inline-api-call",
+      "class": "money-out",
+      "bash": {
+        "prog": "$inline_progs",
+        "argv_all": [
+          "(^|\\s)(-c|-e|-p|-r|--eval|--print)(\\s|=)",
+          "(?i)(api\\.stripe\\.com|paymob|kashier|fawry|instapay|graph\\.facebook\\.com|api\\.whatsapp|api\\.paypal)"
+        ]
+      }
+    },
+    {
+      "id": "http-config-file",
+      "class": "money-out",
+      "bash": {
+        "prog": "$http_progs",
+        "argv_re": "(^|\\s)(-K|--config)(\\s|=|\\S)"
+      }
+    },
+    {
+      "id": "raw-socket-to-api",
+      "class": "money-out",
+      "bash": {
+        "prog": ["nc", "ncat", "netcat", "socat", "telnet", "openssl"],
+        "argv_re": "(?i)(api\\.stripe\\.com|stripe\\.com|paymob|kashier|fawry|instapay|graph\\.facebook\\.com|api\\.whatsapp|whatsapp\\.net|api\\.paypal)"
+      }
+    },
+    {
+      "id": "inline-concat-network",
+      "class": "money-out",
+      "bash": {
+        "prog": "$inline_progs",
+        "argv_all": [
+          "(^|\\s)(-c|-e|-p|-r|--eval|--print)(\\s|=)",
+          "[\"'`]\\s*\\+|\\+\\s*[\"'`]",
+          "(?i)(fetch|http|urllib|request|socket|axios|XMLHttp|curl|wget|__import__|getattr|require\\(|child_process|subprocess|os\\.system)"
+        ]
+      }
+    },
+    {
+      "id": "whatsapp-cli-send",
+      "class": "irreversible-send",
+      "bash": {
+        "prog": [
+          "wacli",
+          "whatsapp",
+          "wa",
+          "wa-cli",
+          "whatsapp-cli",
+          "yowsup-cli"
+        ],
+        "argv_re": "(^|\\s)(send|send-message|send_message|send-template|send_template|broadcast|reply)(\\s|$)"
+      }
+    },
+    {
+      "id": "gh-api-graphql-unreadable",
+      "class": "unresolved-command",
+      "bash": {
+        "prog": ["gh"],
+        "argv_all": [
+          "^api\\b",
+          "\\bgraphql\\b",
+          "(--input|=@|(^|\\s)-[fF]\\s*\\S*@)"
+        ]
+      }
+    }
+  ],
+  "inline_progs": [
+    "python",
+    "python3",
+    "node",
+    "deno",
+    "bun",
+    "tsx",
+    "ruby",
+    "perl",
+    "php",
+    "lua",
+    "awk",
+    "gawk"
+  ],
+  "payment_hosts": "(?i)(api\\.stripe\\.com|stripe\\.com|paymob|kashier|fawry|instapay|graph\\.facebook\\.com|api\\.whatsapp|whatsapp\\.net|api\\.paypal)"
+}

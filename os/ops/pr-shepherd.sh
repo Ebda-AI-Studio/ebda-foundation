@@ -8,15 +8,13 @@
 #             lost) — max 2 reruns per (pr, head-sha), ledger-tracked
 #          2. rerun a head whose latest required run was CANCELLED and never
 #             re-ran (CRM#32 sat blocked for days on a cancelled run)
-#          3. update-branch when a green PR is merely BEHIND (strict up-to-date
-#             protection races busy main — store#621 needed 3 manual updates)
+#          3. (removed, M04) update-branch: never; Ruling NO-UPDATE-BRANCH-1
 #          4. resolve unresolved AI-review threads ONLY when the Claude-review
 #             check on the CURRENT head is SUCCESS (advisory re-posts blocked
 #             CRM#32 via required conversation resolution — 12 threads, 1 real
 #             finding which was FIXED first; the reviewer passing = advisory)
-#   SHIP   5. squash-merge when: not draft, all checks green, no unresolved
-#             threads, branch not auto-fix/* or dream-fix/* (those fleets own
-#             their own merge policy / DREAM_AUTOMERGE gate)
+#   READY  5. report (never merge) a PR that is: not draft, all checks green, no unresolved
+#             threads, branch not auto-fix/* or dream-fix/*; merging is ops/merge-gate.sh only (M03)
 #   ALERT  6. content failures (real red) → ONE Telegram per (pr, head) with
 #             the failing job names — never blind-rerun a content failure
 #
@@ -135,7 +133,7 @@ for repo in $repos; do
     # ---- fleet PRs stop here: maintained, never merged by the shepherd ----
     [ "$fleet" = "1" ] && continue
 
-    # ---- 5+3: merge green; update-branch when merely behind ----
+    # ---- 5: green = READY (reported, never merged here) ----
     # Merge ONLY on a positive green. "no-signal" (nothing failing but nothing
     # passed either — every check cancelled, or no checks at all) alerts once
     # and is left for a human; it must never be mistaken for success.
@@ -146,16 +144,9 @@ for repo in $repos; do
       fi
       continue
     fi
-    if [ "$DRY" = "1" ]; then acted+=("(dry) SHIP $repo#$num would merge"); continue; fi
-    if gh pr merge "$num" -R "$ORG/$repo" --squash --delete-branch >/dev/null 2>&1; then
-      merged+=("$repo#$num $title")
-    else
-      ms=$(_ut "$OS_UT_FAST" gh api "repos/$ORG/$repo/pulls/$num" --jq .mergeable_state 2>/dev/null)
-      if [ "$ms" = "behind" ]; then
-        _ut "$OS_UT_FAST" gh api -X PUT "repos/$ORG/$repo/pulls/$num/update-branch" >/dev/null 2>&1 \
-          && acted+=("HEAL $repo#$num: behind main — branch updated, next cycle merges")
-      fi
-    fi
+    # M03/M04: the shepherd NEVER merges and NEVER update-branches (Ruling NO-UPDATE-BRANCH-1). Merging is ops/merge-gate.sh only (the drain
+    # calls it from a checkout of the repo); a green PR is reported READY and left for that gate. os/tests/no-update-branch.test.sh guards this.
+    acted+=("READY $repo#$num ($title): green - merge through ops/merge-gate.sh (drain), not the shepherd")
   done <<EOF_PRS
 $prs
 EOF_PRS

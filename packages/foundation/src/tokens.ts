@@ -59,13 +59,14 @@ export const SPACE = [4, 8, 12, 16, 24, 32, 48] as const;
 /** Radii in px: control (buttons, inputs, nav items, tabs), surface (cards, popovers, modals), pill. */
 export const RADIUS = { control: 12, surface: 14, pill: 9999 } as const;
 
-/** Interactive control heights in px. md is 44 on phones. */
-export const CONTROL = { sm: 32, md: 40, mdPhone: 44, lg: 44, height: 44, radius: 12 } as const;
+/** Interactive control heights in px (Decision 40, D12-016: 44 everywhere, lg = 48 on one-handed merchant flows). */
+export const CONTROL = { sm: 44, md: 44, mdPhone: 44, lg: 48, height: 44, radius: 12 } as const;
+/** Navigation target heights in px: every one is at least 44 (Decision 40). */
 export const NAV = {
   sidebar: 44,
-  tab: 40,
+  tab: 44,
   tabPhone: 44,
-  rail: 40,
+  rail: 44,
   bottom: 56,
 } as const;
 
@@ -103,6 +104,13 @@ export const ROLES = {
   night: { ground: TOKENS.night, surface: '#121415', line: '#2B2D2F', text: '#F3F1EC', muted: '#A9A49B' },
   cream: { ground: TOKENS.cream, ink: '#121314', line: '#E6E1D6', lineStrong: '#CFC8B8', muted: '#6B645A' },
 } as const;
+
+/**
+ * `info` status role (UIUX F2): steel, never blue. Solid + 10% tint + `-ink` text colour; the dark pair is for dark grounds.
+ * Info is for messages only: identity and role chrome (who you are, which store) use neutral surfaces. Mirrored in tokens.css.
+ * Measured `ink` on the 10% tint: 7.76:1 on cream, 8.20:1 on white; dark 11.12:1 on night (UIUX F2, tokens.test.ts).
+ */
+export const INFO = { solid: '#4A6076', tintAlpha: 0.1, ink: '#33485C', dark: { solid: '#8FA5B8', ink: '#C3D0DB' } } as const;
 
 /** Self-hosted Plex files a product ships (fontsource file names). `fontFaceCss` is the ONE @font-face block every Ebda surface uses. */
 export const FONT_FILES = [

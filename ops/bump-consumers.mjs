@@ -117,7 +117,9 @@ export async function run(argv, log = console.log, { root = SRC_ROOT } = {}) {
       git(target, 'checkout', '-q', '-b', branch);
       const fresh = sync({ target, dir: lock.dir, parity: lock.parity, root });
       const problems = check(target);
-      git(target, 'add', 'foundation.lock.json', lock.dir, lock.parity);
+      // the bump re-vendors the consumer's ops scripts too (lock.opsDir): stage them, or the lock names hashes for files the PR never adds and foundation-parity fails
+      const opsDir = JSON.parse(readFileSync(join(target, 'foundation.lock.json'), 'utf8')).opsDir;
+      git(target, 'add', 'foundation.lock.json', lock.dir, lock.parity, ...(opsDir ? [opsDir] : []));
       git(target, '-c', 'user.name=ebda-foundation-bot', '-c', 'user.email=ebda-foundation-bot@users.noreply.github.com', 'commit', '-qm', `chore(foundation): bump to ${tag}`);
       git(target, 'push', '-q', '-u', 'origin', branch);
       try { gh(['label', 'create', LABEL, '-R', slug, '--color', 'B08D57', '--description', 'Automated ebda-foundation re-vendor']); } catch { /* exists */ }
