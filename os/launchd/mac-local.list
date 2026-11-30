@@ -38,3 +38,5 @@ sentry-stale-watch	ops/launchd/com.ebda.os.sentry-stale-watch.plist
 main-first	ops/launchd/com.ebda.os.main-first.plist
 sched-fail-watch	ops/launchd/com.ebda.os.sched-fail-watch.plist
 fleet-doctor	ops/launchd/com.ebda.os.fleet-doctor.plist
+admin-bypass-watch	ops/launchd/com.ebda.os.admin-bypass-watch.plist
+key-age-alarm	ops/launchd/com.ebda.os.key-age-alarm.plist

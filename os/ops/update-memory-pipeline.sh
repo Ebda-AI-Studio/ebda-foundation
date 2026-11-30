@@ -853,6 +853,9 @@ main() {
   # enough. Fully best-effort — the runtime may not be present (fresh machine).
   nudge_runtime "$scope"
 
+  # D01-006 / Decision 3: report-only byte-cap check of the always-loaded files (never blocks the pipeline; one Telegram a day).
+  bash "$(dirname "$0")/always-loaded-cap.sh" --notify 2>&1 | sed 's/^/  [always-loaded-cap] /' || true
+
   echo "[$(date +%H:%M:%S)] update-memory-pipeline v$VERSION done"
 }
 

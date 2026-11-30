@@ -129,6 +129,8 @@ Every job the previous OS ran (the 34 plist templates plus `launchd/unported-job
 | ebda-foundation-bump | KEEP-MAC | ebda-foundation-bump | git operations in local checkouts |
 | fleet-dep-audit | KEEP-MAC | fleet-dep-audit | runs npm audit inside local checkouts |
 | gate-guard | KEEP-MAC | gate-guard | checks gates against local runner and checkouts |
+| admin-bypass-watch | KEEP-MAC | admin-bypass-watch | every 30 min (`StartInterval` 1800): `ops/admin-bypass-watch.sh` lists ruleset bypass rule-suites per Ebda repo via `gh`, logs each to `$OS_STATE_DIR/admin-bypass/log.tsv`, one notify per new bypass batch (canon D07-002, Decision 29) |
+| key-age-alarm | KEEP-MAC | key-age-alarm | daily: `ops/key-age-alarm.sh` reads the off-repo `~/.ebda/secret-inventory.json` (names + dates) and alerts past 6 months (payment/WhatsApp/signing) or 12 months (others) (canon D09-007, Decision 34) |
 | ghas-guard | DROP | - | Ahmad 2026-11-06: GitHub Advanced Security is never used |
 | graph-backfill | KEEP-MAC | graph-backfill | runs graphify and claude over local files |
 | hung-job-guard | KEEP-MAC | hung-job-guard | kills hung scheduled jobs |
