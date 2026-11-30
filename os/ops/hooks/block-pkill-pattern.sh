@@ -151,6 +151,12 @@ def tokenize(s):
                 cur.append(c)
         elif c == "\\" and i + 1 < n:
             cur.append(s[i + 1]); has = True; i += 1
+        elif c == "$" and i + 1 < n and s[i + 1] == "\x27":
+            # ANSI-C quoting $x27..x27: the $ is not part of the word and the escapes are decoded (echo $x27pkill x27 writes the word)
+            j = i + 2
+            while j < n and not (s[j] == "\x27" and s[j - 1] != "\\"):
+                j += 1
+            cur.append(decode_escapes(s[i + 2:j])); has = True; i = j
         elif c in ("\x27", "\""):
             q = c; has = True
         elif c in " \t\r":
@@ -661,14 +667,35 @@ def analyse(c, depth=0):
     if cur: segs.append(cur)
     prev = None
     scope = []
+    groups = []      # payload texts of the echo / printf segments inside each open { .. } or ( .. ) group
+    pending = None   # a just-closed subshell group waiting for a redirect on the next segment
     for seg in segs:
+        if pending is not None:
+            gp, pending = pending, None
+            if seg and re.match(r"[0-9]*>", seg[0]):
+                for t, ap in redirect_write_targets(seg):
+                    add_write(t, [("text", "\n".join(gp))], ap)
+                continue
         if seg == ["("]:
-            scope.append(CWDS[-1]); continue
+            scope.append(CWDS[-1]); groups.append([]); continue
         if seg == [")"]:
             if scope: CWDS[-1] = scope.pop()
+            if groups: pending = groups.pop()
+            continue
+        if seg[0] == "{":
+            groups.append([])
+        if seg[0] == "}":
+            gp = groups.pop() if groups else []
+            for t, ap in redirect_write_targets(seg):
+                add_write(t, [("text", "\n".join(gp))], ap)
+            prev = seg
             continue
         check_segment(seg, depth, prev)
         track_effects(seg, prev)
+        if groups:
+            gw = strip_wrappers(seg, 99)
+            if gw and base(gw[0]) in ("printf", "echo"):
+                groups[-1].append(prog_text(gw))
         prev = seg
 
 analyse(cmd)

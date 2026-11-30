@@ -335,6 +335,20 @@ ok "ENV-S ALLOW env -S 'bash -e' harmless FILE" "$(run "env -S 'bash -e' $S/good
 ok "PAYLOAD-FP ALLOW the word only in a comment of the written script" "$(run "printf '#!/bin/bash\\n# do not pkill\\necho hi\\n' > $S/g1.sh; bash $S/g1.sh")" "0:-"
 ok "PAYLOAD-FP ALLOW the word only inside an echoed string"           "$(run "printf 'echo \"pkill is banned\"\\n' > $S/g2.sh; bash $S/g2.sh")" "0:-"
 
+# --- #243 review hold 2: ANSI-C $'..' bodies and group / subshell redirects
+ok "ANSI-C DENY echo \$'WORD x' > f; bash f (no shebang)"   "$(run "echo \$'pkill x' > $S/an1.sh; bash $S/an1.sh")" "2:pkill-killall"
+ok "ANSI-C DENY printf \$'WORD x\\n' > f; bash f"          "$(run "printf \$'pkill x\\n' > $S/an2.sh; bash $S/an2.sh")" "2:pkill-killall"
+ok "ANSI-C DENY echo \$'#!/bin/bash\\nWORD x' > f; bash f"   "$(run "echo \$'#!/bin/bash\\nkillall node' > $S/an3.sh; bash $S/an3.sh")" "2:pkill-killall"
+ok "ANSI-C DENY \$'WORD' as the command word itself"        "$(run "\$'pkill' -f x")" "2:pkill-killall"
+ok "ANSI-C ALLOW \$'..' body with harmless text"            "$(run "echo \$'echo hi\\nls' > $S/an4.sh; bash $S/an4.sh")" "0:-"
+ok "GROUP DENY { echo WORD; } > f; bash f"                  "$(run "{ echo 'pkill x'; } > $S/gr1.sh; bash $S/gr1.sh")" "2:pkill-killall"
+ok "GROUP DENY { echo killall; } > f; sh f"                 "$(run "{ echo 'killall x'; } > $S/gr2.sh; sh $S/gr2.sh")" "2:pkill-killall"
+ok "GROUP DENY two echoes + shebang in a { } group"         "$(run "{ echo '#!/bin/bash'; echo 'pkill -f x'; } > $S/gr3.sh; bash $S/gr3.sh")" "2:pkill-killall"
+ok "GROUP DENY ( echo WORD ) > f; bash f"                   "$(run "(echo 'pkill x') > $S/gr4.sh; bash $S/gr4.sh")" "2:pkill-killall"
+ok "GROUP DENY { } >> f appends to a copy"                  "$(run "cp $S/good2.sh $S/gr5.sh; { echo 'pkill x'; } >> $S/gr5.sh; bash $S/gr5.sh")" "2:pkill-killall"
+ok "GROUP ALLOW { echo harmless; } > f; bash f"             "$(run "{ echo 'echo hi'; } > $S/gr6.sh; bash $S/gr6.sh")" "0:-"
+ok "GROUP ALLOW a group whose echo only quotes the word in a string" "$(run "{ echo 'echo \"pkill is banned\"'; } > $S/gr7.sh; bash $S/gr7.sh")" "0:-"
+
 # mutation helper: apply OLD->NEW once to the hook, then none of the given deny fixtures may be denied any more (or, for ALLOW, all must now be denied)
 mut() { # name old new mode(deny|allow) cmd...
   local name="$1" old="$2" new="$3" mode="$4"; shift 4
@@ -383,6 +397,11 @@ mut cat-all-sources 'items = [("src", resolve(a)) for a in args if not a.startsw
         pay' deny "cat $S/good.sh $S/bad.sh > $S/ct1.sh; bash $S/ct1.sh"
 mut env-s-words 'seg = words + seg[1:]' 'seg = seg[1:]' deny "cd $S && env -S 'bash -e' bad.sh" "cd $S && /usr/bin/env -S bash -e bad.sh" "cd $S && env -S 'bash -o pipefail' bad.sh"
 mut payload-raw-scan 'judge("\n".join(texts), path, "autox" if kind == "auto" else kind, depth)' 'deny("script-file", "raw") if danger_text("\n".join(texts)) else None' allow "printf '#!/bin/bash\\n# do not pkill\\necho hi\\n' > $S/g1.sh; bash $S/g1.sh" "printf 'echo \"pkill is banned\"\\n' > $S/g2.sh; bash $S/g2.sh"
+mut ansi-c 'elif c == "$" and i + 1 < n and s[i + 1] == "\x27":' 'elif False:' deny "echo \$'pkill x' > $S/an1.sh; bash $S/an1.sh" "printf \$'pkill x\\n' > $S/an2.sh; bash $S/an2.sh"
+mut group-subshell-redirect 'if seg and re.match(r"[0-9]*>", seg[0]):' 'if False:' deny "(echo 'pkill x') > $S/gr4.sh; bash $S/gr4.sh"
+mut group-brace-redirect 'gp = groups.pop() if groups else []
+            for t, ap in redirect_write_targets(seg):' 'gp = groups.pop() if groups else []
+            for t, ap in []:' deny "{ echo 'pkill x'; } > $S/gr1.sh; bash $S/gr1.sh" "{ echo 'killall x'; } > $S/gr2.sh; sh $S/gr2.sh" "{ echo '#!/bin/bash'; echo 'pkill -f x'; } > $S/gr3.sh; bash $S/gr3.sh"
 mut shell-list ', "ash", "mksh", "tcsh", "csh", "rbash")' ')' deny "tcsh $S/bad.sh" "csh $S/bad.sh" "rbash $S/bad.sh" "ash $S/bad.sh" "mksh $S/bad.sh"
 
 ok "SAME-CMD ALLOW write a harmless script and run it"                "$(run "printf 'echo hi\\n' > $S/new6.sh; bash $S/new6.sh")" "0:-"
