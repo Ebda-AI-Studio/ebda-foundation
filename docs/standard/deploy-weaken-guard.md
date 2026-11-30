@@ -32,7 +32,7 @@ Exit 0 ok, 1 weakened without the label (the message names the file and the cont
 
 ## Limits (measured by the tests, not hidden)
 - Text-subset YAML parser (jobs at indent 2, job keys at 4, steps `- ` at 6, no anchors, no `<<:` merges, no reusable-workflow `uses:` jobs whose controls live in the callee): a workflow written another way is not understood. Controls are recognised by name/uses/run text; a control renamed to match no pattern reads as removed (flagged, the safe direction), a non-control step renamed to match one reads as added (not flagged).
-- It does not judge what a verify step checks. A gutted command is recognised by the listed shapes (`|| true`, echo-only, `exit 1` -> `exit 0`, "skipped"); other ways to neutralise a script body (editing the called script, `set +e`, redirecting output) are not seen. Editing `ops/deploy-verify.mjs` itself is outside this guard.
+- It does not judge what a verify step checks. A gutted command is recognised by the listed shapes (`|| true`, echo-only, `exit 1` -> `exit 0`, "skipped"); other ways to neutralise a script body (editing the called script, `set +e` hidden inside a called script, redirecting output) are not seen; `set +e` written in the workflow step itself IS detected. Editing `ops/deploy-verify.mjs` itself is outside this guard.
 - **Not detected (evasions that remain, listed so nobody reads the guard as stronger than it is):**
   - skip flags under other names (`NO_SMOKE=1`, `CI_FAST=1`, `QUICK=1`), flags set outside the workflow file (repo/environment variables), and flags written through `echo "SKIP_X=1" >> "$GITHUB_ENV"`;
   - `shell: bash {0}` (turns off the default `bash -e`), `shell: sh`, or any other `shell:` change;
