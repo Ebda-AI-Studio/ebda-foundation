@@ -39,7 +39,9 @@ ok "8b wiring: a daily plist + the Mac-local list install it" "$(grep -c 'key-ag
 ok "8c the committed example is valid and fake" "$(python3 -c 'import json;d=json.load(open("'"$OPS_SRC"'/../config/secret-inventory/secret-inventory.example.json"));print(all(s["name"].startswith("EXAMPLE_") for s in d["secrets"]))')" "True"
 # review HOLD fixes: never claim "all within rotation age" having checked nothing
 inv ''; out="$(run)"; rc=$?; ok "9 an empty secrets list is loud, never 'all within rotation age'" "$rc.$(printf '%s' "$out" | grep -c 'has no secrets').$(printf '%s' "$out" | grep -c 'inside its rotation age')" "1.1.0"
-echo '{"secrets":["STRING_ENTRY",42]}' > "$KEY_INVENTORY"; out="$(run)"; rc=$?
+echo '{"secrets":["sk_live_SUPERSECRET_VALUE_1234567890",42]}' > "$KEY_INVENTORY"; : > "$NOTIFY_LOG"; out="$(bash "$S" --notify 2>&1)"; rc=$?
+ok "9a a bare-string entry (could be a secret value) is NEVER echoed to the log or Telegram: only its index" "$(printf '%s' "$out" | grep -c 'sk_live').$(grep -c 'sk_live' "$NOTIFY_LOG").$(printf '%s' "$out" | grep -c 'entry 0 is not an object')" "0.0.1"
+echo '{"secrets":["sk_live_SUPERSECRET_VALUE_1234567890",42]}' > "$KEY_INVENTORY"; out="$(run)"; rc=$?
 ok "9b non-object inventory entries are loud (one finding each) and not 'all within rotation age'" "$rc.$(printf '%s' "$out" | grep -c 'is not an object').$(printf '%s' "$out" | grep -c 'inside its rotation age')" "1.2.0"
 inv '{"name":"KNOWN","category":"other","created":"2026-11-01"}'
 printf '#!/usr/bin/env bash\nexit 1\n' > "$T/bin/wrangler"; chmod +x "$T/bin/wrangler"
@@ -59,4 +61,10 @@ out="$(run)"; ok "11 category is trimmed and lower-cased (' Payment ' gets the 1
 inv '{"name":"TYPO","category":"payments","created":"2026-11-01"}'
 out="$(run)"; ok "11b an unknown category is flagged, not silently 365 days" "$?.$(printf '%s' "$out" | grep -c "unknown category 'payments'")" "1.1"
 ok "12 the daily plist passes --notify" "$(grep -c -- '--notify' "$OPS_SRC/launchd/com.ebda.os.key-age-alarm.plist")" "1"
+inv '{"category":"other","created":"2026-11-01"}'
+out="$(run)"; ok "13 an entry with no name is flagged" "$?.$(printf '%s' "$out" | grep -c 'entry 0 has no name')" "1.1"
+inv '{"name":"   ","created":"2026-11-01"}'
+out="$(run)"; ok "13b a blank name is flagged" "$?.$(printf '%s' "$out" | grep -c 'has no name')" "1.1"
+inv '{"name":"DUP","created":"2026-11-01"},{"name":"DUP","created":"2025-01-01"}'
+out="$(run)"; ok "14 duplicate names are flagged (the second would hide the first)" "$?.$(printf '%s' "$out" | grep -c 'duplicate inventory name')" "1.1"
 finish

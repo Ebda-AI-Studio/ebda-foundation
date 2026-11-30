@@ -37,10 +37,16 @@ now = os.environ.get("KEY_AGE_NOW")
 today = datetime.date.fromisoformat(now) if now else datetime.date.today()
 short = {"payment", "whatsapp", "signing"}
 known = short | {"other"}
+seen = set()
 for i, s in enumerate(items):
     if not isinstance(s, dict):
-        print("ERR\tinventory entry %d is not an object: %r" % (i, str(s)[:40])); continue
-    name = s.get("name", "?")
+        print("ERR\tinventory entry %d is not an object (content not shown: it may be a secret value)" % i); continue
+    name = s.get("name")
+    if not isinstance(name, str) or not name.strip():
+        print("ERR\tinventory entry %d has no name" % i); continue
+    if name in seen:
+        print("ERR\t%s: duplicate inventory name (entry %d): the second entry hides the first" % (name, i)); continue
+    seen.add(name)
     try:
         ds = [datetime.date.fromisoformat(x) for x in (s.get("created"), s.get("rotated")) if x]
         d = max(ds)
