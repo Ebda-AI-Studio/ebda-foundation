@@ -115,7 +115,7 @@ describe("rules-lint", () => {
     ).toContain("status must be");
     expect(run("- id: A\n  tags: [a]\n").status).toBe(1);
   });
-  it("does not path-check rows that live in another repo, but counts them", () => {
+  it("lists other-repo paths as unchecked unless a remote check is given", () => {
     const rows = parseRules(
       rulesText({
         2: "- id: A\n  n: 2\n  rule: x\n  status: partial\n  repo: ebda-store\n  enforcer: nowhere/in/this/repo.ts\n",
@@ -124,6 +124,36 @@ describe("rules-lint", () => {
     const r = lintRules(rows, "/nonexistent");
     expect(r.problems).toEqual([]);
     expect(r.unchecked).toBe(1);
+    expect(r.uncheckedPaths).toEqual(["ebda-store:nowhere/in/this/repo.ts"]);
+  });
+  it("with a remote check, a missing other-repo path fails and a present one passes", () => {
+    const rows = parseRules(
+      rulesText({
+        2: "- id: A\n  n: 2\n  rule: x\n  status: partial\n  repo: ebda-store\n  enforcer: a.ts, b.ts\n",
+      }),
+    );
+    const r = lintRules(rows, "/", (_repo: string, p: string) => p === "a.ts");
+    expect(r.problems.join("\n")).toContain(
+      "path does not exist in ebda-store: b.ts",
+    );
+    expect(r.unchecked).toBe(0);
+    expect(lintRules(rows, "/", () => null).unchecked).toBe(2);
+  });
+  it("the CLI prints an UNCHECKED line per external path", () => {
+    const r = spawnSync(
+      "node",
+      [join(repo, "ops/rules-lint.mjs"), "--root", repo],
+      { encoding: "utf8" },
+    );
+    expect(r.stdout).toContain(
+      "UNCHECKED ebda-store:.github/workflows/ai-review.yml",
+    );
+  });
+  it("D07-021 is partial while the Store does not run the guard", () => {
+    const row = parseRules(readFileSync(join(repo, "rules.yaml"), "utf8")).find(
+      (x: { id: string }) => x.id === "D07-021",
+    );
+    expect(row.status).toBe("partial");
   });
   it("rules.yaml has all 34 constitution numbers", () => {
     const rows = parseRules(readFileSync(join(repo, "rules.yaml"), "utf8"));

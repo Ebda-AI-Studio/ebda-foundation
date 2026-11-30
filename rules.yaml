@@ -3,7 +3,7 @@
 #   - a constitution number 1..34 is missing or an id repeats
 #   - status is enforced/partial but `enforcer` is empty, or enforced with no `test`
 #   - a row with repo foundation (the default) names an enforcer or test path that does not exist in this repo
-# Rows with another `repo` are NOT path-checked from here (their files live in that repo): the lint counts them as "unchecked" and prints the count.
+# Rows with another `repo` are listed as UNCHECKED (one line per path, never silently passed); `--remote` checks them with `gh api repos/Ebda-AI-Studio/<repo>/contents/<path>`.
 # status: enforced = a script/hook/test fails when the rule is broken, partial = the enforcer covers part of it (say which in `note`),
 #         stated-only = prose only (a preference, not a gate). Multiple paths: comma-separated.
 # Status is the audit of 2026-11-30 (AUDIT-MATRIX.md). Change a row in the SAME PR that lands or removes its enforcer; a row only moves up with a test.
@@ -123,10 +123,10 @@
 - id: D07-021
   n: 21
   rule: Migrations are expand-only; removals ship later under a label
-  status: enforced
+  status: partial
   enforcer: ops/migration-guard.mjs, docs/standard/expand-only-migrations.md
   test: test/migration-guard.test.ts
-  note: the guard exists in foundation; consumers must vendor and run it (Store step pending)
+  note: the guard exists in foundation; the Store does not vendor or run it yet (so it is not enforced where migrations live); flip to enforced when the Store step lands
 - id: D07-008
   n: 22
   rule: Auto-deploy on green with auto-rollback; label only for money/auth/destructive/infra

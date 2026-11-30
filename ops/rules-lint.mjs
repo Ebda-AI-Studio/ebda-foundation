@@ -3,6 +3,7 @@
 // claims an enforcer it does not name, or misses a constitution rule. Usage: node ops/rules-lint.mjs [rules.yaml] [--root DIR]
 // rules.yaml is a flat list of maps with scalar values (no yaml dependency); the parser rejects anything else.
 import { existsSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { resolve, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -50,11 +51,13 @@ const paths = (v) =>
         .filter(Boolean)
     : [];
 
-export function lintRules(rows, root) {
+// remote(repo, path) -> true | false | null (null = could not tell). Without it every other-repo path is reported UNCHECKED, never silently passed.
+export function lintRules(rows, root, remote) {
   const problems = [];
   const ids = new Set();
   const nums = new Set();
   let unchecked = 0;
+  const uncheckedPaths = [];
   for (const r of rows) {
     const at = `rules.yaml:${r.line} ${r.id ?? "?"}`;
     for (const k of ["id", "n", "rule", "status"])
@@ -82,7 +85,15 @@ export function lintRules(rows, root) {
         `${at}: enforced needs a test that fails when the rule is broken`,
       );
     if (r.repo && r.repo !== "foundation") {
-      unchecked += enforcers.length + tests.length;
+      for (const p of [...enforcers, ...tests]) {
+        const found = remote ? remote(r.repo, p) : null;
+        if (found === false)
+          problems.push(`${at}: path does not exist in ${r.repo}: ${p}`);
+        else if (found !== true) {
+          unchecked++;
+          uncheckedPaths.push(`${r.repo}:${p}`);
+        }
+      }
       continue;
     }
     for (const p of [...enforcers, ...tests]) {
@@ -92,14 +103,14 @@ export function lintRules(rows, root) {
   }
   for (let n = 1; n <= CONSTITUTION_RULES; n++)
     if (!nums.has(n)) problems.push(`constitution rule ${n} has no row`);
-  return { problems, unchecked };
+  return { problems, unchecked, uncheckedPaths };
 }
 
 if (
   process.argv[1] &&
   fileURLToPath(import.meta.url) === resolve(process.argv[1])
 ) {
-  const args = process.argv.slice(2);
+  const args = process.argv.slice(2).filter((a) => a !== "--remote");
   const ri = args.indexOf("--root");
   const root = ri >= 0 ? resolve(args.splice(ri, 2)[1]) : process.cwd();
   const file = resolve(args[0] ?? resolve(root, "rules.yaml"));
@@ -110,7 +121,19 @@ if (
     console.error(`rules-lint: ${e.message}`);
     process.exit(1);
   }
-  const { problems, unchecked } = lintRules(rows, root);
+  const remote = process.argv.includes("--remote")
+    ? (repo, path) => {
+        const r = spawnSync(
+          "gh",
+          ["api", `repos/Ebda-AI-Studio/${repo}/contents/${path}`, "--silent"],
+          { encoding: "utf8" },
+        );
+        if (r.status === 0) return true;
+        return /404|Not Found/.test(r.stderr ?? "") ? false : null;
+      }
+    : undefined;
+  const { problems, unchecked, uncheckedPaths } = lintRules(rows, root, remote);
+  for (const u of uncheckedPaths) console.log(`UNCHECKED ${u}`);
   const by = (s) => rows.filter((r) => r.status === s).length;
   console.log(
     `rules-lint: ${rows.length} rows - enforced ${by("enforced")}, partial ${by("partial")}, stated-only ${by("stated-only")}; ${unchecked} external path(s) unchecked`,
