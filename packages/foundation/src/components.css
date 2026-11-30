@@ -26,7 +26,7 @@
 .ebda-cookie-bar [data-action] {
   min-block-size: 44px; padding-inline: 16px; border-radius: var(--ebda-control-radius); white-space: nowrap;
   font: 500 var(--ebda-text-ui)/1 var(--ebda-font-ui); cursor: pointer;
-  border: 1px solid var(--ebda-night-line); background: transparent; color: var(--ebda-night-text);
+  border: 1px solid var(--ebda-night-muted); background: transparent; color: var(--ebda-night-text);
 }
 /* Accept and reject carry equal weight (consent is not nudged): neither is the gold action, the page's one gold CTA keeps that. */
 @media (min-width: 768px) { .ebda-cookie-bar { flex-wrap: nowrap; padding-inline: 24px; } }
