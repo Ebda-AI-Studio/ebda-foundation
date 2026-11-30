@@ -298,6 +298,18 @@
         ],
         "argv_re": "(^|\\s)(send|send-message|send_message|send-template|send_template|broadcast|reply)(\\s|$)"
       }
+    },
+    {
+      "id": "gh-api-graphql-unreadable",
+      "class": "unresolved-command",
+      "bash": {
+        "prog": ["gh"],
+        "argv_all": [
+          "^api\\b",
+          "\\bgraphql\\b",
+          "(--input|=@|(^|\\s)-[fF]\\s*\\S*@)"
+        ]
+      }
     }
   ],
   "inline_progs": [

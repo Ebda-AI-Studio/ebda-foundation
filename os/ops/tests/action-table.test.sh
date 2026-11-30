@@ -296,6 +296,23 @@ ok "node fetch to api.stripe.com"               "$(bash_rc 'node -e "fetch(\"htt
 ok "python3 requests.post to kashier"           "$(bash_rc 'python3 -c "import requests; requests.post(\"https://api.kashier.io/x\")"')" 2
 ok "node fetch to fawry"                        "$(bash_rc 'node -e "fetch(\"https://atfawry.com/x\")"')" 2
 
+echo "--- gaps 2b: image tags/digests, bunx/yarn dlx/deno npm:, unreadable gh graphql bodies, the command word as a store read"
+ok "docker run stripe/stripe-cli:latest"        "$(bash_rc 'docker run --rm stripe/stripe-cli:latest refunds create --charge ch_1')" 2
+ok "podman run stripe/stripe-cli:v1.2 payouts"  "$(bash_rc 'podman run stripe/stripe-cli:v1.2 payouts create --amount 1')" 2
+ok "docker run with a digest"                   "$(bash_rc 'docker run stripe/stripe-cli@sha256:abc123 refunds create --charge ch_1')" 2
+ok "bunx stripe"                                "$(bash_rc 'bunx stripe refunds create --charge ch_1')" 2
+ok "yarn dlx stripe"                            "$(bash_rc 'yarn dlx stripe payouts create --amount 1')" 2
+ok "pnpm dlx stripe payouts"                    "$(bash_rc 'pnpm dlx stripe payouts create --amount 1')" 2
+ok "deno run npm:stripe"                        "$(bash_rc 'deno run -A npm:stripe refunds create --charge ch_1')" 2
+ok "npx stripe@latest"                          "$(bash_rc 'npx stripe@latest refunds create --charge ch_1')" 2
+ok "npm test / npx vitest / bunx tsc: allow"    "$(bash_rc 'npm test && npx vitest run refund-excess && bunx tsc --noEmit')" 0
+ok "gh api graphql -f query=@file"              "$(bash_rc 'gh api graphql -f query=@q.graphql')" 2
+ok "gh api graphql -F query=@-"                 "$(bash_rc 'echo q | gh api graphql -F query=@-')" 2
+ok "gh api graphql --input file"                "$(bash_rc 'gh api graphql --input body.json')" 2
+ok "gh api graphql with an inline query: allow" "$(bash_rc 'gh api graphql -f query="query { viewer { login } }"')" 0
+ln -sfn "$GH/.claude/action-table" "$GH/lnk"
+ok "the COMMAND WORD is the store (a symlink to it, run after cd)" "$(printf '{"tool_name":"Bash","tool_input":{"command":"cd %s && ./lnk"}}' "$GH" | HOME="$GH" ACTION_TABLE_DIR="$GH/.claude/action-table" ACTION_TABLE_QUEUE="$T/gq.md" bash "$HOOK" >/dev/null 2>&1; echo $?)" 2
+
 echo "--- fail closed"
 ok "missing config denies Bash"                 "$(echo '{"tool_name":"Bash","tool_input":{"command":"ls"}}' | ACTION_TABLE_CONFIG="$T/none.json" bash "$HOOK" >/dev/null 2>&1; echo $?)" 2
 out="$(echo '{"tool_name":"Bash","tool_input":{"command":"ls"}}' | ACTION_TABLE_CONFIG="$T/none.json" bash "$HOOK" 2>&1)"

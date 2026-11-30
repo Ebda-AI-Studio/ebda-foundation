@@ -110,7 +110,7 @@ def main():
     PURE = {"stripe", "sendmail", "mail", "mutt", "msmtp", "swaks", "wacli"}  # programs whose every use is a queued class: data-driven args are denied
     DATA_ONLY = {"git", "echo", "printf", "grep", "egrep", "fgrep", "rg", "ag", "cat", "ls", "head", "tail", "wc", "sed", "diff", "cp", "mv", "rm", "mkdir",
                  "touch", "jq", "gh", "sort", "uniq", "tee", "test", "[", "[[", "true", "false", "cd", "pwd", "open", "say", "tr", "cut", "brain-send",
-                 "brain-send.sh", "notify.sh", "npx", "npm", "pnpm", "yarn", "bun", "bunx", "vitest", "tsc", "prettier", "shellcheck"}
+                 "brain-send.sh", "notify.sh", "vitest", "tsc", "prettier", "shellcheck"}
     QPROGS = set()
     for _r in cfg["queued"]:
         _p = ref(_r.get("bash", {}).get("prog"))
@@ -327,6 +327,8 @@ def main():
                         flat.append(t)
             for i, t in enumerate(flat):
                 p = t.rsplit("/", 1)[-1]
+                p = re.sub(r"^(npm|jsr):", "", p)       # deno run npm:stripe
+                p = re.split(r"[:@]", p, 1)[0] or p     # image/package tags and digests: stripe/stripe-cli:latest, stripe@1.2.3
                 if p == "stripe-cli":  # docker run ... stripe/stripe-cli refunds create
                     p = "stripe"
                 rest = flat[i + 1:]
