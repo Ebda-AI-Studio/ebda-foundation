@@ -41,6 +41,9 @@ allow block-stash-pop "git stash push -m tag" "$(bash_p 'git stash push -m tag')
 deny  block-pkill-pattern "pkill -f" "$(bash_p 'pkill -f vitest')"
 deny  block-pkill-pattern "killall" "$(bash_p 'killall node')"
 deny  block-pkill-pattern "flock ... git push" "$(bash_p 'flock /tmp/x git push origin b')"
+deny  block-pkill-pattern "kill of a substitution" "$(bash_p 'kill $(pgrep node)')"
+deny  block-pkill-pattern "pgrep | xargs kill" "$(bash_p 'pgrep node | xargs kill')"
+deny  block-pkill-pattern "kill -9 -1" "$(bash_p 'kill -9 -1')"
 allow block-pkill-pattern "kill <pid>" "$(bash_p 'kill 12345')"
 
 # protect-config: an EXISTING gate config
