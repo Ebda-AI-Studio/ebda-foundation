@@ -269,6 +269,41 @@ ok "COMMENT ALLOW a kill form after # is prose"   "$(run 'ls /tmp # then pkill -
 ok "COMMENT DENY a # inside quotes is not a comment" "$(run 'echo "a # b"; pkill -f x')" "2:pkill-killall"
 ok "QUOTE ALLOW a quote opened inside a double-quoted substitution does not close the outer string" "$(run 'echo "$(echo '"'"'a "b'"'"')" done')" "0:-"
 
+# --- #242 follow-up (canary): write-then-run in ONE command with printf \n escapes, ; && separators, quoted payloads; copy-then-run via cat / tee / dd / install; --rcfile; more shells
+printf '#!/bin/sh\necho ok\n' > "$S/good2.sh"
+CAN="printf '#!/bin/bash\\npkill -f \"zz-nonexistent-canary-6666\"\\n' > $S/can1.sh; bash $S/can1.sh"
+ok "WRITE-RUN DENY the canary: printf with \\n escapes, quoted payload, ; separator" "$(run "$CAN")" "2:script-file"
+ok "WRITE-RUN DENY printf %s"               "$(run "printf '%s' 'pkill -f x' > $S/can2.sh && bash $S/can2.sh")" "2:script-file"
+ok "WRITE-RUN DENY echo -e with \\n"        "$(run "echo -e '#!/bin/sh\\npkill -f x' > $S/can3.sh; sh $S/can3.sh")" "2:script-file"
+ok "WRITE-RUN DENY && chain"                "$(run "printf 'echo a\\nkillall node\\n' > $S/can4.sh && chmod +x $S/can4.sh && $S/can4.sh")" "2:script-file"
+ok "WRITE-RUN DENY octal-escaped word"      "$(run "printf '\\160kill -f x' > $S/can5.sh; bash $S/can5.sh")" "2:script-file"
+ok "WRITE-RUN DENY hex-escaped word"        "$(run "printf '\\x70kill -f x' > $S/can6.sh; bash $S/can6.sh")" "2:script-file"
+ok "WRITE-RUN DENY heredoc to file then run" "$(run "cat > $S/can7.sh <<'EOT'
+echo a
+pkill -f x
+EOT
+bash $S/can7.sh")" "2:pkill-killall"
+ok "WRITE-RUN DENY python writes the file (inline code names the word after a \\n)" "$(run "python3 -c \"open('$S/can8.sh','w').write('echo a\\\\npkill -f x')\"; bash $S/can8.sh")" "2:inline-interpreter"
+ok "WRITE-RUN ALLOW a harmless payload with \\n escapes" "$(run "printf '#!/bin/sh\\necho hi\\n' > $S/can9.sh; bash $S/can9.sh")" "0:-"
+ok "COPY2 DENY cat SRC > DST; bash DST"     "$(run "cat $S/bad.sh > $S/d1.sh; bash $S/d1.sh")" "2:pkill-killall"
+ok "COPY2 DENY cat SRC >> DST && bash DST"  "$(run "cat $S/bad.sh >> $S/d1b.sh && bash $S/d1b.sh")" "2:pkill-killall"
+ok "COPY2 DENY tee DST < SRC; bash DST"     "$(run "tee $S/e1.sh < $S/bad.sh >/dev/null; bash $S/e1.sh")" "2:pkill-killall"
+ok "COPY2 DENY cat SRC | tee DST; bash DST" "$(run "cat $S/bad.sh | tee $S/e2.sh; bash $S/e2.sh")" "2:pkill-killall"
+ok "COPY2 DENY dd if=SRC of=DST; bash DST"  "$(run "dd if=$S/bad.sh of=$S/d2.sh; bash $S/d2.sh")" "2:pkill-killall"
+ok "COPY2 DENY install SRC DST; bash DST"   "$(run "install $S/bad.sh $S/d3.sh; bash $S/d3.sh")" "2:pkill-killall"
+ok "COPY2 ALLOW cat of a harmless script then run it" "$(run "cat $S/good.sh > $S/d4.sh; bash $S/d4.sh")" "0:-"
+ok "RCFILE DENY bash --rcfile SKIPPED-VALUE then the real script" "$(run "bash --rcfile $S/good.sh $S/bad.sh")" "2:pkill-killall"
+ok "RCFILE DENY the rc file itself is run"  "$(run "bash --rcfile $S/bad.sh -i")" "2:pkill-killall"
+ok "RCFILE DENY --rcfile=FILE"              "$(run "bash --rcfile=$S/bad.sh -i")" "2:pkill-killall"
+ok "RCFILE DENY --init-file FILE"           "$(run "bash --init-file $S/bad.sh -i")" "2:pkill-killall"
+ok "RCFILE ALLOW harmless rc file and script" "$(run "bash --rcfile $S/good.sh $S/good2.sh")" "0:-"
+for sh in "busybox sh" "busybox ash" "tcsh" "csh" "rbash" "ash" "mksh"; do
+  ok "SHELLS DENY $sh FILE"                 "$(run "$sh $S/bad.sh")" "2:pkill-killall"
+done
+ok "SHELLS DENY busybox sh -c CODE"         "$(run "busybox sh -c 'pkill -f x'")" "2:pkill-killall"
+ok "SHELLS DENY env -S \"bash FILE\""       "$(run "env -S \"bash $S/bad.sh\"")" "2:pkill-killall"
+ok "SHELLS ALLOW csh and busybox on a harmless file" "$(run "csh $S/good2.sh; busybox sh $S/good2.sh")" "0:-"
+
 # mutation helper: apply OLD->NEW once to the hook, then none of the given deny fixtures may be denied any more (or, for ALLOW, all must now be denied)
 mut() { # name old new mode(deny|allow) cmd...
   local name="$1" old="$2" new="$3" mode="$4"; shift 4
@@ -281,9 +316,9 @@ mut() { # name old new mode(deny|allow) cmd...
   else ok "MUTATION [$name] -> all $total allow fixtures would now be denied" "$hit" "$total"; fi
 }
 mut size-limit 'deny("script-file", "the script %s is larger' '(lambda *a: None)("script-file", "the script %s is larger' deny "bash $S/huge2.sh"
-mut opt-value '            i += 2
-            continue' '            i += 1
-            continue' deny "bash -o pipefail $S/bad.sh" "bash -eo pipefail $S/bad.sh" "bash -euo pipefail $S/bad.sh" "bash +o noclobber $S/bad.sh" "bash -O extglob $S/bad.sh"
+mut opt-value '[oO]", a):
+            i += 2' '[oO]", a):
+            i += 1' deny "bash -o pipefail $S/bad.sh" "bash -eo pipefail $S/bad.sh" "bash -euo pipefail $S/bad.sh" "bash +o noclobber $S/bad.sh" "bash -O extglob $S/bad.sh"
 mut cd-tracking 'CWDS[-1] = resolve(tgt[0])' 'pass' deny "cd $S/sub && bash rel.sh" "pushd $S/sub; bash rel.sh" "(cd $S/sub; bash rel.sh)"
 mut stdin-sources 'def stdin_scripts(seg, prev, depth):' 'def stdin_scripts(seg, prev, depth):
     return' deny "bash < $S/bad.sh" "bash -s < $S/bad.sh" "cat $S/bad.sh | bash" "bash <(cat $S/bad.sh)" "source <(cat $S/bad.sh)"
@@ -291,6 +326,17 @@ mut glob-star 'out.extend(sorted(glob.glob(resolve(w)))[:200])' 'pass' deny "bas
 mut glob-brace 'for alt in m.group(1).split(","):' 'for alt in []:' deny "bash $S/{good,bad}.sh"
 mut copies 'COPIES[resolve(ops[1])] = resolve(ops[0])' 'pass' deny "cp $S/bad.sh $S/copy1.sh; bash $S/copy1.sh" "mv $S/mvsrc.sh $S/mvdst.sh; bash $S/mvdst.sh" "ln -s $S/bad.sh $S/link1.sh; bash $S/link1.sh"
 mut syntax-only 'syntax_only = any(' 'syntax_only = False and any(' allow "bash -n $S/bad.sh" "sh -n $S/bad.sh" "bash -xn $S/bad.sh"
+mut escapes 'for v in (t, decode_escapes(t)):' 'for v in (t,):' deny "$CAN" "printf '\\160kill -f x' > $S/can5.sh; bash $S/can5.sh" "printf '\\x70kill -f x' > $S/can6.sh; bash $S/can6.sh" "echo -e '#!/bin/sh\\npkill -f x' > $S/can3.sh; sh $S/can3.sh"
+mut copy-cat 'COPIES[t] = resolve(srcs[0])' 'pass' deny "cat $S/bad.sh > $S/d1.sh; bash $S/d1.sh" "cat $S/bad.sh >> $S/d1b.sh && bash $S/d1b.sh"
+mut copy-tee 'COPIES[resolve(a)] = resolve(srcs[0])' 'pass' deny "tee $S/e1.sh < $S/bad.sh >/dev/null; bash $S/e1.sh" "cat $S/bad.sh | tee $S/e2.sh; bash $S/e2.sh"
+mut copy-dd 'COPIES[resolve(kv["of"])] = resolve(kv["if"])' 'pass' deny "dd if=$S/bad.sh of=$S/d2.sh; bash $S/d2.sh"
+mut copy-install '("cp", "mv", "ln", "install")' '("cp", "mv", "ln")' deny "install $S/bad.sh $S/d3.sh; bash $S/d3.sh"
+mut rcfile-skip 'if a in ("--rcfile", "--init-file"):
+            i += 2' 'if a in ("--rcfile", "--init-file"):
+            i += 1' deny "bash --rcfile $S/good.sh $S/bad.sh"
+mut rcfile-scan 'for f in expand_paths(args[k + 1]): scan_script(f, "shell", depth)' 'pass' deny "bash --rcfile $S/bad.sh -i" "bash --init-file $S/bad.sh -i"
+mut busybox-applet 'if prog == "busybox" and args and base(args[0]) in SHELLS:' 'if False:' deny "busybox sh $S/bad.sh" "busybox ash $S/bad.sh"
+mut shell-list ', "ash", "mksh", "tcsh", "csh", "rbash")' ')' deny "tcsh $S/bad.sh" "csh $S/bad.sh" "rbash $S/bad.sh" "ash $S/bad.sh" "mksh $S/bad.sh"
 
 ok "SAME-CMD ALLOW write a harmless script and run it"                "$(run "printf 'echo hi\\n' > $S/new6.sh; bash $S/new6.sh")" "0:-"
 # mutation of the file scanner: with scan_script disabled none of the file/same-command fixtures is denied

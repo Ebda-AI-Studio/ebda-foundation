@@ -60,7 +60,7 @@ WRAPPERS = {
     "caffeinate": {"-t", "-w"}, "chrt": set(), "unbuffer": set(), "xcrun": set(), "gtimeout": {"-s", "-k"},
 }
 KEYWORDS = {"do", "then", "else", "elif", "if", "while", "until", "!", "{", "coproc", "}", "done", "fi", "esac"}
-SHELLS = ("sh", "bash", "zsh", "dash", "ksh", "fish")
+SHELLS = ("sh", "bash", "zsh", "dash", "ksh", "fish", "ash", "mksh", "tcsh", "csh", "rbash")
 # programs that run a COMMAND STRING / code given as arguments: a raw scan of those arguments for kill words
 CARRIERS = ("ssh", "docker", "podman", "kubectl", "su", "busybox", "parallel", "nsenter", "chroot", "watch", "script", "screen", "tmux", "at", "batch", "lima", "limactl", "orb", "multipass")
 INLINE_FLAG = re.compile(r"-[A-Za-z]*[ceEpr][A-Za-z]*$|--eval$|--exec$")
@@ -75,7 +75,21 @@ for w_ in ("pkill", "killall", "kill"):
 def base(t):
     return t.rsplit("/", 1)[-1]
 
+def decode_escapes(t):
+    """what printf / echo -e would write: \\n \\t \\r, \\xHH, \\NNN octal, \\uHHHH (a literal backslash-n glued to a word hides it from a word-boundary scan)"""
+    t = t.replace("\\n", "\n").replace("\\t", "\t").replace("\\r", "\r")
+    t = re.sub(r"\\x([0-9A-Fa-f]{2})", lambda m: chr(int(m.group(1), 16)), t)
+    t = re.sub(r"\\u([0-9A-Fa-f]{4})", lambda m: chr(int(m.group(1), 16)), t)
+    t = re.sub(r"\\0?([0-7]{3})", lambda m: chr(int(m.group(1), 8)), t)
+    return t
+
 def danger_text(t):
+    for v in (t, decode_escapes(t)):
+        if raw_danger(v):
+            return True
+    return False
+
+def raw_danger(t):
     """words that name a kill-by-pattern / kill-all form inside code or a command string"""
     if re.search(r"(?<![\w-])(pkill|killall5?)(?![\w-])", t): return True
     if re.search(r"(?<![\w-])fuser\b[^;|&\n]*\s-[A-Za-z]*k", t): return True
@@ -260,6 +274,11 @@ def check_segment(seg, depth, prev):
         return
     prog = base(seg[0])
     args = drop_redirects(seg[1:])
+    if prog == "busybox" and args and base(args[0]) in SHELLS:
+        # busybox sh f.sh: the applet is a shell
+        seg = seg[1:]
+        prog = base(seg[0])
+        args = drop_redirects(seg[1:])
     if seg[0].startswith("$"):
         frag = any(v.strip("\x27\"") in FRAGS for v in re.findall(r"=([^\s;&|]*)", RAW))
         if danger_text(RAW) or frag:
@@ -313,6 +332,11 @@ def check_segment(seg, depth, prev):
         if prog in SHELLS:
             syntax_only = any(re.fullmatch(r"-[A-Za-z]*n[A-Za-z]*", a) for a in args)
             fa = shell_file_arg(args)
+            for k, a in enumerate(args):
+                if a in ("--rcfile", "--init-file") and k + 1 < len(args):
+                    for f in expand_paths(args[k + 1]): scan_script(f, "shell", depth)
+                elif a.startswith("--rcfile=") or a.startswith("--init-file="):
+                    for f in expand_paths(a.split("=", 1)[1]): scan_script(f, "shell", depth)
             if shell_code(args) is not None or "<<<" in seg or syntax_only:
                 pass
             elif fa is not None and fa not in ("-s", "-", "/dev/stdin"):
@@ -366,6 +390,9 @@ def shell_file_arg(args):
         a = args[i]
         if a == "--":
             return args[i + 1] if i + 1 < len(args) else None
+        if a in ("--rcfile", "--init-file"):
+            i += 2
+            continue
         if a in ("-o", "+o", "-O", "+O") or re.fullmatch(r"[-+][A-Za-z]*[oO]", a):
             i += 2
             continue
@@ -459,7 +486,7 @@ def scan_script(path, kind, depth):
 
 WRITTEN = set()
 
-def track_effects(seg):
+def track_effects(seg, prev=None):
     """cd / pushd change where later relative script paths resolve; cp / mv / ln make a destination that does not exist yet stand for its source"""
     w = strip_wrappers(seg, 99)
     if not w:
@@ -469,10 +496,27 @@ def track_effects(seg):
         tgt = [a for a in args if not a.startswith("-")]
         if tgt and "$" not in tgt[0] and "`" not in tgt[0] and tgt[0] != "-":
             CWDS[-1] = resolve(tgt[0])
-    elif prog in ("cp", "mv", "ln"):
+    elif prog in ("cp", "mv", "ln", "install"):
         ops = [a for a in args if not a.startswith("-")]
         if len(ops) == 2:
             COPIES[resolve(ops[1])] = resolve(ops[0])
+    elif prog == "cat":
+        srcs = [a for a in args if not a.startswith("-")]
+        if len(srcs) == 1:
+            for t in written_targets(w):
+                COPIES[t] = resolve(srcs[0])
+    elif prog == "tee":
+        srcs = redirect_sources(w)
+        if not srcs and prev and base(prev[0]) == "cat":
+            srcs = [a for a in prev[1:] if not a.startswith("-")]
+        if len(srcs) == 1:
+            for a in args:
+                if not a.startswith("-"):
+                    COPIES[resolve(a)] = resolve(srcs[0])
+    elif prog == "dd":
+        kv = dict(a.split("=", 1) for a in args if "=" in a)
+        if "if" in kv and "of" in kv:
+            COPIES[resolve(kv["of"])] = resolve(kv["if"])
 
 def strip_comments(c):
     """a # that starts a word (outside quotes) is a comment to end of line: its words and backticks are prose, not commands"""
@@ -527,7 +571,7 @@ def analyse(c, depth=0):
             if scope: CWDS[-1] = scope.pop()
             continue
         check_segment(seg, depth, prev)
-        track_effects(seg)
+        track_effects(seg, prev)
         prev = seg
 
 analyse(cmd)
