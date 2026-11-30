@@ -1,0 +1,1 @@
+- CANON-STANDARDS-1 (os/standard/{refund-bound-in-schema,touch-target-24,migration-deploy-no-approval,backup-offsite-copy,cf-hyperdrive-pool,rls,rls-proof-nightly-red}.md, test/standards-canon.test.ts): standards match canon M13, Decision 40, 7, 9; Postgres/RLS standards marked stale-for-D1; a test fails if the old text returns
