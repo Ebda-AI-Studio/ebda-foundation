@@ -15,3 +15,9 @@ describe('formatChange / formatRate (UIUX F6 small-base rule)', () => {
     expect(formatChange(Number.NaN, 3, 'en')).not.toContain('NaN%');
   });
 });
+
+it('formatChange/formatRate have no input-dependent scans', () => {
+  const t = performance.now();
+  for (let i = 0; i < 100_000; i++) { formatChange(i, i * 2, 'ar'); formatRate(i, 100, 'en'); }
+  expect(performance.now() - t).toBeLessThan(500);
+});

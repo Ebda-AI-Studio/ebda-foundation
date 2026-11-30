@@ -90,10 +90,23 @@ export interface SlugifyOptions {
  * into ONE hyphen, no leading hyphen. Can return '' (Arabic-only text with `ascii`): persisting callers use `slugifyWithFallback`.
  */
 export function slugify(text: string, opts: SlugifyOptions = {}): string {
-  const strip = opts.ascii ? /[^a-z0-9\s-]+/g : /[^a-z0-9؀-ۿ\s-]+/g;
-  const cut = (text ?? '').toLowerCase().trim().replace(strip, '').replace(/[\s_-]+/g, '-').replace(/^-+/, '');
+  const keep = opts.ascii ? /[a-z0-9]/ : /[a-z0-9؀-ۿ]/;
+  // one linear pass: characters outside the charset vanish, separator runs fold into ONE hyphen, no leading hyphen (CodeQL js/polynomial-redos)
+  let cut = '';
+  let pending = false;
+  for (const c of (text ?? '').toLowerCase().trim()) {
+    if (keep.test(c)) {
+      if (pending && cut) cut += '-';
+      pending = false;
+      cut += c;
+    } else if (c === '-' || /\s/.test(c)) pending = true;
+  }
+  if (pending && cut) cut += '-';
   const sized = opts.max ? cut.slice(0, opts.max) : cut;
-  return opts.keepTrailingHyphen ? sized : sized.replace(/-+$/g, '');
+  if (opts.keepTrailingHyphen) return sized;
+  let end = sized.length;
+  while (end > 0 && sized[end - 1] === '-') end--;
+  return sized.slice(0, end);
 }
 
 /** `slugify` that never returns '' (an empty slug makes an unreachable URL and '-1', '-2' duplicates). */

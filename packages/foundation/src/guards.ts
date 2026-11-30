@@ -26,11 +26,33 @@ export const GUARD_RULES = {
 
 export type GuardRule = keyof typeof GUARD_RULES;
 
-/** The source with line and block comments blanked (so prose never trips a rule). */
+/** The source with line and block comments blanked (so prose never trips a rule). Linear scans, no backtracking regex (CodeQL js/polynomial-redos). */
 export function stripComments(src: string): string {
-  return src
-    .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '))
-    .replace(/(^|[^:'"`])\/\/[^\n]*/g, (m, a: string) => a + ' '.repeat(m.length - a.length));
+  const blank = (t: string) => t.replace(/[^\n]/g, ' ');
+  // pass 1: block comments (an unclosed `/*` stays as written)
+  let pass1 = '';
+  let i = 0;
+  while (i < src.length) {
+    const open = src.indexOf('/*', i);
+    const close = open < 0 ? -1 : src.indexOf('*/', open + 2);
+    if (close < 0) { pass1 += src.slice(i); break; }
+    pass1 += src.slice(i, open) + blank(src.slice(open, close + 2));
+    i = close + 2;
+  }
+  // pass 2: line comments, unless the `//` follows : ' " ` (a URL or a string)
+  let out = '';
+  i = 0;
+  while (i < pass1.length) {
+    const at = pass1.indexOf('//', i);
+    if (at < 0) { out += pass1.slice(i); break; }
+    const prev = at === 0 ? '' : pass1[at - 1]!;
+    if (at > 0 && ':\'"`'.includes(prev)) { out += pass1.slice(i, at + 1); i = at + 1; continue; }
+    let eol = pass1.indexOf('\n', at);
+    if (eol < 0) eol = pass1.length;
+    out += pass1.slice(i, at) + ' '.repeat(eol - at);
+    i = eol;
+  }
+  return out;
 }
 
 export function countRule(rule: GuardRule, src: string): number {

@@ -42,3 +42,15 @@ describe('transliterateArabic + suggestStoreSlugs (UIUX F7)', () => {
     }
   });
 });
+
+describe('slugify is linear (CodeQL js/polynomial-redos)', () => {
+  it('100k hyphens, spaces and mixed separators finish under 100 ms', () => {
+    for (const bad of ['-'.repeat(100_000), ' '.repeat(100_000), 'a' + '- '.repeat(50_000) + '!', '-'.repeat(100_000) + 'a']) {
+      const t = performance.now();
+      slugify(bad, { ascii: true });
+      slugify(bad, { keepTrailingHyphen: true, max: 40 });
+      expect(performance.now() - t).toBeLessThan(100);
+    }
+    expect(slugify('-'.repeat(100_000) + 'a ' + '- '.repeat(1000))).toBe('a');
+  });
+});

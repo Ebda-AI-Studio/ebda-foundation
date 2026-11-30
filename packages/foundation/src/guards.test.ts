@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { baselineViolations, countRule, iconGlyphIssues, navIssues } from './guards';
+import { baselineViolations, countRule, iconGlyphIssues, navIssues, stripComments } from './guards';
 
 describe('design guard rules', () => {
   it('G1 raw palette', () => {
@@ -58,5 +58,19 @@ describe('G7 icon glyphs (UIUX F1)', () => {
     expect(baselineViolations({ 'a.tsx': 2 }, { 'a.tsx': 3 })).toEqual([]);
     expect(baselineViolations({ 'a.tsx': 4 }, { 'a.tsx': 3 })).toEqual(['a.tsx: 4 > 3']);
     expect(baselineViolations({ 'b.tsx': 1 }, {})).toEqual(['b.tsx: 1 > 0']);
+  });
+});
+
+describe('linear scans (CodeQL js/polynomial-redos)', () => {
+  const ms = (f: () => unknown) => { const t = performance.now(); f(); return performance.now() - t; };
+  it('stripComments, iconGlyphIssues stay fast on 100k adversarial characters', () => {
+    for (const bad of ['a/*'.repeat(33_000), '/*'.repeat(50_000), '//'.repeat(50_000), '>'.repeat(100_000), '<b>'.repeat(33_000), ':'.repeat(50_000) + '//']) {
+      expect(ms(() => stripComments(bad)), bad.slice(0, 6)).toBeLessThan(100);
+      expect(ms(() => iconGlyphIssues('a.tsx', bad)), bad.slice(0, 6)).toBeLessThan(100);
+    }
+  });
+  it('stripComments keeps its behaviour', () => {
+    expect(stripComments('a /* x\ny */ b // c\nd')).toBe('a     \n     b     \nd');
+    expect(stripComments('u = "http://x" /* open')).toBe('u = "http://x" /* open');
   });
 });
