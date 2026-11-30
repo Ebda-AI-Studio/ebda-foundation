@@ -1,0 +1,210 @@
+# rules.yaml - the rule -> enforcer -> test map (canon D01-001, constitution rule 2).
+# One row per constitution rule (34, numbered as in EBDA-CANON.md section 1). ops/rules-lint.mjs fails when:
+#   - a constitution number 1..34 is missing or an id repeats
+#   - status is enforced/partial but `enforcer` is empty, or enforced with no `test`
+#   - a row with repo foundation (the default) names an enforcer or test path that does not exist in this repo
+# Rows with another `repo` are NOT path-checked from here (their files live in that repo): the lint counts them as "unchecked" and prints the count.
+# status: enforced = a script/hook/test fails when the rule is broken, partial = the enforcer covers part of it (say which in `note`),
+#         stated-only = prose only (a preference, not a gate). Multiple paths: comma-separated.
+# Status is the audit of 2026-11-30 (AUDIT-MATRIX.md). Change a row in the SAME PR that lands or removes its enforcer; a row only moves up with a test.
+- id: D01-004
+  n: 1
+  rule: Verify before asserting - done = evidence anyone can re-run
+  status: stated-only
+  note: os/standard/verify-before-assert.md is prose; the register lint (loop/register-lint) is a later PR
+- id: D01-001
+  n: 2
+  rule: A rule without an enforcer is a preference
+  status: enforced
+  enforcer: ops/rules-lint.mjs, rules.yaml
+  test: test/rules-lint.test.ts
+- id: D01-006
+  n: 3
+  rule: Always-loaded files have a hard byte cap, enforced by script
+  status: stated-only
+  note: the byte-cap script is open PR 204 (os/ops/always-loaded-cap.sh); flip this row when it merges
+- id: M02
+  n: 4
+  rule: Red main stops the line
+  status: stated-only
+  note: os/ops/drain.sh has the check but its launchd jobs are disabled and the gate copy does not run it; open PR 208 moves it into merge-gate.sh
+- id: M03
+  n: 5
+  rule: Merge only through the scripted gate; zero checks is never green
+  status: partial
+  enforcer: ops/merge-gate.sh, ops/merge-gate-required.mjs
+  test: test/merge-gate.test.ts, test/merge-gate-required.test.ts
+  note: the Store has the merge-queue ruleset; ebda-whatsapp and ebda-foundation have main-protection only
+- id: M04
+  n: 6
+  rule: Never push to, rebase or update-branch a PR in the merge queue
+  status: stated-only
+  note: os/ops/pr-shepherd.sh still calls update-branch; open PR 206 removes it
+- id: M05
+  n: 7
+  rule: Open-PR cap 15 per repo at worktree creation, max 2 builders
+  status: stated-only
+  note: open PR 207 adds the cap to os/ops/new-task-worktree.sh
+- id: D05-002
+  n: 8
+  rule: The reviewer is never the author's session; Ahmad is final on money/auth/destructive
+  status: partial
+  repo: ebda-store
+  enforcer: .github/workflows/ai-review.yml
+  note: independent CI reviewer exists; the session-id compare and the needs-ahmad label are open PR 210
+- id: D02-015
+  n: 9
+  rule: Action table - act alone on reversible, wait for Ahmad on money out and irreversible sends
+  status: stated-only
+  note: os/config/action-table.json + the action-table PreToolUse hook are the next PR
+- id: D02-013
+  n: 10
+  rule: No agent or script holds a production write key
+  status: stated-only
+  note: ops/token-scope-audit.sh is a later PR; os/standard/cf-token-scope.md is a probe doc only
+- id: M19
+  n: 11
+  rule: Ahmad's words relayed by the main session, quoted and recorded, are his approval
+  status: stated-only
+- id: M01
+  n: 12
+  rule: Register numbers are computed by script, never typed
+  status: stated-only
+  note: loop/register-recount.mjs is a later PR
+- id: M15
+  n: 13
+  rule: Scope rulings are guards - Store + Chat only, CRM/ERP paused
+  status: stated-only
+- id: D04-010
+  n: 14
+  rule: Never kill a feature Ahmad built; fix it
+  status: stated-only
+- id: D04-008
+  n: 15
+  rule: Build Ebda-specific depth and anything too expensive to rent; rent the rest
+  status: stated-only
+- id: D09-001
+  n: 16
+  rule: Secrets only in Worker/GitHub secrets, never in code, logs, chat, bundles or agent context
+  status: partial
+  enforcer: ops/pre-push-gate.sh, .gitleaks.toml, .github/workflows/gitleaks.yml
+  test: test/pre-push-gate.test.ts
+  note: secrets scanning covers code; agent context and chat are not covered
+- id: D09-033
+  n: 17
+  rule: Tenant scope in ONE query layer; resolvers throw/404; a two-store test fails if the scope is removed
+  status: partial
+  enforcer: ops/tenant-isolation.mjs, ops/two-store.mjs
+  test: test/tenant-isolation.test.ts
+  note: foundation ships the lint + helper; the Store two-store test on the workers lane is not yet written
+- id: D05-025
+  n: 18
+  rule: Money is integer piasters; the server recomputes totals; order lines snapshot price
+  status: partial
+  repo: ebda-store
+  enforcer: packages/cf-schema/migrations/store/0001_init.sql
+  note: schema is INTEGER money; no CI lint rejects REAL/FLOAT money columns
+- id: M13
+  n: 19
+  rule: Never abort a write on an external money fact - record, clamp, alert
+  status: partial
+  repo: ebda-whatsapp
+  enforcer: src/core/billing/refund-excess.ts
+  test: test/refund-bounds-review.test.ts
+  note: Chat has it; the Store has no equivalent
+- id: D09-050
+  n: 20
+  rule: Webhooks - signature on the raw body, replay-safe, idempotent
+  status: partial
+  repo: ebda-store
+  enforcer: tests/unit/inbound-payment-webhook-integrity.test.ts
+  test: tests/unit/inbound-payment-webhook-integrity.test.ts
+  note: payment and carrier webhooks covered; not every inbound webhook
+- id: D07-021
+  n: 21
+  rule: Migrations are expand-only; removals ship later under a label
+  status: enforced
+  enforcer: ops/migration-guard.mjs, docs/standard/expand-only-migrations.md
+  test: test/migration-guard.test.ts
+  note: the guard exists in foundation; consumers must vendor and run it (Store step pending)
+- id: D07-008
+  n: 22
+  rule: Auto-deploy on green with auto-rollback; label only for money/auth/destructive/infra
+  status: partial
+  repo: ebda-store
+  enforcer: .github/workflows/cf-api-deploy.yml
+  note: auto-deploy + rollback exist; the deploy-change label rule still fires on any deploy workflow edit
+- id: D07-011
+  n: 23
+  rule: After every deploy verify the LIVE system on every host class
+  status: partial
+  enforcer: ops/deploy-verify.mjs, ops/cron-lint.mjs
+  test: test/deploy-verify.test.ts, test/cron-lint.test.ts
+  note: commit + route probes; headers per host class are not yet checked
+- id: M11
+  n: 24
+  rule: Tests run on the production runtime (workerd + D1), never a look-alike
+  status: stated-only
+  note: Store integration tests still run on a Postgres look-alike (AUDIT-MATRIX task 1)
+- id: M07
+  n: 25
+  rule: Design lands in ebda-foundation first; products pin a version; no forked tokens
+  status: partial
+  enforcer: packages/foundation/src/design-guards.ts, parity/foundation-parity.test.ts
+  test: packages/foundation/src/design-guards.test.ts
+  note: parity hash-compares vendored files; the design guards are instantiated in no product repo yet
+- id: M06
+  n: 26
+  rule: Ahmad approves a design direction once; never merge visual work unreviewed
+  status: stated-only
+  note: pr-quality checks PR body sections only, no Direction id (AUDIT-MATRIX task 24)
+- id: D12-002
+  n: 27
+  rule: Brand - night + gold, no orange, no Arabic-Islamic ornament, one type family
+  status: partial
+  enforcer: packages/foundation/src/design-guards.ts
+  test: packages/foundation/src/design-guards.test.ts
+  note: cssIssues/ornamentIssues exist; unwired in product repos (the Store has its own no-orange tests)
+- id: D12-016
+  n: 28
+  rule: Tap targets at least 44 px, 48 px on one-handed merchant flows
+  status: stated-only
+- id: D09-045
+  n: 29
+  rule: Strict CSP everywhere, never break a third party; test every host type
+  status: partial
+  repo: ebda-store
+  enforcer: tests/unit/csp-directive-floor.test.ts
+  test: tests/unit/csp-directive-floor.test.ts
+  note: unit CSP floor only; no live header scan per host class
+- id: M09
+  n: 30
+  rule: Trust before ownership - a domain enters config only after its zone is in our Cloudflare account
+  status: stated-only
+- id: D09-054
+  n: 31
+  rule: Chat - inbound text is data, model output passes a schema, empty reply = failure, hand off refunds/legal/medical
+  status: enforced
+  repo: ebda-whatsapp
+  enforcer: src/core/ai/reply-guard.ts
+  test: test/reply-guard-declared.test.ts, test/ai-injection-eval.test.ts
+- id: D09-087
+  n: 32
+  rule: Logs are masked; no raw WhatsApp bodies; agent logs never in a public repo
+  status: partial
+  repo: ebda-store
+  enforcer: tests/unit/no-raw-pii-in-logs.test.ts
+  test: tests/unit/no-raw-pii-in-logs.test.ts
+  note: product logs masked; agent logs under ~/.claude not measured
+- id: D08-085
+  n: 33
+  rule: Backups stay in the Cloudflare account; drills only on staging/Amelia
+  status: partial
+  enforcer: os/ops/backup-ebda-cloudflare.sh
+  test: os/ops/tests/backup-ebda-cloudflare.test.sh
+  note: the Mac off-account pull jobs still exist (AUDIT-MATRIX section 4)
+- id: M08
+  n: 34
+  rule: Controller writes a checkpoint every N merges and at the context badge; detached loops have stop files
+  status: stated-only
+  note: os/ops/handoff.sh writes the 5-section handoff; no lint for queue state, detached loops or next action
