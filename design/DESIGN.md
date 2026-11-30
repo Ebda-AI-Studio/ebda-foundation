@@ -94,7 +94,7 @@ No eyebrow / kicker label above a heading. Section numbers (01/02/03) only on th
 never negative or positive letter-spacing on Arabic (guard `arabicSpacingIssues`); numbers use Plex tabular numerals.
 
 ### Colour roles
-Gold is the accent only (CTA, active state, one rule line), never a fill for large areas. At most ONE gold CTA per viewport; silver is the secondary state; everything else is outline. Text is ink on cream, cream on night. Forms: control height 44, radius 12 (`--ebda-control-height`, `--ebda-control-radius`); dense admin tables keep `control-md`.
+Gold is the accent only (CTA, active state, one rule line), never a fill for large areas. At most ONE gold CTA per viewport; silver is the secondary state; everything else is outline. Text is ink on cream, cream on night. Forms: control height 44, radius 12 (`--ebda-control-height`, `--ebda-control-radius`); `control-sm` and `control-md` are 44 px since Decision 40, `control-lg` is 48 px.
 
 ### Product visuals
 Marketing and company pages NEVER use raster screenshots of demo stores (Ahmad, 2026-11-30). Product visuals are built in HTML/CSS and crisp at any DPR: the System journey pattern, product cards built from the template's own tokens, and HTML admin fragments (a real-looking order row, an InstaPay confirmation, a product editor crop) with hairline frames, the surface radius and no device bezels. One hero visual, not a collage.
@@ -136,8 +136,10 @@ No `href="#"` or empty href, no admin / API link, no coming-soon product linked 
 Grid, dot, mesh, glow or radial-gradient backgrounds; blurred orbs; a fake phone mockup with a stock grid; clusters of pills; 3+ line display headlines; icon-in-circle grids; centered-everything layouts; glassmorphism (`backdrop-filter`); gradient text; emoji as icons; generic copy («حلول متكاملة», «تجربة فريدة»); Arabic-Islamic ornament (girih, medallion, arabesque, mashrabiya, tess strips; BRAND-TECH-1).
 
 ### Guards (`@ebda/foundation/design-guards`; a product test walks its CSS / TS / HTML)
-`cssIssues` (grid, glow, glass, orb, gradient text) · `demoRasterIssues` · `cookieBarIssues` · `arabicSpacingIssues` · `ornamentIssues` · `logoParityIssues` (product logo and favicon bytes equal `assets/brand`, LOGO-KEEP-1; the 32px favicon file is never a header mark; hashes in `BRAND_ASSET_SHA256`) · `linkIssues`.
+`cssIssues` (grid, glow, glass, orb, gradient text) · `demoRasterIssues` · `cookieBarIssues` · `arabicSpacingIssues` · `ornamentIssues` · `logoParityIssues` (product logo and favicon bytes equal `assets/brand`, LOGO-KEEP-1; the 32px favicon file is never a header mark; hashes in `BRAND_ASSET_SHA256`) · `linkIssues` · `targetSizeIssues` (44 px floor, 48 px on a `merchant-flow`; Decision 40, D12-016) · `fontFamilyIssues` (the Plex pair only; D12-002) · `orangeIssues` (no orange hue in hex/rgb/hsl; D12-002).
 Escape hatch, reason required: `/* design-allow: <rule> - <why> */` on the same line or the line above. Consumer test template: `design/design-guard.test.template.ts`.
+
+**Consuming the guards (steps).** 1) `ebda-foundation sync` vendors `design-guards.ts` (with `brand-assets.ts` and `tokens.ts` beside it). 2) Copy `design/design-guard.test.template.ts` to `tests/design-guard.test.ts` and replace `<vendored-path>` with the vendored folder. 3) Set `LOGOS` to your product's logo/favicon files and put one-handed merchant screens under a `merchant-flow/` directory (or add the `merchant-flow` class to the element or rule) so they get the 48 px floor. 4) Run it in CI with the product's other unit tests; it must be green before a visual PR merges. Exceptions need `/* design-allow: <rule> - <why> */` (rules: `target-size`, `font-family`, `orange`, ...; merchant storefront looks keep their own fonts and colours and carry a reasoned allow). The template is itself tested end to end against a clean and a dirty fixture product (`test/design-guard-template.test.ts`).
 
 ## Do
 
