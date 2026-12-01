@@ -25,6 +25,20 @@ describe('design guard rules', () => {
     expect(countRule('G5', 'className="tracking-tight font-bold"')).toBe(1);
     expect(countRule('G5', 'className="tracking-normal"')).toBe(0);
   });
+  it('G9 page-container caps (FLUID-SIZING-1)', () => {
+    expect(countRule('G9', 'className="mx-auto max-w-5xl space-y-6"')).toBe(1);
+    expect(countRule('G9', 'className="max-w-2xl md:max-w-7xl max-w-[1200px] max-w-[60rem] max-w-screen-xl"')).toBe(5);
+    expect(countRule('G9', 'className="max-w-md max-w-xs max-w-none max-w-full ebda-page-reading"')).toBe(0);
+  });
+  it('G10 fixed px widths (FLUID-SIZING-1)', () => {
+    expect(countRule('G10', 'className="w-[480px] min-w-[320px] lg:w-[1024px]"')).toBe(3);
+    expect(countRule('G10', 'className="w-[20px] w-72 w-full w-[50%] max-w-[400px]"')).toBe(0);
+  });
+  it('G9/G10 shrink-only baseline: a consumer may not add a new page cap', () => {
+    expect(baselineViolations({ 'a.tsx': countRule('G9', 'max-w-4xl max-w-5xl') }, { 'a.tsx': 1 })).toEqual(['a.tsx: 2 > 1']);
+    expect(baselineViolations({ 'new.tsx': countRule('G9', 'max-w-3xl') }, {})).toEqual(['new.tsx: 1 > 0']);
+    expect(baselineViolations({ 'a.tsx': countRule('G9', 'ebda-page-reading') }, { 'a.tsx': 1 })).toEqual([]);
+  });
   it('G6 nav items', () => {
     const bad = '<Link data-ui="nav" className="flex min-h-9 rounded-lg" />';
     const good = '<Link data-ui="nav" className={navItemClasses({ kind: "rail", active })} />';

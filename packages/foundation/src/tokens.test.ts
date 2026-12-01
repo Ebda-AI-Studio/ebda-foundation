@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { EBDA } from './brand';
-import { CONTROL, FONT, INFO, MOTION, RADIUS, ROLES, TOKENS, TYPE, fontFaceCss, hueSat, isOrange } from './tokens';
+import { CONTROL, FLUID, FONT, INFO, MOTION, RADIUS, ROLES, TOKENS, TYPE, fontFaceCss, hueSat, isOrange } from './tokens';
 
 const css = readFileSync(new URL('./tokens.css', import.meta.url), 'utf8');
 const cssVar = (name: string) => new RegExp(`--ebda-${name}:\\s*(#[0-9A-Fa-f]{6})`).exec(css)?.[1];
@@ -100,5 +100,42 @@ describe('tokens', () => {
     const cc = readFileSync(new URL('./components.css', import.meta.url), 'utf8');
     expect(cssIssues(cc)).toEqual([]);
     expect(arabicSpacingIssues(cc + css)).toEqual([]);
+  });
+});
+
+describe('fluid sizing (FLUID-SIZING-1)', () => {
+  const fluidVar = (name: string) => new RegExp(`--ebda-fluid-${name}:\\s*([^;]+);`).exec(css)?.[1]?.trim();
+  const clampArgs = (v: string) => /^clamp\((.+)\)$/.exec(v)![1]!.split(',').map((x) => x.trim());
+  const rem = (v: string) => Number(/^([\d.]+)rem$/.exec(v)![1]);
+  const all = [...Object.entries(FLUID.text), ...Object.entries(FLUID.space)];
+  it('tokens.css equals tokens.ts', () => {
+    const kebab = (k: string) => k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+    for (const [k, v] of Object.entries(FLUID.text)) expect(fluidVar(`text-${kebab(k)}`), k).toBe(v);
+    for (const [k, v] of Object.entries(FLUID.space)) expect(fluidVar(kebab(k) === 'card-pad' ? 'card-pad' : kebab(k)), k).toBe(v);
+    expect(/--ebda-page-reading:\s*56rem/.test(css)).toBe(true);
+    expect(/--ebda-page-full:\s*none/.test(css)).toBe(true);
+  });
+  it('every clamp has rem bounds and a rem term: zoom works, never pure vw', () => {
+    for (const [k, v] of all.filter(([, v]) => v.startsWith('clamp('))) {
+      const [min, mid, max] = clampArgs(v);
+      expect(min, k).toMatch(/^[\d.]+rem$/);
+      expect(max, k).toMatch(/^[\d.]+rem$/);
+      expect(mid, k).toMatch(/^[\d.]+rem \+ [\d.]+vw$/);
+      expect(rem(min!), k).toBeLessThan(rem(max!));
+    }
+  });
+  it('the fluid minimum equals the fixed token (phones unchanged), the maximum stays within 1.7x', () => {
+    const fixed: Record<string, number> = { ui: TYPE.ui.px, body: TYPE.body.px, titleSm: TYPE.titleSm.px, title: TYPE.title.px, kpi: TYPE.kpi.px, display: TYPE.display.px };
+    for (const [k, px] of Object.entries(fixed)) {
+      const [min, , max] = clampArgs(FLUID.text[k as keyof typeof FLUID.text]);
+      expect(rem(min!) * 16, k).toBe(px);
+      expect(rem(max!) * 16, k).toBeLessThanOrEqual(px * 1.7);
+    }
+    expect(rem(FLUID.text.caption) * 16).toBe(TYPE.caption.px);
+  });
+  it('tap targets and sidebar stay fixed px', () => {
+    expect(CONTROL.md).toBe(44);
+    expect(CONTROL.lg).toBe(48);
+    expect(/--ebda-control-height:\s*44px/.test(css)).toBe(true);
   });
 });
