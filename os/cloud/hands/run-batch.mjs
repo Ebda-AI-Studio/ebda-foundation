@@ -14,6 +14,7 @@
 // Exit: 0 = ran (outcomes reported, whatever they were); 2 = could not start (config, brain unreachable); 64 = usage.
 import { appendFileSync, readdirSync, rmSync } from 'node:fs';
 import { readFile, rm } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { brainClient, recordingBrain } from './lib/brain-client.mjs';
 import { loadConfig, parseThreshold } from './lib/config.mjs';
@@ -24,7 +25,7 @@ import { CLAUDE_ISOLATION } from './lib/job.mjs';
 import { exec as realExec } from './lib/exec.mjs';
 import { asSandbox, untrustedEnv } from './lib/git.mjs';
 import { runBatch } from './lib/run.mjs';
-import { BudgetOnlyGuard, UsageGuard } from './lib/usage-guard.mjs';
+import { BudgetOnlyGuard, DailyBudgetGuard, UsageGuard } from './lib/usage-guard.mjs';
 import { priceTable } from './lib/prices.mjs';
 
 /** Credentials the hands hold in memory; no child process inherits them from the hands' env. */
@@ -119,7 +120,7 @@ export async function main(argv = process.argv.slice(2), env = process.env, out 
       return undefined;
     }
   })();
-  const creds = { ghToken: env.GH_TOKEN || undefined, ghTokens, claudeToken: mode === 'max' ? env.CLAUDE_CODE_OAUTH_TOKEN || undefined : undefined, apiKey: mode === 'api' ? env.ANTHROPIC_API_KEY || undefined : undefined };
+  const creds = { ghToken: env.GH_TOKEN || undefined, ghTokens, claudeToken: mode === 'max' ? env.CLAUDE_CODE_OAUTH_TOKEN || undefined : undefined, apiKey: mode === 'api' || mode === 'mac-api' ? env.ANTHROPIC_API_KEY || undefined : undefined };
   const childEnv = { ...env };
   for (const k of CRED_KEYS) delete childEnv[k];
   let cfg;
@@ -227,7 +228,8 @@ export async function main(argv = process.argv.slice(2), env = process.env, out 
   const parsed = parseThreshold(env.HANDS_USAGE_THRESHOLD_PCT);
   const thresholdPct = parsed === undefined ? cfg.usageThresholdPct : parsed === null ? Number.NaN : parsed;
   if (Number.isNaN(thresholdPct)) log(`HANDS_USAGE_THRESHOLD_PCT=${JSON.stringify(env.HANDS_USAGE_THRESHOLD_PCT)} is not a number 1..100: refusing every job`);
-  const usage = mode === 'api' && !args.dryRun ? new BudgetOnlyGuard() : new UsageGuard({
+  // OS-FALLBACK-1: on a Mac API key there is no weekly window either; the guard is the DAILY dollar cap (ledger on disk, UTC day).
+  const usage = mode === 'mac-api' && !args.dryRun ? new DailyBudgetGuard({ dailyUsd: Number(env.HANDS_DAILY_BUDGET_USD), ledgerDir: env.HANDS_SPEND_LEDGER_DIR || join(env.OS_STATE_DIR || join(homedir(), '.whisky-os-state'), 'fallback', 'hands-spend') }) : mode === 'api' && !args.dryRun ? new BudgetOnlyGuard() : new UsageGuard({
     thresholdPct,
     manualPath: cfg.usageState ? join(cfg.usageState, 'manual.json') : '',
     snapshotPath: cfg.usageSnapshot,

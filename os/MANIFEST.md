@@ -6,6 +6,7 @@ The AI OS layer of ebda-foundation: the operating tooling that every business (E
 
 | Path | Purpose | State |
 |---|---|---|
+| `ops/fallback.sh`, `config/fallback.repos.json`, `ops/tests/fallback.test.sh`, `cloud/hands/test/fallback-api.test.mjs` | OS-FALLBACK-1: Telegram `/fallback on\|off\|status` switch (drain loops per repo with each repo's canon gate, lease hand-over, stop files + literal-pid stop) and the phase-2 hands API-key mode (`mac-api`: HANDS_DAILY_BUDGET_USD required, daily dollar ledger, key from Keychain `ebda-anthropic-api-key` into the node process only). The brain's HANDS_HALT Worker var is not touched by the switch. | new |
 | `config/os.env` | Single source for the OS identity: repo slug, orgs, launchd prefix, git chain key, state dir, services env path. | present |
 | `ops/*.sh`, `ops/lib/`, `ops/hooks/`, `ops/git-hooks/`, `ops/remediation/`, `ops/detectors/`, `ops/journeys/`, `ops/cloud/` | The generic OS core: monitors, guards, installer, merge gate, worktree and runner tooling. | ported (Task 2) |
 | `ops/hooks-installed-check.sh`, `ops/tests/worktree-hooks-installed.test.sh` | Fails loud (exit 1, one-line reason + fix) when a worktree declares a repo-level `core.hooksPath` but its dir or executable `pre-push` is missing; called at the end of `wt-deps.sh` (which repairs `.husky/_`) and `new-task-worktree.sh`. | new (WT-HOOKS-1) |
@@ -42,7 +43,7 @@ The AI OS layer of ebda-foundation: the operating tooling that every business (E
 | `ops/hooks/` | 10 |
 | `ops/git-hooks/` | 1 |
 | `ops/remediation/` | 8 |
-| `ops/launchd/` | 36 |
+| `ops/launchd/` | 37 |
 | `ops/detectors/` | 10 |
 | `ops/journeys/`, `ops/cloud/` | 2 + 2 |
 | `tests/remediation/` | 16 (+ 3 new top-level files: string guard, Linux smoke, run-all) |
@@ -95,7 +96,7 @@ Layering and cost-if-wrong: `docs/rulings/FDN-OS-1.md`.
 
 ## Installer and the launchd set (Task 5, Amendment A)
 
-`os/install.sh [--dry-run] [--home DIR]` installs the Mac-local part only; the job list is `launchd/mac-local.list` (36 jobs, counted from the file; hands-mac-local is opt-in via the third column `optin=OS_HANDS_LOCAL` and skipped unless `OS_HANDS_LOCAL=1`, ruling INSTALL-1; pr-shepherd (`EBDA_OS_PR_SHEPHERD`) and drain-ebda-store/-foundation (`EBDA_OS_DRAINS`) are opt-in too because the controller agent owns merges, ruling INSTALL-2; table below). It copies `ops/**` to `~/.claude/scripts`, `config/os.env` to `~/.claude/os.env`, renders the plists, links `agents/*.md` and `skills/*` from a main-branch checkout, sets `core.hooksPath` and the `OS_GIT_CHAIN_KEY` flag on trusted husky repos, and registers the hooks (`ops/install-hooks.sh`). It refuses while any previous-prefix label is loaded (`run os/cutover.sh`) and removes its own plists that are no longer in the set. `ops/install.sh` is now a one-line shim to it.
+`os/install.sh [--dry-run] [--home DIR]` installs the Mac-local part only; the job list is `launchd/mac-local.list` (37 jobs, counted from the file; hands-mac-local is opt-in via the third column `optin=OS_HANDS_LOCAL` and skipped unless `OS_HANDS_LOCAL=1`, ruling INSTALL-1; pr-shepherd (`EBDA_OS_PR_SHEPHERD`) and drain-ebda-store/-foundation (`EBDA_OS_DRAINS`) are opt-in too because the controller agent owns merges, ruling INSTALL-2; table below). It copies `ops/**` to `~/.claude/scripts`, `config/os.env` to `~/.claude/os.env`, renders the plists, links `agents/*.md` and `skills/*` from a main-branch checkout, sets `core.hooksPath` and the `OS_GIT_CHAIN_KEY` flag on trusted husky repos, and registers the hooks (`ops/install-hooks.sh`). It refuses while any previous-prefix label is loaded (`run os/cutover.sh`) and removes its own plists that are no longer in the set. `ops/install.sh` is now a one-line shim to it.
 
 
 ## Old-job dispositions (Task 5 fix round 1)
@@ -119,6 +120,7 @@ Every job the previous OS ran (the 34 plist templates plus `launchd/unported-job
 | deploy-drift | PORT-BRAIN | deploy-drift | compares live /health commit with main over HTTP |
 | drain-ebda-store | KEEP-MAC | drain-ebda-store | durable merge loop (`ops/drain.sh`, risky-PR hold, off until `~/.whisky-os-state/drain/ebda-store.enabled` exists) |
 | drain-ebda-foundation | KEEP-MAC | drain-ebda-foundation | same loop for this repo with the 6 required checks (`DRAIN_REQUIRED_JSON`) |
+| fallback-poll | KEEP-MAC | fallback-poll | Telegram switch for when Claude usage ends (Ruling OS-FALLBACK-1): once a minute `ops/fallback.sh poll` reads the brain inbox and acts on exact `/fallback on\|off\|status [--hands]` texts (zero AI tokens); `on` releases the controller lease and starts `ops/drain.sh` per repo with its own canon gate from `config/fallback.repos.json` + `--hold-risky`, `off` stops them by recorded literal pid + stop file |
 | docs-scan | KEEP-MAC | docs-scan | scans local checkouts |
 | dr-drill | PORT-BRAIN | dr-drill | checks the age of the last restore-drill PASS (digest after 8 days, one P1 after 14); the drill itself is `restore-drill` below (ruling F-I6) |
 | restore-drill | KEEP-MAC | restore-drill | the weekly restore drill needs R2 + age secrets the hands container must not hold; `ops/restore-drill.sh` posts PASS/FAIL to the brain `POST /drill` |

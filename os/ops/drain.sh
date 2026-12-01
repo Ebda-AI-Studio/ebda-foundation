@@ -116,7 +116,19 @@ epoch() { date +%s; }
 read_int() { local v; v="$(cat "$1" 2>/dev/null || true)"; case "$v" in ''|*[!0-9]*) echo 0 ;; *) echo "$v" ;; esac; }
 
 # The open PRs into main as GitHub JSON; exit 3 when GitHub cannot be read (unknown is not "nothing")
-list_raw() { gh pr list --repo "$REPO" --state open --base main --limit 60 --json number,mergeable,statusCheckRollup,isDraft,labels,headRefOid 2>/dev/null || return 3; }
+# GitHub's GraphQL 504s on a big rollup (ebda-store, --limit 60, 2026-12-01): retry with backoff, then smaller pages (60, 60, 30, 15; the newest PRs
+# come first, so a shortened list is logged, never silent). DRAIN_LIST_BACKOFF is the space-separated sleeps between attempts (tests: "0 0 0").
+list_raw() {
+  local lim out n=0 sl; local -a sleeps; read -ra sleeps <<<"${DRAIN_LIST_BACKOFF:-3 8 15}"
+  for lim in 60 60 30 15; do
+    if out="$(gh pr list --repo "$REPO" --state open --base main --limit "$lim" --json number,mergeable,statusCheckRollup,isDraft,labels,headRefOid 2>/dev/null)"; then
+      [ "$lim" -lt 60 ] && log "PR list read with --limit $lim after $n failed attempt(s): the list may be shorter than the open PRs" >&2
+      printf '%s\n' "$out"; return 0
+    fi
+    sl="${sleeps[$n]:-15}"; n=$((n+1)); [ "$lim" = 15 ] || sleep "$sl"
+  done
+  return 3
+}
 # --only N,N,... restricts to an explicit PR list (empty = every open PR)
 ONLY_ARGS=(); [ "${#PRLIST[@]}" -gt 0 ] && ONLY_ARGS=(--only "$(IFS=,; echo "${PRLIST[*]}")")
 # stdin: list_raw output. prints "<pr> <sha> <risky 0|1> <passed 0|1> ..." per green+mergeable PR

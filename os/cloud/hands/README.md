@@ -227,3 +227,12 @@ Rollback: set `HANDS_PROVIDER` back to `stub` and redeploy; queued jobs wait, no
 - **Usage guard (F-08).** An overage / extra-usage reading counts as 100 % (refuse). API-key runs have no weekly window; the dollar budget is their guard.
 
 - **Meter and per-run key (money re-review).** The forwarder is the meter: every API response's real `usage` (streaming or not, cache writes split 5 min / 1 h) is priced per request with the pinned-id table and posted to the brain as it happens (`/hands/meter`) and appended to `meter.jsonl` in the workdir. Claude holds a random per-run key the forwarder requires (a local process without it gets 401); the forwarder refuses any model but the job's routed one, clamps `max_tokens`, refuses `inference_geo`, and stops calls once the job's metered spend reaches its budget (`HANDS_JOB_BUDGET_USD`, default 5, never more than the run has left). `--max-budget-usd` is passed in api mode as a second line. A job that ran Claude with no reading is flagged `claudeRan` so the brain charges the pessimistic amount.
+
+## Mac API-key mode (OS-FALLBACK-1, phase 2)
+
+When the Claude plan is spent, Ahmad's Telegram `/fallback on --hands` (os/ops/fallback.sh) arms `$OS_STATE_DIR/fallback/hands.armed`; `providers/mac-local.sh` then runs `run-batch.mjs` in `mac-api` mode (`HANDS_MAC_AUTH=api`):
+
+- **Required, refused (exit 4) without them:** `HANDS_DAILY_BUDGET_USD` (a number above 0: the daily dollar cap), `HANDS_API_SPEND_LIMIT_USD` (the Console hard limit) and the Keychain item `ebda-anthropic-api-key`. The tripwire lives in `lib/auth.mjs` (`billableKeyTripwire(env, 'mac-api')`); the weekly-usage reading is not used (the usage sentinel stays off).
+- **Guard:** `DailyBudgetGuard` (`lib/usage-guard.mjs`) keeps a per-UTC-day dollar ledger (`$OS_STATE_DIR/fallback/hands-spend/`), refuses at the cap, hands each job at most what is left (`--max-budget-usd`), and charges a job that ended without a usage reading (killed, timed out) its whole per-job cap. Residual: with no loopback forwarder on the Mac the real key is in the claude child's env (as in the container with `HANDS_ANTHROPIC_FORWARDER=0`); the Console limit is the hard backstop.
+- **Key handling:** read from the Keychain at spawn time and passed to the node process by inline env prefix only; never exported, printed or logged (test: `test/fallback-api.test.mjs`).
+- **Unchanged:** `HANDS_MAY_MERGE=false` (the drain merges). The brain's `HANDS_HALT` is a Worker var: the switch cannot clear it, so no job is handed out until a deploy sets it to 0.

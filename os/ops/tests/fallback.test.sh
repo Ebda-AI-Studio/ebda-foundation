@@ -1,0 +1,151 @@
+#!/usr/bin/env bash
+# fallback.sh (Ruling OS-FALLBACK-1): the Telegram command grammar, the on/off/status state machine, the per-repo canon gate, lease hand-over,
+# the literal-pid stop, and the hands arm preconditions. drain.sh, the brain and Telegram are stubs; nothing real is started or merged.
+set -uo pipefail
+cd "$(dirname "$0")/.." || exit 1; OPS="$(pwd)"
+T="$(mktemp -d)"
+DECOY=""
+cleanup() { touch "$T/home/.stopme" 2>/dev/null; [ -n "$DECOY" ] && kill "$DECOY" 2>/dev/null; sleep 1; rm -rf "$T"; }
+trap cleanup EXIT
+_pass=0; _fail=0
+pass() { echo "PASS: $1"; _pass=$((_pass+1)); }
+fail() { echo "FAIL: $1"; _fail=$((_fail+1)); }
+alive() { ps -p "$1" >/dev/null 2>&1; }
+mkdir -p "$T/home/.claude/handoff" "$T/state" "$T/proj/biz/store/scripts/ci" "$T/proj/biz/wa" "$T/proj/biz/fdn/ops" "$T/bin"
+echo '#!/bin/sh' > "$T/proj/biz/store/scripts/ci/merge-gate.sh"; echo '#!/bin/sh' > "$T/proj/biz/fdn/ops/merge-gate.sh"   # wa has NO gate file on purpose
+cat > "$T/repos.json" <<EOF
+{"repos":[
+ {"name":"t-store","repo":"o/store","dir":"biz/store","gate":"scripts/ci/merge-gate.sh"},
+ {"name":"t-wa","repo":"o/wa","dir":"biz/wa","gate":"scripts/foundation/merge-gate.sh"},
+ {"name":"t-fdn","repo":"o/fdn","dir":"biz/fdn","gate":"ops/merge-gate.sh","requiredJson":["A check","B check"]}]}
+EOF
+# stub drain: records its args and env, then idles as a loop (its command line contains drain.sh and --name <n>)
+cat > "$T/bin/drain.sh" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$T/drain.args"; printf '%s\n' "\${DRAIN_REQUIRED_JSON:-}" >> "$T/drain.req"
+for i in \$(seq 1 200); do sleep 1; [ -f "$T/home/.stopme" ] && exit 0; done
+EOF
+cat > "$T/bin/leases" <<EOF
+#!/usr/bin/env bash
+cat "$T/leases.json"
+EOF
+cat > "$T/bin/lease" <<EOF
+#!/usr/bin/env bash
+echo "\$OS_CONTROLLER_ID \$*" >> "$T/lease.calls"
+[ -f "$T/lease.sticky" ] || echo '{"leases":[]}' > "$T/leases.json"
+exit 0
+EOF
+cat > "$T/bin/inbox" <<EOF
+#!/usr/bin/env bash
+case "\$1" in list) cat "$T/inbox.json" ;; ack) shift; echo "\$*" >> "$T/acks" ;; esac
+EOF
+cat > "$T/bin/send" <<EOF
+#!/usr/bin/env bash
+printf '%s\n---\n' "\$2" >> "$T/sent"
+EOF
+cat > "$T/bin/lastmerge" <<EOF
+#!/usr/bin/env bash
+echo "#7 2026-12-01T00:00:00Z"
+EOF
+chmod +x "$T"/bin/*
+echo '{"leases":[]}' > "$T/leases.json"
+FB() { env HOME="$T/home" PATH="$T/bin:$PATH" EBDA_OS_LOCAL_ENV="$T/none.env" OS_SERVICES_ENV="$T/svc.env" OS_STATE_DIR="$T/state" OS_LOCK_DIR="$T/state/locks" OS_PROJECTS_DIR="$T/proj" \
+  FALLBACK_REPOS_FILE="$T/repos.json" FALLBACK_DRAIN="$T/bin/drain.sh" FALLBACK_LEASES_CMD="$T/bin/leases" FALLBACK_LEASE_CMD="$T/bin/lease" FALLBACK_INBOX_CMD="$T/bin/inbox" \
+  FALLBACK_SEND_CMD="$T/bin/send" FALLBACK_LAST_MERGE_CMD="$T/bin/lastmerge" FALLBACK_GLOBAL_STOP="$T/home/.claude/handoff/drain.stop" FALLBACK_NO_GRACE=1 "$@"; }
+
+# --- 1. on: store + fdn start with their OWN canon gate and --hold-risky; wa is refused (gate missing), never the default gate
+FB bash "$OPS/fallback.sh" on > "$T/on.out" 2>&1; rc=$?
+sleep 1
+{ grep -q -- "--gate $T/proj/biz/store/scripts/ci/merge-gate.sh" "$T/drain.args" && grep -q -- "--hold-risky" "$T/drain.args" && grep -q -- "--gate $T/proj/biz/fdn/ops/merge-gate.sh" "$T/drain.args"; } && pass "drain started with each repo's own gate path and --hold-risky" || { fail "gate args"; cat "$T/drain.args" "$T/on.out"; }
+{ [ "$(wc -l < "$T/drain.args" | tr -d ' ')" = 2 ] && grep -q 't-wa: refused, its gate' "$T/on.out"; } && pass "a repo whose gate file is missing is refused (no drain, no default gate)" || { fail "wa refusal"; cat "$T/on.out"; }
+grep -q '"A check", "B check"' "$T/drain.req" && pass "the foundation's required-checks JSON reaches drain as DRAIN_REQUIRED_JSON" || { fail "required json"; cat "$T/drain.req"; }
+grep -q -- '--freeze' "$T/drain.args" && fail "freeze present" || pass "no --freeze (fallback only merges)"
+{ [ -f "$T/state/drain/t-store.enabled" ] && [ ! -f "$T/state/drain/t-store.stop" ] && [ "$(cat "$T/state/fallback/mode")" = on ]; } && pass "on: enabled file touched, stop file absent, mode=on" || fail "on state"
+P1="$(cat "$T/state/fallback/t-store.pid")"; alive "$P1" && pass "recorded pid is live" || fail "pid not live"
+[ "$rc" = 0 ] && pass "on exits 0 when at least one loop runs" || fail "on rc=$rc"
+
+# --- 2. status
+FB bash "$OPS/fallback.sh" status > "$T/st.out" 2>&1
+{ grep -q 'fallback: on' "$T/st.out" && grep -q "t-store: running (pid $P1, ours)" "$T/st.out" && grep -q 'last merge: #7' "$T/st.out" && grep -q 'lease: free' "$T/st.out" && grep -q 't-wa: not running' "$T/st.out" && grep -q 'hands: not armed' "$T/st.out"; } && pass "status reports loops, lease, last merge, hands mode" || { fail "status"; cat "$T/st.out"; }
+
+# --- 3. second on does not start a duplicate
+FB bash "$OPS/fallback.sh" on > "$T/on2.out" 2>&1; sleep 1
+{ [ "$(wc -l < "$T/drain.args" | tr -d ' ')" = 2 ] && grep -q 'already running' "$T/on2.out"; } && pass "on twice does not start a second loop" || { fail "duplicate"; cat "$T/on2.out"; }
+
+# --- 4. off: stop file written, enabled removed, ONLY the recorded drain pid is signalled; an unrelated process with a recorded pid is not
+sleep 300 & DECOY=$!
+echo "$DECOY" > "$T/state/fallback/t-wa.pid"
+FB bash "$OPS/fallback.sh" off > "$T/off.out" 2>&1; sleep 1
+{ ! alive "$P1" && [ -f "$T/state/drain/t-store.stop" ] && [ ! -f "$T/state/drain/t-store.enabled" ] && [ "$(cat "$T/state/fallback/mode")" = off ]; } && pass "off: pid gone, stop file present, enabled removed" || { fail "off state"; cat "$T/off.out"; }
+alive "$DECOY" && pass "off never signals a pid that is not a drain.sh for that repo (decoy survived)" || fail "decoy killed"
+FB bash "$OPS/fallback.sh" status > "$T/st2.out" 2>&1
+grep -q 'stop=yes' "$T/st2.out" && pass "status after off shows the stop file" || fail "status after off"
+
+# --- 5. lease: a STALE holder (renewed > 20 min ago) is released as that holder, named in the reply, then started; a FRESH one is refused unless --force
+OLD=$(( $(date +%s) * 1000 - 60 * 60000 )); FRESH=$(( $(date +%s) * 1000 - 3 * 60000 ))
+rm -f "$T/state/drain/"*.stop; : > "$T/drain.args"
+echo "{\"leases\":[{\"repo\":\"O/Store\",\"holder\":\"ctl-14\",\"claimedAt\":$OLD}]}" > "$T/leases.json"
+FB bash "$OPS/fallback.sh" on > "$T/on3.out" 2>&1; sleep 1
+{ grep -q 'ctl-14 release o/store' "$T/lease.calls" && grep -q 't-store: drain started' "$T/on3.out" && grep -q 'controller lease released (holder ctl-14): stop that session' "$T/on3.out"; } && pass "stale lease released as its holder, the reply names the holder and says stop that session" || { fail "lease handover"; cat "$T/on3.out" "$T/lease.calls"; }
+FB bash "$OPS/fallback.sh" off >/dev/null 2>&1
+rm -f "$T/state/drain/"*.stop; : > "$T/drain.args"; : > "$T/lease.calls"
+echo "{\"leases\":[{\"repo\":\"o/store\",\"holder\":\"ctl-14\",\"claimedAt\":$FRESH}]}" > "$T/leases.json"
+FB bash "$OPS/fallback.sh" on > "$T/on4.out" 2>&1; sleep 1
+{ grep -q 'live controller lease held by ctl-14 (renewed 3 min ago): not taken over' "$T/on4.out" && ! grep -q 'biz/store' "$T/drain.args" && [ ! -s "$T/lease.calls" ]; } && pass "a lease renewed 3 min ago is NOT taken over (no release call, no drain)" || { fail "fresh lease"; cat "$T/on4.out"; }
+echo '{"leases":[{"repo":"o/store","holder":"ctl-14"}]}' > "$T/leases.json"
+FB bash "$OPS/fallback.sh" on > "$T/on4b.out" 2>&1
+grep -q 'renewal time unknown' "$T/on4b.out" && pass "a lease with no reported claim time counts as fresh (fail closed)" || fail "unknown claim time"
+echo "{\"leases\":[{\"repo\":\"o/store\",\"holder\":\"ctl-14\",\"claimedAt\":$FRESH}]}" > "$T/leases.json"
+FB bash "$OPS/fallback.sh" on --force > "$T/on4c.out" 2>&1; sleep 1
+{ grep -q 'ctl-14 release' "$T/lease.calls" && grep -q 'controller lease released (holder ctl-14): stop that session' "$T/on4c.out" && grep -q 't-store: drain started' "$T/on4c.out"; } && pass "--force takes over a fresh lease and names the holder" || { fail "force"; cat "$T/on4c.out"; }
+FB bash "$OPS/fallback.sh" off >/dev/null 2>&1
+rm -f "$T/state/drain/"*.stop; : > "$T/drain.args"; touch "$T/lease.sticky"
+echo "{\"leases\":[{\"repo\":\"o/store\",\"holder\":\"ctl-14\",\"claimedAt\":$OLD}]}" > "$T/leases.json"
+FB bash "$OPS/fallback.sh" on > "$T/on4d.out" 2>&1; sleep 1
+{ grep -q 't-store: lease still held (ctl-14' "$T/on4d.out" && ! grep -q 'biz/store' "$T/drain.args"; } && pass "a lease that cannot be released blocks that repo (fail closed)" || { fail "sticky lease"; cat "$T/on4d.out"; }
+echo 'not json' > "$T/leases.json"
+FB bash "$OPS/fallback.sh" on > "$T/on5.out" 2>&1
+grep -q 'lease state unreadable' "$T/on5.out" && pass "an unreadable lease list refuses (unknown is not free)" || fail "unknown lease"
+FB bash "$OPS/fallback.sh" off >/dev/null 2>&1; rm -f "$T/lease.sticky"; echo '{"leases":[]}' > "$T/leases.json"
+
+# --- 6. global stop file is reported, never removed
+touch "$T/home/.claude/handoff/drain.stop"
+FB bash "$OPS/fallback.sh" on > "$T/on6.out" 2>&1; sleep 1
+{ grep -q 'global stop file' "$T/on6.out" && [ -f "$T/home/.claude/handoff/drain.stop" ]; } && pass "the global drain.stop is reported and left alone" || fail "global stop"
+FB bash "$OPS/fallback.sh" off >/dev/null 2>&1; rm -f "$T/home/.claude/handoff/drain.stop"
+
+# --- 7. hands arming: refuses without HANDS_DAILY_BUDGET_USD / HANDS_API_SPEND_LIMIT_USD / Keychain item
+FB env FALLBACK_KEYCHAIN_CHECK_CMD=true bash "$OPS/fallback.sh" on --hands > "$T/h1.out" 2>&1
+{ grep -q 'NOT armed, HANDS_DAILY_BUDGET_USD' "$T/h1.out" && [ ! -f "$T/state/fallback/hands.armed" ]; } && pass "hands: no daily budget -> not armed" || { fail "hands budget"; cat "$T/h1.out"; }
+FB bash "$OPS/fallback.sh" off >/dev/null 2>&1
+printf 'HANDS_DAILY_BUDGET_USD=0\nHANDS_API_SPEND_LIMIT_USD=50\n' > "$T/svc.env"
+FB env FALLBACK_KEYCHAIN_CHECK_CMD=true bash "$OPS/fallback.sh" on --hands > "$T/h1b.out" 2>&1
+grep -q 'NOT armed, HANDS_DAILY_BUDGET_USD' "$T/h1b.out" && pass "hands: budget 0 -> not armed" || fail "hands budget 0"
+FB bash "$OPS/fallback.sh" off >/dev/null 2>&1
+printf 'HANDS_DAILY_BUDGET_USD=5\nHANDS_API_SPEND_LIMIT_USD=50\n' > "$T/svc.env"
+FB env FALLBACK_KEYCHAIN_CHECK_CMD=false bash "$OPS/fallback.sh" on --hands > "$T/h1c.out" 2>&1
+grep -q 'no Keychain item' "$T/h1c.out" && pass "hands: no Keychain item -> not armed" || fail "hands keychain"
+FB bash "$OPS/fallback.sh" off >/dev/null 2>&1
+FB env FALLBACK_KEYCHAIN_CHECK_CMD=true bash "$OPS/fallback.sh" on --hands > "$T/h2.out" 2>&1
+{ [ -f "$T/state/fallback/hands.armed" ] && grep -q 'HANDS_HALT Worker var is NOT changed' "$T/h2.out"; } && pass "hands: armed with budget + limit + key, and says the brain halt is untouched" || { fail "hands arm"; cat "$T/h2.out"; }
+FB bash "$OPS/fallback.sh" off > "$T/h3.out" 2>&1
+{ [ ! -f "$T/state/fallback/hands.armed" ] && grep -q 'hands: disarmed' "$T/h3.out"; } && pass "off disarms the hands" || fail "disarm"
+
+# --- 8. poll: Telegram command grammar, freshness, attachments; other texts untouched
+NOW=1800000000000
+python3 -I -c '
+import json,sys
+now=int(sys.argv[1])
+rows=[("i1","/fallback on",1,False),("i2","/fallback on; rm -rf ~",1,False),("i3","hello controller",1,False),("i4","/fallback status",1,False),("i5","/fallback off",60,False),("i6","/fallback on --hands off",1,False),("i7","/fallback status",1,True),("i8","/fallback off --hands",1,False),("i9","/fallback on --force --force",1,False)]
+print(json.dumps({"items":[{"id":i,"text":t,"at":now-m*60000,**({"file":{"kind":"photo"}} if f else {})} for i,t,m,f in rows]}))' "$NOW" > "$T/inbox.json"
+: > "$T/sent"; : > "$T/acks"; : > "$T/drain.args"
+FB env FALLBACK_NOW_MS=$NOW bash "$OPS/fallback.sh" poll > "$T/poll.out" 2>&1; sleep 1
+[ "$(grep -c -- '--name' "$T/drain.args")" = 2 ] && pass "poll: '/fallback on' acted on (loops started)" || { fail "poll on"; cat "$T/poll.out" "$T/drain.args"; }
+{ grep -q 'i2' "$T/acks" && grep -q 'i6' "$T/acks" && grep -q 'i8' "$T/acks" && [ "$(grep -c 'not a valid command' "$T/sent")" = 5 ] && grep -q 'i9' "$T/acks"; } && pass "poll: injected / malformed / attachment commands are ignored and answered, not executed (incl. 'on; rm -rf')" || { fail "poll invalid"; cat "$T/sent" "$T/acks"; }
+grep -q 'i3' "$T/acks" && fail "i3 acked" || pass "poll: a text that is not a /fallback command is left unread for the controller"
+{ grep -q "'off' is 60 min old" "$T/sent" && [ -f "$T/state/drain/t-store.enabled" ]; } && pass "poll: a stale '/fallback off' is ignored (freshness limit)" || { fail "stale"; cat "$T/sent"; }
+grep -q 'fallback: on' "$T/sent" && pass "poll: status reply sent" || fail "status reply"
+FB bash "$OPS/fallback.sh" off >/dev/null 2>&1
+
+echo "fallback: $_pass passed, $_fail failed"
+[ "$_fail" = 0 ]

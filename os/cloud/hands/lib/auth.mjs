@@ -13,8 +13,19 @@ export const FOREIGN_KEYS = [...CLAUDE_FOREIGN_KEYS, ...OTHER_VENDOR_KEYS];
 
 const set = (env, k) => typeof env[k] === 'string' && env[k].trim() !== '';
 
-/** mode: 'api' | 'max' | 'login'. Returns a reason (refuse) or null (ok). */
+/** mode: 'api' | 'max' | 'login' | 'mac-api'. Returns a reason (refuse) or null (ok). */
 export function billableKeyTripwire(env, mode) {
+  if (mode === 'mac-api') {
+    // OS-FALLBACK-1 phase 2: the Mac, on an API key (Keychain, injected into this process only) while the Claude plan is spent.
+    // Three things must all be configured: the key, the DAILY dollar cap this runner enforces, and the Console hard limit marker.
+    const bad = CLAUDE_FOREIGN_KEYS.filter((k) => set(env, k));
+    if (bad.length) return `billable or foreign credential variable(s) present: ${bad.join(', ')}`;
+    if (!set(env, 'ANTHROPIC_API_KEY')) return 'mac-api mode needs ANTHROPIC_API_KEY (from the Keychain)';
+    if (set(env, 'CLAUDE_CODE_OAUTH_TOKEN')) return 'mac-api mode must not also hold an OAuth token (two credentials, unclear which bills)';
+    if (!(Number(env.HANDS_DAILY_BUDGET_USD) > 0) || !Number.isFinite(Number(env.HANDS_DAILY_BUDGET_USD))) return 'mac-api mode needs HANDS_DAILY_BUDGET_USD (a number above 0): refusing to start without a daily dollar cap';
+    if (!(Number(env.HANDS_API_SPEND_LIMIT_USD) > 0)) return 'mac-api mode needs HANDS_API_SPEND_LIMIT_USD (the hard limit set in the Console); refusing an open tab';
+    return null;
+  }
   const foreign = (mode === 'login' ? CLAUDE_FOREIGN_KEYS : FOREIGN_KEYS).filter((k) => set(env, k));
   if (foreign.length) return `billable or foreign credential variable(s) present: ${foreign.join(', ')}`;
   if (mode === 'api') {
@@ -35,11 +46,11 @@ export function billableKeyTripwire(env, mode) {
 
 /** The mode this process runs in: container -> HANDS_CLAUDE_AUTH (default api); anywhere else -> login. */
 export function authModeOf(env, sandboxed) {
-  if (!sandboxed) return 'login';
+  if (!sandboxed) return String(env.HANDS_MAC_AUTH ?? '').toLowerCase() === 'api' ? 'mac-api' : 'login';
   return String(env.HANDS_CLAUDE_AUTH ?? 'api').toLowerCase() === 'max' ? 'max' : 'api';
 }
 
 /** What the `system/init` event's apiKeySource must say for a mode (UNCONFIRMED field on 2.1.309: only checked when present). */
 export function expectedApiKeySource(mode) {
-  return mode === 'api' ? 'ANTHROPIC_API_KEY' : 'none';
+  return mode === 'api' || mode === 'mac-api' ? 'ANTHROPIC_API_KEY' : 'none';
 }

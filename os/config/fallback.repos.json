@@ -1,0 +1,9 @@
+{
+  "_comment": "OS-FALLBACK-1: the repos the Telegram /fallback switch drains. dir is relative to OS_PROJECTS_DIR; gate is relative to dir and MUST exist there (a missing gate refuses that repo: the fallback never falls back to drain.sh's weaker default gate). Store = canon v0.4.6 wrapper; whatsapp = its vendored foundation gate; foundation = its own ops/merge-gate.sh with the six required checks.",
+  "repos": [
+    { "name": "ebda-store", "repo": "Ebda-AI-Studio/ebda-store", "dir": "Ebda-AI-Studio/internal-projects/ebda-store", "gate": "scripts/ci/merge-gate.sh" },
+    { "name": "ebda-whatsapp", "repo": "Ebda-AI-Studio/ebda-whatsapp", "dir": "Ebda-AI-Studio/internal-projects/ebda-whatsapp", "gate": "scripts/foundation/merge-gate.sh" },
+    { "name": "ebda-foundation", "repo": "Ebda-AI-Studio/ebda-foundation", "dir": "Ebda-AI-Studio/internal-projects/ebda-foundation", "gate": "ops/merge-gate.sh",
+      "requiredJson": ["Typecheck, test, lint workflows", "Dependency audit", "OS layer (shellcheck, guards, suites, Linux smoke)", "OS brain Worker (typecheck, workerd tests, audit)", "OS hands (tests, dry-run, Dockerfile checks, audit)", "Scan for leaked secrets"] }
+  ]
+}

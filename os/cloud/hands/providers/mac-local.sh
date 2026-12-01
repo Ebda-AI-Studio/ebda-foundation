@@ -33,4 +33,20 @@ export HANDS_WORKDIR="${HANDS_WORKDIR:-$HOME/.ebda-os-hands/work}"
 cleanup() { find "$HANDS_WORKDIR" -mindepth 1 -maxdepth 1 -type d -name 'job_*' -exec rm -rf {} + 2>/dev/null; si_release hands-mac-local; }
 trap cleanup EXIT
 trap 'exit 143' TERM INT HUP
+# OS-FALLBACK-1 phase 2 (Ruling OS-FALLBACK-1): when Ahmad sent `/fallback on --hands` the switch left $OS_STATE_DIR/fallback/hands.armed. Only then does the
+# Mac run on an API key: HANDS_DAILY_BUDGET_USD (daily dollar cap) and HANDS_API_SPEND_LIMIT_USD (the Console hard limit) are REQUIRED, the key is read from the
+# Keychain (service ebda-anthropic-api-key) at this moment and goes into the node process env ONLY (inline prefix: not exported, never printed or logged).
+# Without the marker nothing changes: the Mac uses Ahmad's own login. HANDS_MAY_MERGE stays false (lib/policy.mjs); the brain's HANDS_HALT still gates every claim.
+if [ -f "${OS_STATE_DIR:-$HOME/.whisky-os-state}/fallback/hands.armed" ]; then
+  for k in HANDS_DAILY_BUDGET_USD HANDS_API_SPEND_LIMIT_USD; do
+    case "${!k:-}" in ''|*[!0-9.]*|.|*.*.*) echo "hands-mac-local: REFUSED: API-key fallback armed but $k is unset or not a number (set it in OS_SERVICES_ENV); nothing claimed" >&2; exit 4 ;; esac
+  done
+  # shellcheck source=/dev/null
+  . "$OS_DIR/ops/lib/keychain.sh"
+  _key="$(keychain_get "${HANDS_API_KEYCHAIN_SERVICE:-ebda-anthropic-api-key}" 2>/dev/null)"
+  [ -n "$_key" ] || { echo "hands-mac-local: REFUSED: API-key fallback armed but the Keychain has no ebda-anthropic-api-key; nothing claimed" >&2; exit 4; }
+  HANDS_MAC_AUTH=api ANTHROPIC_API_KEY="$_key" HANDS_DAILY_BUDGET_USD="$HANDS_DAILY_BUDGET_USD" HANDS_API_SPEND_LIMIT_USD="$HANDS_API_SPEND_LIMIT_USD" \
+    node "$HERE/run-batch.mjs" --claim --max "${HANDS_MAC_MAX_JOBS:-5}" --provider mac-local
+  rc=$?; unset _key; exit "$rc"
+fi
 node "$HERE/run-batch.mjs" --claim --max "${HANDS_MAC_MAX_JOBS:-5}" --provider mac-local

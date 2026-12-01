@@ -10,7 +10,9 @@
 // A reading is unusable when it is missing, out of 0-100, more than 5 min in the future, too old, or pre-reset.
 // The brain's own last report is NOT a source: the hands report what they read, so echoing it back would refresh a
 // stale number forever.
+import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 
 export const SNAPSHOT_MAX_AGE_S = 900;
 export const MANUAL_MAX_AGE_S = 3600;
@@ -180,4 +182,50 @@ export class BudgetOnlyGuard {
   async check() {
     return { allowed: true, reason: 'api key: dollar budget guard' };
   }
+}
+
+/**
+ * OS-FALLBACK-1 phase 2: the Mac runs on an API key (Keychain) after the Claude plan is spent. There is no weekly window, so the guard is a DAILY
+ * dollar cap kept in a ledger (one file per UTC day under ledgerDir, one number per line). Fail closed: a cap that is not a number above 0, or a
+ * ledger that cannot be read, refuses every job. record() charges a job's spend; a job with no usage reading is charged its whole per-job cap.
+ */
+export class DailyBudgetGuard {
+  constructor({ dailyUsd, ledgerDir, now = () => Date.now() }) {
+    this.dailyUsd = dailyUsd;
+    this.ledgerDir = ledgerDir;
+    this.now = now;
+    this.thresholdPct = 100;
+    this.cli = null;
+  }
+  file() {
+    return join(this.ledgerDir, `${new Date(this.now()).toISOString().slice(0, 10)}.usd`);
+  }
+  spentUsd() {
+    try {
+      return readFileSync(this.file(), 'utf8').split('\n').filter(Boolean).reduce((a, l) => a + (Number.isFinite(Number(l)) ? Number(l) : 0), 0);
+    } catch (e) {
+      if (e?.code === 'ENOENT') return 0;
+      return Number.NaN; // unreadable ledger = unknown spend
+    }
+  }
+  remainingUsd() {
+    const s = this.spentUsd();
+    return Number.isFinite(s) && validBudget(this.dailyUsd) ? Math.max(0, this.dailyUsd - s) : 0;
+  }
+  record(costUsd) {
+    const c = Number.isFinite(costUsd) && costUsd > 0 ? costUsd : 0;
+    mkdirSync(this.ledgerDir, { recursive: true });
+    appendFileSync(this.file(), `${c.toFixed(4)}\n`);
+  }
+  observe() {}
+  async check() {
+    if (!validBudget(this.dailyUsd)) return { allowed: false, reason: `invalid HANDS_DAILY_BUDGET_USD (${String(this.dailyUsd)}): refusing every job (fail closed)` };
+    const s = this.spentUsd();
+    if (!Number.isFinite(s)) return { allowed: false, reason: 'daily spend ledger unreadable: refusing (unknown spend is never zero)' };
+    if (s >= this.dailyUsd) return { allowed: false, reason: `daily budget $${this.dailyUsd.toFixed(2)} spent ($${s.toFixed(2)})` };
+    return { allowed: true, reason: `api key: $${s.toFixed(2)} of $${this.dailyUsd.toFixed(2)} daily budget spent` };
+  }
+}
+function validBudget(v) {
+  return typeof v === 'number' && Number.isFinite(v) && v > 0;
 }
