@@ -41,7 +41,7 @@ describe('facts', () => {
     for (const p of FACTS.products) {
       expect(p.nameEn).toMatch(/^Ebda \S/);
       // BARE_EN allows Store|Chat|AI Studio|CRM|ERP; an unannounced product joins that list in the Ruling that announces it.
-      if (p.announce) expect(BARE_EN.test(p.nameEn), p.id).toBe(false);
+      expect(BARE_EN.test(p.nameEn), p.id).toBe(false);
     }
   });
   it('only live or announced products are public; unannounced ones carry no blurb', () => {
