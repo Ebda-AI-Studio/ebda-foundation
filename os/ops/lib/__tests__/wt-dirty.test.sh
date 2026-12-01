@@ -24,4 +24,12 @@ echo "mine" > "$R/notes.private"
 [ "$(wt_dirty_count "$R")" = "1" ] && ok "a gitignored hand-made file still counts (never deleted silently)" || no "a hand-made ignored file was treated as junk"
 echo "wip" > "$R/new.txt"
 [ "$(wt_dirty_count "$R")" = "2" ] && ok "an untracked file still counts" || no "untracked file not counted"
+# ebda-store gitignored build outputs (2026-12-01: 129 worktrees kept over apps/api/src/cf/modules/help-corpus.mjs, *.generated.json, dist-cf/)
+printf 'apps/api/dist-cf/\napps/api/src/cf/modules/help-corpus.mjs\nassistant/*.generated.json\napps/api/workers-test/route-table.json\ndocs/api/route-inventory.md\ntest-results/\n' >> "$R/.gitignore"; git -C "$R" add .gitignore; git -C "$R" -c user.email=t@t -c user.name=t commit -qm ign
+rm -f "$R/new.txt" "$R/notes.private"
+mkdir -p "$R/apps/api/dist-cf" "$R/apps/api/src/cf/modules" "$R/assistant"; echo x > "$R/apps/api/dist-cf/a.js"; echo x > "$R/apps/api/src/cf/modules/help-corpus.mjs"; echo '{}' > "$R/assistant/explain.generated.json"
+mkdir -p "$R/apps/api/workers-test" "$R/docs/api" "$R/test-results"; echo '[]' > "$R/apps/api/workers-test/route-table.json"; echo x > "$R/docs/api/route-inventory.md"; echo x > "$R/test-results/r.json"
+[ "$(wt_dirty_count "$R")" = "0" ] && ok "ignored dist-cf/, help-corpus.mjs, *.generated.json are junk" || no "ignored generated outputs still count: $(wt_dirty_count "$R")"
+echo '{}' > "$R/hand.generated.json"
+[ "$(wt_dirty_count "$R")" = "1" ] && ok "NEGATIVE: the same name NOT gitignored is an untracked file and still counts" || no "untracked look-alike was excused"
 echo "wt-dirty: $_pass passed, $_fail failed"; [ "$_fail" = 0 ]
