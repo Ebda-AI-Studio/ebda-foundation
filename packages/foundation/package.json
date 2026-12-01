@@ -19,6 +19,7 @@
     "./cookie-bar": "./src/cookie-bar.ts",
     "./design-guards": "./src/design-guards.ts",
     "./erasure": "./src/erasure.ts",
+    "./facts": "./src/facts.ts",
     "./glossary": "./src/glossary.ts",
     "./guards": "./src/guards.ts",
     "./help-article": "./src/help-article.ts",
