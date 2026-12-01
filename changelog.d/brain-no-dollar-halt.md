@@ -1,1 +1,0 @@
-- OS-FALLBACK-2b (os/cloud/brain): the brain no longer halts on a dollar cap. `HANDS_MONTHLY_BUDGET_USD` / `HANDS_DAILY_BUDGET_USD` removed from wrangler.jsonc and code, spend still recorded, batch carries no `budgetUsd`, `budget-stop` and the 80 % warning removed, dashboard shows plain spend. Waste guards kept. Tests: cost-abuse + config fail on the old code.
