@@ -218,37 +218,40 @@ describe('RR-hands-api-auth: model routing and dollar budgets', () => {
     expect(models).toEqual(['opus', 'opus', 'sonnet', 'sonnet']);
     expect(await h.run((b) => b.getMetaPublic(`run:models:${p.started[0]!.runId}`))).toEqual({ opus: 2, sonnet: 2 });
   });
-  it('spend: 80 % of the month is a digest warning; 100 % halts and sends ONE p1; the daily budget blocks new runs until tomorrow', async () => {
+  it('spend is RECORDED but never halts or blocks: past any old cap (even with the legacy vars set) runs keep starting, no budget finding, no halt, no digest cap line (Ruling OS-FALLBACK-2)', async () => {
     const p = rec();
-    const h = await harness(p, { HANDS_MONTHLY_BUDGET_USD: '100', HANDS_DAILY_BUDGET_USD: '30' });
+    // the legacy vars are set on purpose: the brain must ignore them now
+    const h = await harness(p, { HANDS_MONTHLY_BUDGET_USD: '100', HANDS_DAILY_BUDGET_USD: '30' } as Record<string, string>);
     const usage = (costUsd: number) => ({ model: 'sonnet', inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd });
     await h.run((b) => b.ingestFinding(docs({ key: 'a' }), T0));
     await h.run((b) => b.runNightly(T0 + HOUR));
     const job = p.started[0]!.jobs[0]!;
     await h.run((b) => b.recordOutcome(job.id, { status: 'merged', usage: usage(81) }, T0 + 2 * HOUR));
-    expect(h.sent.filter((t) => /HALTED/.test(t))).toHaveLength(0);
-    await h.run((b) => b.digest(T0 + 3 * HOUR));
-    expect(h.sent.at(-1)).toMatch(/80%|81%/);
-    expect(h.sent.at(-1)).toMatch(/Hands spend: \$81\.00 of \$100/);
-    // a run today is blocked by the daily budget even though the month has room
+    // same day, far past the old $30 daily cap: the next nightly still starts
     await h.run((b) => b.ingestFinding(docs({ key: 'b' }), T0 + 4 * HOUR));
-    expect(await h.run((b) => b.runNightly(T0 + 5 * HOUR))).toMatchObject({ started: false, reason: expect.stringMatching(/daily budget/) });
-    // tomorrow the daily budget is fresh again
-    expect(await h.run((b) => b.runNightly(T0 + DAY + HOUR))).toMatchObject({ started: true });
+    expect(await h.run((b) => b.runNightly(T0 + 5 * HOUR))).toMatchObject({ started: true });
     const job2 = p.started[1]!.jobs[0]!;
-    await h.run((b) => b.recordOutcome(job2.id, { status: 'merged', usage: usage(20) }, T0 + DAY + 2 * HOUR));
-    expect((await h.run((b) => b.state(T0 + DAY + 3 * HOUR))).halt).toMatch(/monthly hands budget reached/);
-    expect(h.sent.filter((t) => /HANDS HALTED|monthly hands budget reached/.test(t))).toHaveLength(1);
-    await h.run((b) => b.ingestFinding(docs({ key: 'c' }), T0 + 2 * DAY));
-    expect(await h.run((b) => b.runNightly(T0 + 2 * DAY + HOUR))).toMatchObject({ started: false });
-    expect(p.started).toHaveLength(2);
+    // past the old $100 monthly cap: no halt, no budget message
+    await h.run((b) => b.recordOutcome(job2.id, { status: 'merged', usage: usage(500) }, T0 + 6 * HOUR));
+    const st = await h.run((b) => b.state(T0 + 7 * HOUR));
+    expect(st.halt).toBeNull();
+    expect(st.spend).toMatchObject({ day: 581, month: 581 });
+    expect(st.spend).not.toHaveProperty('monthlyBudget');
+    expect(st.spend).not.toHaveProperty('dailyBudget');
+    expect(h.sent.filter((t) => /HALTED|budget/i.test(t))).toHaveLength(0);
+    await h.run((b) => b.digest(T0 + 8 * HOUR));
+    expect(h.sent.at(-1) ?? '').not.toMatch(/Hands spend/);
+    // next day and the day after: still starts
+    await h.run((b) => b.ingestFinding(docs({ key: 'c' }), T0 + DAY));
+    expect(await h.run((b) => b.runNightly(T0 + DAY + HOUR))).toMatchObject({ started: true });
+    expect(p.started).toHaveLength(3);
   });
-  it('the batch tells the hands how many dollars they may still spend', async () => {
+  it('the batch carries no dollar budget (the hands keep their own per-job ceiling)', async () => {
     const p = rec();
-    const h = await harness(p, { HANDS_MONTHLY_BUDGET_USD: '100', HANDS_DAILY_BUDGET_USD: '30' });
+    const h = await harness(p, { HANDS_MONTHLY_BUDGET_USD: '100', HANDS_DAILY_BUDGET_USD: '30' } as Record<string, string>);
     await h.run((b) => b.ingestFinding(docs(), T0));
     await h.run((b) => b.runNightly(T0 + HOUR));
-    expect(p.started[0]!.budgetUsd).toBe(30);
+    expect(p.started[0]!.budgetUsd).toBeUndefined();
   });
   it('an outcome usage block is validated (finite, non-negative)', async () => {
     const brain = (await import('../src/index')).brainStub(env);
