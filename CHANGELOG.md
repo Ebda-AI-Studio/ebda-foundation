@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.4.9
+- OS-FALLBACK-2b (os/cloud/brain): the brain no longer halts on a dollar cap. `HANDS_MONTHLY_BUDGET_USD` / `HANDS_DAILY_BUDGET_USD` removed from wrangler.jsonc and code, spend still recorded, batch carries no `budgetUsd`, `budget-stop` and the 80 % warning removed, dashboard shows plain spend. Waste guards kept. Tests: cost-abuse + config fail on the old code.
+- LAYER-SCALE-1 (packages/foundation/src/{tokens.css,tokens.ts,tokens.test.ts}, design/DESIGN.md): z-index layer scale tokens `--ebda-layer-*` (sticky..toast) mirrored by `Z`, new `modal-top` 58 for a confirm dialog opened from inside a modal (above modal 50 and cookie bar 55, below toast 60); `--ebda-cookie-bar-z` now aliases the scale, value unchanged
+- OS-FALLBACK-1 (os/ops/fallback.sh, os/config/fallback.repos.json, os/cloud/hands/lib/{auth,usage-guard,run}.mjs, os/cloud/hands/providers/mac-local.sh): Telegram /fallback on|off|status switch for when Claude usage ends (no-AI drain loops per repo with each repo canon gate + --hold-risky, controller-lease hand-over, stop files + literal-pid stop) and a Mac API-key hands mode that refuses to start without HANDS_DAILY_BUDGET_USD.
+- WT-CLEANUP-GENERATED-1 (os/ops/lib/wt-safety.sh, os/ops/worktree-cleanup.sh, os/ops/workspace-hygiene.sh, os/ops/post-merge-cleanup.sh, os/ops/tests/worktree-cleanup-generated.test.sh): untracked generated artifacts (`.local/`, marker-bearing `apps/*/AGENTS.md`, `playwright-report/`, `test-results/`, `.wrangler/`, `.next/`, `.turbo/`; anchored allowlist) and gitignored ebda-store generated outputs (`dist-cf/`, `help-corpus.mjs`, `*.generated.json`, `workers-test/route-table.json`, `docs/api/route-inventory.md`, `cache-worker-entry.ts`, `test-results/`, `playwright-report/`) no longer make a merged worktree "dirty" (removed=0 / kept 112 on 2026-12-01), the reapers delete only those files before a non-forced `git worktree remove`, and `worktree-cleanup.sh --dry-run` reports would-remove / kept-by-reason counts; tracked, staged and any other untracked file still keep the tree.
+
 ## v0.4.8
 - FLUID-SIZING-1 (packages/foundation/src/{tokens.css,tokens.ts,components.css,guards.ts}, design/DESIGN.md): fluid type + spacing tokens (`--ebda-fluid-*`, clamp() with rem bounds, never pure vw), page-width tokens `--ebda-page-full` / `--ebda-page-reading` + `.ebda-page-*`, container-query utilities (`.ebda-cq`, `.ebda-cq-grid`, `.ebda-cq-split`), guards G9 (raw page max-w caps) and G10 (fixed px widths) for a shrink-only consumer baseline; tap targets, sidebar, brand unchanged.
 
