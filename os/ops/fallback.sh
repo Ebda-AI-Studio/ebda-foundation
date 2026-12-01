@@ -144,7 +144,7 @@ cmd_on() {
     rm -f "$DSD/$name.stop"; touch "$DSD/$name.enabled"
     local args=(--repo "$repo" --dir "$dir" --gate "$gate" --name "$name" --hold-risky)
     [ -n "${FALLBACK_DRAIN_ONCE:-}" ] && args+=(--once)
-    if [ -n "$req" ]; then DRAIN_REQUIRED_JSON="$req" nohup bash "$DRAIN" "${args[@]}" </dev/null >>"$FB/$name.log" 2>&1 & else nohup bash "$DRAIN" "${args[@]}" </dev/null >>"$FB/$name.log" 2>&1 & fi
+    if [ -n "$req" ]; then DRAIN_REQUIRED_JSON="$req" nohup bash "$DRAIN" ${args[@]+"${args[@]}"} </dev/null >>"$FB/$name.log" 2>&1 & else nohup bash "$DRAIN" ${args[@]+"${args[@]}"} </dev/null >>"$FB/$name.log" 2>&1 & fi
     local npid=$!; printf '%s\n' "$npid" > "$FB/$name.pid"
     [ -z "${FALLBACK_NO_GRACE:-}" ] && sleep 1
     out+="$name: drain started (pid $npid, gate ${gate#"$dir"/}, hold-risky, stop file $DSD/$name.stop)"$'\n'; started=$((started+1))
@@ -198,7 +198,7 @@ cmd_status() {
     if pid_is_drain "$pid" "$name"; then state="running (pid $pid, ours)"
     elif [ -n "$lp" ] && pid_is_drain "$lp" "$name"; then state="running (pid $lp, not ours)"
     else state="not running"; fi
-    hb=""; [ -f "$DSD/$name.heartbeat" ] && hb=", heartbeat $(( ($(date +%s) - $(stat -f %m "$DSD/$name.heartbeat" 2>/dev/null || echo 0)) / 60 )) min ago"
+    hb=""; [ -f "$DSD/$name.heartbeat" ] && hb=", heartbeat $(( ($(date +%s) - $(stat -c %Y "$DSD/$name.heartbeat" 2>/dev/null || stat -f %m "$DSD/$name.heartbeat" 2>/dev/null || echo 0)) / 60 )) min ago"
     lease="$(lease_holder "$repo")"
     if [ -n "${FALLBACK_LAST_MERGE_CMD:-}" ]; then lm="$($FALLBACK_LAST_MERGE_CMD "$repo" 2>/dev/null)"
     else lm="$(gh pr list --repo "$repo" --state merged --limit 1 --json number,mergedAt --jq '.[0] | "#\(.number) \(.mergedAt)"' 2>/dev/null)"; fi
