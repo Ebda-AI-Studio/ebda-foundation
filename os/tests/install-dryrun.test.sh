@@ -126,7 +126,7 @@ if [ -x /bin/launchctl ] || [ -x /usr/bin/launchctl ]; then
   PATH="/usr/bin:/bin:/usr/sbin:/sbin" OS_LINK_ANY_CHECKOUT=1 bash "$INSTALL" --home "$HG" --dry-run >/dev/null 2>&1 && ok "--dry-run is allowed with the real launchctl" || no "--dry-run refused"
 fi
 # usage guard removed for good (Ahmad 2026-12-01): the install list never carries usage-sentinel, so installs cannot bootstrap a launchctl-disabled job
-! cut -f1,2 "$ROOT/os/launchd/mac-local.list" | grep -qi 'usage-sentinel' && ok "mac-local.list never contains usage-sentinel" || no "usage-sentinel is back in mac-local.list"
+! grep -qi 'usage-sentinel' <(cut -f1,2 "$ROOT/os/launchd/mac-local.list") && ok "mac-local.list never contains usage-sentinel" || no "usage-sentinel is back in mac-local.list"
 [ "$fail" = 0 ] && echo "install-dryrun: PASS" || 
 echo "install-dryrun: FAIL"
 exit "$fail"
