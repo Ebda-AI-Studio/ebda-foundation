@@ -6,7 +6,7 @@ name: Deploy OS brain
 # workflow_run is the only trigger that waits for CI: CI's `brain` job always runs on a push to main, so a green CI run on the sha means the brain job is green.
 # Whether the sha touched the brain is answered by the live Worker, not by a diff range: the deploy is skipped when the live /health commit already has the
 # same brain inputs as this sha (idempotent, survives multi-commit pushes and a missed run). workflow_dispatch forces a deploy of main's tip (CI must be green on it).
-# Target account: the PERSONAL / Whisky 11 Cloudflare account (the one that holds ebda-os-brain), never the Force AI account.
+# Target account: the PERSONAL / Whisky 11 Cloudflare account (the one that holds ebda-os-brain), never another Cloudflare account.
 #
 # SECRETS (create them yourself, the repo does not hold them; this file never prints a value). Missing ones = the run SKIPS with a notice, never red:
 #   CLOUDFLARE_API_TOKEN   token of the personal account, scoped to Workers Scripts:Edit + Workers KV:Edit + Workers Routes:Edit + Zone:Read (custom domain) + Account Settings:Read
