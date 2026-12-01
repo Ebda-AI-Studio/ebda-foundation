@@ -1,1 +1,0 @@
-- D09-045 (ops/headers-live.mjs, docs/standard/live-headers.md, test/headers-live.test.ts): firstPartyOnly now resolves every directive through its CSP fallback, checks img/style/worker/manifest/form-action too, and treats only explicit ebda.app hosts as first party; accounts class, gateway frame-src moved to payments-embed
