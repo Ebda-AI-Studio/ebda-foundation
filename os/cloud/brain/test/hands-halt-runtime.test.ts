@@ -77,7 +77,10 @@ describe('HANDS_HALT runtime release for the Mac (gap #7)', () => {
     expect((await call('test-mac-token', { halt: 'no' })).status).toBe(400);
     const rel = await call('test-mac-token', { halt: false, ttlMin: 30 });
     expect(rel.status).toBe(200);
-    expect(((await rel.json()) as { halted: string | null }).halted).toBeNull();
+    const relBody = (await rel.json()) as { halted: string | null; until?: number };
+    expect(relBody.halted).toBeNull();
+    expect(relBody.until).toBeGreaterThan(Date.now() + 25 * MIN); // the expiry the Mac shows and renews (ttlMin 30)
+    expect(relBody.until).toBeLessThanOrEqual(Date.now() + 31 * MIN);
     const hold = await call('test-mac-token', { halt: true });
     expect(hold.status).toBe(200);
   });

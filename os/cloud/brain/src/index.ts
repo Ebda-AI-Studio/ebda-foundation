@@ -242,9 +242,11 @@ async function handleHands(request: Request, env: Env, path: string): Promise<Re
     // Mac's own claims. A release lapses by itself (ttlMin, default 360, max 720); a stored halt (cost stop) is not lifted by it.
     if ((await handsScope(request, env, null, brain)) !== 'mac') return denied();
     if (typeof body?.halt !== 'boolean') return json({ error: 'halt must be a boolean' }, 400);
+    let until: number | undefined;
     if (body.halt) await brain.holdMacHands();
-    else await brain.releaseMacHands(typeof body.ttlMin === 'number' ? body.ttlMin : undefined);
-    return json({ ok: true, halted: await brain.macHalted() });
+    else until = (await brain.releaseMacHands(typeof body.ttlMin === 'number' ? body.ttlMin : undefined)).until;
+    // `until` (epoch ms) is the release's expiry: the Mac renews it every poll cycle and shows it in /fallback status
+    return json({ ok: true, halted: await brain.macHalted(), ...(until !== undefined ? { until } : {}) });
   }
   if ((m = path.match(/^\/hands\/jobs\/([\w-]+)\/outcome$/))) {
     const owner = await brain.runOfJob(m[1]!);

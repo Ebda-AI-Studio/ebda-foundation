@@ -52,7 +52,7 @@ cat > "$T/bin/halt" <<EOF
 #!/usr/bin/env bash
 echo "\$1" >> "$T/halt.calls"
 case "\$(cat "$T/halt.mode" 2>/dev/null || echo ok)" in
-  ok) if [ "\$1" = true ]; then echo '{"ok":true,"halted":"HANDS_HALT is set on the Worker"}'; else echo '{"ok":true,"halted":null}'; fi ;;
+  ok) if [ "\$1" = true ]; then echo '{"ok":true,"halted":"HANDS_HALT is set on the Worker"}'; else echo "{\"ok\":true,\"halted\":null,\"until\":\$(( \$(date +%s) * 1000 + 21600000 ))}"; fi ;;
   still) echo '{"ok":true,"halted":"halted: cost stop"}' ;;
   refuse) echo '{"error":"unauthorized"}' ;;
   down) exit 7 ;;
@@ -156,6 +156,25 @@ FB bash "$OPS/fallback.sh" off > "$T/h8.out" 2>&1
 echo ok > "$T/halt.mode"; : > "$T/halt.calls"
 FB bash "$OPS/fallback.sh" on > /dev/null 2>&1; FB bash "$OPS/fallback.sh" off > /dev/null 2>&1
 [ ! -s "$T/halt.calls" ] && pass "without --hands the brain's halt is never touched (no call on 'on' or 'off')" || fail "halt touched without --hands"
+# keepalive: while mode=on and the hands are armed, EVERY poll cycle renews the brain's release (it lapses only if this Mac or its poll dies); off never renews
+echo '{"items":[]}' > "$T/inbox.json"; : > "$T/halt.calls"; : > "$T/sent"; rm -f "$T/state/fallback/hands.keepalive-error"
+FB env FALLBACK_KEYCHAIN_CHECK_CMD=true bash "$OPS/fallback.sh" on --hands > /dev/null 2>&1
+U1="$(cat "$T/state/fallback/hands.release-until")"; sleep 1
+FB bash "$OPS/fallback.sh" poll > /dev/null 2>&1; U2="$(cat "$T/state/fallback/hands.release-until")"; sleep 1
+FB bash "$OPS/fallback.sh" poll > /dev/null 2>&1; U3="$(cat "$T/state/fallback/hands.release-until")"
+{ [ "$U2" -gt "$U1" ] && [ "$U3" -gt "$U2" ] && [ "$(grep -c false "$T/halt.calls")" = 3 ]; } && pass "keepalive: each poll cycle while on --hands renews the release (expiry moved forward twice, one renewal per cycle)" || { fail "keepalive renewals"; echo "$U1 $U2 $U3"; cat "$T/halt.calls"; }
+FB bash "$OPS/fallback.sh" status > "$T/ks.out" 2>&1
+grep -q 'brain release expires 20[0-9-]* [0-9:]* UTC (in [0-9]* min) (renewed every poll cycle)' "$T/ks.out" && pass "status shows the release expiry" || { fail "status expiry"; grep hands "$T/ks.out"; }
+FB bash "$OPS/fallback.sh" off > /dev/null 2>&1; n0="$(wc -l < "$T/halt.calls" | tr -d ' ')"
+FB bash "$OPS/fallback.sh" poll > /dev/null 2>&1; FB bash "$OPS/fallback.sh" poll > /dev/null 2>&1
+{ [ "$(wc -l < "$T/halt.calls" | tr -d ' ')" = "$n0" ] && [ "$(tail -1 "$T/halt.calls")" = true ] && [ ! -f "$T/state/fallback/hands.release-until" ]; } && pass "mode off: the brain halt is restored at once and no poll renews it afterwards" || { fail "renewal after off"; cat "$T/halt.calls"; }
+# a failing renewal is said ONCE and cleared by the next success
+FB env FALLBACK_KEYCHAIN_CHECK_CMD=true bash "$OPS/fallback.sh" on --hands > /dev/null 2>&1; : > "$T/sent"; echo down > "$T/halt.mode"
+FB bash "$OPS/fallback.sh" poll > /dev/null 2>&1; FB bash "$OPS/fallback.sh" poll > /dev/null 2>&1
+{ [ "$(grep -c 'hands keepalive FAILED' "$T/sent")" = 1 ] && grep -q 'lapses at' "$T/sent" && [ -f "$T/state/fallback/hands.keepalive-error" ]; } && pass "a failing renewal is reported once (with when the halt returns), not every minute" || { fail "keepalive failure report"; cat "$T/sent"; }
+echo ok > "$T/halt.mode"; FB bash "$OPS/fallback.sh" poll > /dev/null 2>&1
+[ ! -f "$T/state/fallback/hands.keepalive-error" ] && pass "the next successful renewal clears the failure" || fail "keepalive error not cleared"
+FB bash "$OPS/fallback.sh" off > /dev/null 2>&1
 # lease read: the Mac bearer comes from the Keychain (service ebda-os-brain-HANDS_MAC_TOKEN) when the services env has none; curl and security are stubs
 # (security records ONLY its arguments and returns a fake token; curl records the header it was handed on stdin, never to a log of real values)
 cat > "$T/bin/security" <<EOF2

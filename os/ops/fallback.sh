@@ -138,12 +138,33 @@ brain_hands_halt() {
     out="$(printf 'header = "Authorization: Bearer %s"\n' "$tok" | curl -sS -m 15 -K - -X POST -H 'content-type: application/json' --data-binary "$body" "${url%/}/hands/halt" 2>/dev/null)" || { echo "the brain did not answer"; return 1; }
   fi
   python3 -I -c '
-import json,sys
+import json,os,sys
 try: d=json.loads(sys.stdin.read())
 except Exception: print("the brain answered something unreadable"); sys.exit(1)
 if d.get("ok") is not True: print("the brain refused: "+str(d.get("error",d))[:120]); sys.exit(1)
 h=d.get("halted")
-print("still halted by the brain ("+str(h)+")" if h else "the brain is not halted for the Mac")' <<<"$out"
+u=d.get("until")
+f=sys.argv[1]+"/hands.release-until"
+if isinstance(u,(int,float)): open(f,"w").write(str(int(u)))   # the release expiry (epoch ms), shown by status and renewed by the poll
+elif os.path.exists(f): os.remove(f)
+print("still halted by the brain ("+str(h)+")" if h else "the brain is not halted for the Mac")' "$FB" <<<"$out"
+}
+# keepalive (poll, every cycle while mode=on and the hands are armed): renew the brain's release so it lapses only if this Mac or its poll dies. A renewal
+# that fails is said ONCE (Telegram) with the time the halt returns; the next success clears it. `off` re-halts at once and never renews.
+hands_keepalive() {
+  [ "$(cat "$FB/mode" 2>/dev/null)" = on ] && [ -f "$FB/hands.armed" ] || return 0
+  local r
+  if r="$(brain_hands_halt false)" && [ "${r#still halted}" = "$r" ]; then rm -f "$FB/hands.keepalive-error"; return 0; fi
+  [ -f "$FB/hands.keepalive-error" ] && return 0
+  printf '%s\n' "$r" > "$FB/hands.keepalive-error"
+  reply "fallback: hands keepalive FAILED ($r). The brain's release lapses at $(release_until_text); after that the hands stop even though fallback says on. /fallback off, then /fallback on --hands retries."
+}
+# the release expiry as text ("2026-12-02 03:10 UTC (in 347 min)"), or "unknown"
+release_until_text() {
+  local f="$FB/hands.release-until" u now; u="$(head -1 "$f" 2>/dev/null)"
+  case "$u" in ''|*[!0-9]*) echo "unknown"; return ;; esac
+  now="${FALLBACK_NOW_MS:-$(( $(date +%s) * 1000 ))}"
+  printf '%s (in %s min)' "$(date -u -r $(( u / 1000 )) '+%Y-%m-%d %H:%M UTC' 2>/dev/null || date -u -d "@$(( u / 1000 ))" '+%Y-%m-%d %H:%M UTC' 2>/dev/null)" "$(( (u - now) / 60000 ))"
 }
 arm_hands() {
   local kc svc
@@ -154,7 +175,7 @@ arm_hands() {
   local hr
   if hr="$(brain_hands_halt false)" && [ "${hr#still halted}" = "$hr" ]; then hr="brain halt: lifted for the Mac's claims for ${FALLBACK_HANDS_TTL_MIN:-360} min (it lapses by itself; /fallback off puts it back now)"
   else hr="brain halt: NOT lifted ($hr): the brain will hand out no jobs, so the hands cannot run. Send /fallback on --hands again once that is fixed"; fi
-  echo "hands: armed (API key, NO dollar cap, waste guards on: approved PRs only, max 2 attempts per head, stop on no progress, one job at a time, HANDS_MAY_MERGE=false). $hr."
+  echo "hands: armed (API key, NO dollar cap, waste guards on: approved PRs only, max 2 attempts per head, stop on no progress, one job at a time, HANDS_MAY_MERGE=false). $hr; the poll renews it every minute while fallback is on (expires $(release_until_text) if the Mac dies)."
 }
 # the hands' spend ledger (one number per job, one file per UTC day, written by cloud/hands lib/usage-guard.mjs SpendLedgerGuard): reported, never a cap
 hands_spend_line() {
@@ -257,7 +278,7 @@ cmd_status() {
     printf '%s: %s%s; enabled=%s stop=%s; lease: %s; last merge: %s; gate %s\n' "$name" "$state" "$hb" "$([ -f "$DSD/$name.enabled" ] && echo yes || echo no)" "$([ -f "$DSD/$name.stop" ] && echo yes || echo no)" "$lease" "${lm:-unknown}" "${gate#"$dir"/}"
   done < <(repo_rows)
   [ -f "$GLOBAL_STOP" ] && echo "global stop file present ($GLOBAL_STOP): all drains idle"
-  if [ -f "$FB/hands.armed" ]; then echo "hands: armed (API key, no dollar cap, waste guards on); $(hands_spend_line); brain HANDS_HALT is a Worker var and not readable from here"
+  if [ -f "$FB/hands.armed" ]; then echo "hands: armed (API key, no dollar cap, waste guards on); $(hands_spend_line); brain release expires $(release_until_text) (renewed every poll cycle)$([ -f "$FB/hands.keepalive-error" ] && printf '; LAST RENEWAL FAILED: %s' "$(head -1 "$FB/hands.keepalive-error")")"
   else echo "hands: not armed (Mac uses Ahmad's own login; brain HANDS_HALT stays as deployed)"; fi
 }
 
@@ -284,6 +305,7 @@ reply() { "$SEND_CMD" text "$1$(stale_note)" </dev/null >/dev/null 2>&1 || echo 
 
 cmd_poll() {
   type single_instance >/dev/null 2>&1 && single_instance fallback-poll
+  hands_keepalive   # before the inbox read: a brain-inbox outage must not stop the release renewal
   local raw; raw="$($INBOX_CMD list 2>/dev/null)" || { echo "fallback: inbox unreadable"; return 2; }
   local now_ms="${FALLBACK_NOW_MS:-$(( $(date +%s) * 1000 ))}"
   # TSV: id<TAB>text<TAB>age_min<TAB>hasfile. Only items that LOOK like a /fallback command are touched; everything else stays unread for the controller.
