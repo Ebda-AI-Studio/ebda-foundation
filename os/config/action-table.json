@@ -219,7 +219,8 @@
       "class": "refund",
       "bash": {
         "prog": "$shell_progs",
-        "argv_re": "(?i)(^|[\\s/_.-])refunds?([\\s._-]|$)"
+        "argv_re": "(?i)(^|[\\s/_.-])refunds?([\\s._-]|$)",
+        "inline_needs_shellout": true
       }
     },
     {
@@ -227,7 +228,8 @@
       "class": "dispute",
       "bash": {
         "prog": "$shell_progs",
-        "argv_re": "(?i)(^|[\\s/_.-])disputes?([\\s._-]|$)"
+        "argv_re": "(?i)(^|[\\s/_.-])disputes?([\\s._-]|$)",
+        "inline_needs_shellout": true
       }
     },
     {
@@ -260,7 +262,8 @@
           "msmtp",
           "swaks"
         ],
-        "argv_re": ""
+        "argv_re": "",
+        "inline_needs_shellout": true
       }
     },
     {
@@ -308,8 +311,12 @@
         "argv_all": [
           "^(api|pr)\\b",
           "(/pulls/[0-9]+/merge|/merges\\b|mergePullRequest|enablePullRequestAutoMerge|--admin|--auto\\b|auto_merge|enable_auto_merge|merge_method)"
+        ],
+        "argv_unless": [
+          "(?is)^api\\b(?!.*(?:-X\\s*(?:PUT|POST|PATCH|DELETE)|--method[=\\s]\\s*(?:PUT|POST|PATCH|DELETE)|(?:^|\\s)(?:-f|-F|--field|--raw-field|--input)(?:\\s|=)))"
         ]
-      }
+      },
+      "why": "a read-only gh api GET that merely names auto_merge or merge in a jq filter is not a merge (approval of 2026-12-01 15:38Z); any write method, -f/-F field or --input stays queued"
     },
     {
       "id": "inline-api-call",

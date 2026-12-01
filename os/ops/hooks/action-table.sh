@@ -89,9 +89,14 @@ def main():
         return cfg.get(v[1:], []) if isinstance(v, str) and v.startswith("$") else v
     def search(p, s):
         return re.search(p, s) is not None if p else True
+    SHELLOUT = re.compile(r"subprocess|\bsystem\b|popen|\bexec|spawn|check_output|%x|`|\bshell\b|smtplib|nodemailer|sendmail", re.I)
+    INLINE_ARG = re.compile(r"^(-c|-e|-p|--eval|--print)\s")
     def bash_match(spec, prog, argv):
         progs = ref(spec.get("prog"))
         if progs is not None and prog not in progs:
+            return False
+        # a name inside inline code text (python -c, a heredoc body) is DATA unless the code can shell out or send mail itself
+        if spec.get("inline_needs_shellout") and INLINE_ARG.match(argv) and not SHELLOUT.search(argv):
             return False
         if not search(spec.get("argv_re", ""), argv):
             return False
@@ -245,8 +250,8 @@ def main():
                 yield from simple_commands(" ".join(seg), dict(env), depth + 1)
                 continue
             prog = seg[0].rsplit("/", 1)[-1]
-            if prog in INTERP and len(seg) > 1 and seg[1] in hd_files and cmd.count(seg[1]) == 2:
-                # the file appears only where the quoted heredoc wrote it and here where it runs: judge its text as inline code of this interpreter
+            if prog in INTERP and len(seg) > 1 and seg[1] in hd_files and len(re.findall(r"(?:>\s*|\btee\s+(?:-a\s+)?|\b(?:cp|mv|ln|install|rsync|ditto|dd)\b[^\n;&|]*?\s)" + re.escape(seg[1]) + r"(?![\w./-])", cmd)) == 1 and not re.search(r">>\s*" + re.escape(seg[1]), cmd):
+                # the file is written exactly once, by the quoted heredoc (never appended, copied or linked over), and may be run any number of times: judge its text as inline code of this interpreter
                 yield (prog, "-c " + hd_files[seg[1]], [prog, "-c", hd_files[seg[1]]])
                 continue
             if prog in created or seg[0] in created or (prog in SHELLS | INTERP and any(t in created or t.rsplit("/", 1)[-1] in created for t in seg[1:])):

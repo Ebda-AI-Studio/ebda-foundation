@@ -1,0 +1,7 @@
+cat > /private/tmp/claude-501/-Users-ahmadsharaf/x/scratchpad/mut.py <<'PYEOF'
+import sys
+p = 'apps/admin/src/components/ConfirmActionModal.tsx'
+s = open(p).read()
+open(p, 'w').write(s.replace(' layer="top"', '') if sys.argv[1] == 'drop' else s)
+PYEOF
+for m in drop keep; do python3 /private/tmp/claude-501/-Users-ahmadsharaf/x/scratchpad/mut.py $m; npx vitest run apps/admin/src/components/__tests__/confirm-layer.test.tsx; done

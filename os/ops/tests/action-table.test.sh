@@ -331,6 +331,18 @@ ok "python3 - (code from stdin) stays DENY"            "$(bash_rc 'python3 - arg
 ok "python3 -W ignore - (stdin after an option) stays DENY" "$(bash_rc 'python3 -W ignore -')" 2
 ok "echo code piped into python3 stays DENY"           "$(bash_rc 'echo "print(1)" | python3')" 2
 ok "python3 script.py /dev/stdin is the script's own arg: allow" "$(bash_rc 'python3 tools/x.py /dev/stdin')" 0
+ok "approval 2ae6d1d3e69a (inline edit whose text says mail): allow"          "$(file_rc "$FX/approval-2ae6d1d3e69a-inline-edit-mentions-mail.txt")" 0
+ok "approval 68c9ecd85014 (inline edit whose text says refund/dispute): allow" "$(file_rc "$FX/approval-68c9ecd85014-inline-edit-mentions-refund.txt")" 0
+ok "approval 85067c3b8feb (heredoc node sheet builder run with a HOME path): allow" "$(file_rc "$FX/approval-85067c3b8feb-heredoc-sheet-builder.txt")" 0
+ok "approval bdeedb671899 (heredoc python mutation loop, script run per loop turn): allow" "$(file_rc "$FX/approval-bdeedb671899-mutation-loop.txt")" 0
+ok "approval 15:38Z (gh api GET whose jq names auto_merge): allow"          "$(file_rc "$FX/approval-15-38Z-gh-api-get-jq-auto-merge.txt")" 0
+ok "inline code that really shells out a refund script stays DENY"  "$(bash_rc "python3 -c \"import subprocess;subprocess.run('node scripts/refund-order.mjs ORD-1', shell=True)\"")" 2
+ok "inline code that sends mail through sendmail stays DENY"        "$(bash_rc "python3 -c \"import os;os.system('sendmail a@b.c')\"")" 2
+ok "a script FILE named refund-order still DENY (not inline)"        "$(bash_rc 'python3 scripts/refund-order.py ORD-1')" 2
+ok "gh api -X PUT .../pulls/N/merge stays DENY"                      "$(bash_rc 'gh api -X PUT repos/o/r/pulls/12/merge')" 2
+ok "gh api with a -f field naming auto_merge stays DENY"             "$(bash_rc 'gh api repos/o/r/pulls/12 -f auto_merge=true')" 2
+ok "gh pr merge --auto stays DENY"                                    "$(bash_rc 'gh pr merge 12 --auto --squash')" 2
+ok "heredoc script rewritten by a second redirect stays DENY"        "$(bash_rc "$(printf "cat > /tmp/q/s.py <<'EOF'\nprint(1)\nEOF\necho x >> /tmp/q/s.py\npython3 /tmp/q/s.py")")" 2
 ok "API refund POST (the admin billing events route): DENY" "$(bash_rc 'curl -X POST https://api.ebda.app/admin/billing/events/evt_1/refund')" 2
 ok "API refund POST with a body: DENY"                      "$(bash_rc 'curl -s -X POST https://api.ebda.app/admin/billing/events/evt_1/refund -d {}')" 2
 ok "API refund POST piped to jq: DENY"                      "$(bash_rc 'curl -s -X POST https://api.ebda.app/admin/billing/events/evt_1/refund -H "x: y" | jq .')" 2
