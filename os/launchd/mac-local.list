@@ -40,3 +40,4 @@ sched-fail-watch	ops/launchd/com.ebda.os.sched-fail-watch.plist
 fleet-doctor	ops/launchd/com.ebda.os.fleet-doctor.plist
 admin-bypass-watch	ops/launchd/com.ebda.os.admin-bypass-watch.plist
 key-age-alarm	ops/launchd/com.ebda.os.key-age-alarm.plist
+fallback-poll	ops/launchd/com.ebda.os.fallback-poll.plist

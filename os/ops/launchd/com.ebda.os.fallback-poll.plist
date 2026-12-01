@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>HOME</key>
+		<string>__HOME__</string>
+		<key>PATH</key>
+		<string>__PATH__</string>
+	</dict>
+	<key>Label</key>
+	<string>com.ebda.os.fallback-poll</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/bash</string>
+		<string>__HOME__/.claude/scripts/fallback.sh</string>
+		<string>poll</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<!-- OS-FALLBACK-1: one inbox read per minute, zero AI tokens. It acts only on exact /fallback on|off|status texts the brain stored from Ahmad's own chat; a second copy exits at once (lock fallback-poll). -->
+	<key>StartInterval</key>
+	<integer>60</integer>
+	<key>StandardErrorPath</key>
+	<string>__HOME__/Library/Logs/ebda-os-fallback-poll.log</string>
+	<key>StandardOutPath</key>
+	<string>__HOME__/Library/Logs/ebda-os-fallback-poll.log</string>
+</dict>
+</plist>

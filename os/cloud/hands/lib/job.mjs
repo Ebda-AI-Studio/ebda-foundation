@@ -240,8 +240,8 @@ async function runJobCore(job, ctx, acc) {
     log(`job ${job.id}: claude (${model}, auth ${mode}, cap ${Math.round(left() / 60000)} min)`);
     // credential: api -> the placeholder + the loopback forwarder (it holds the real key), or the key itself when the forwarder is off;
     // max -> the OAuth token on fd 3; login (Mac) -> nothing, the CLI's own login
-    const authEnv = mode === 'api' ? (cfg.anthropicBaseUrl ? { ANTHROPIC_BASE_URL: cfg.anthropicBaseUrl, ANTHROPIC_API_KEY: cfg.anthropicPlaceholderKey } : { ANTHROPIC_API_KEY: creds.apiKey }) : creds.claudeToken ? { CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR: '3' } : {};
-    r = await runUntrusted(cfg.claudeBin, ['-p', prompt, '--output-format', 'stream-json', '--verbose', '--model', model, '--max-turns', String(cfg.maxTurns), ...(mode === 'api' && ctx.jobBudgetUsd ? ['--max-budget-usd', ctx.jobBudgetUsd.toFixed(2)] : []), ...claudePermissionArgs(cfg, repoCfg, kind)], {
+    const authEnv = mode === 'api' || mode === 'mac-api' ? (cfg.anthropicBaseUrl ? { ANTHROPIC_BASE_URL: cfg.anthropicBaseUrl, ANTHROPIC_API_KEY: cfg.anthropicPlaceholderKey } : { ANTHROPIC_API_KEY: creds.apiKey }) : creds.claudeToken ? { CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR: '3' } : {};
+    r = await runUntrusted(cfg.claudeBin, ['-p', prompt, '--output-format', 'stream-json', '--verbose', '--model', model, '--max-turns', String(cfg.maxTurns), ...((mode === 'api' || mode === 'mac-api') && ctx.jobBudgetUsd ? ['--max-budget-usd', ctx.jobBudgetUsd.toFixed(2)] : []), ...claudePermissionArgs(cfg, repoCfg, kind)], {
       timeoutMs: left(),
       ...(mode === 'max' && creds.claudeToken ? { fd3: creds.claudeToken } : {}),
       extraEnv: { CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1', DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(cfg.maxOutputTokens ?? 16000), ANTHROPIC_SMALL_FAST_MODEL: model, CLAUDE_CODE_SUBAGENT_MODEL: model, ...authEnv },

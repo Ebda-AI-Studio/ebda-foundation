@@ -1,0 +1,253 @@
+#!/usr/bin/env bash
+# Ebda AI OS - fallback.sh: the Telegram switch for when Claude usage ends (Ruling OS-FALLBACK-1, Ahmad 2026-12-01).
+#
+#   fallback.sh on [--hands]   hand the repos to the no-AI drain loops (and, with --hands, arm the API-key hands runner)
+#   fallback.sh off            stop what `on` started (stop files + the literal pids this script recorded) and disarm the hands
+#   fallback.sh status         loops, controller leases, last merge, hands mode
+#   fallback.sh poll [--once]  read Ahmad's Telegram texts from the brain inbox (brain-inbox.sh list), act on /fallback commands, reply, then ack
+#
+# Who may send: the brain (os/cloud/brain/src/tg-inbox.ts) stores a message only when BOTH its chat id and its sender id are Ahmad's; an inbox item carries
+# no sender id, so this side cannot re-check it. It adds what it can: an exact command grammar (anything else is data and is left unread for the
+# controller), no attachments, and a freshness limit (FALLBACK_MAX_AGE_MIN, default 15) so an old unread `/fallback on` can never fire later.
+#
+# on (per repo from os/config/fallback.repos.json): the repo's OWN gate must exist (else refused, never drain.sh's default gate); a live controller lease
+#   is read from the brain (GET /hands/leases), released as its holder, re-read, and only a confirmed-free repo is started (unreadable or still held =
+#   not started, said so). Then <name>.stop is removed, <name>.enabled touched, and drain.sh started with --gate <that gate> --hold-risky (no --freeze).
+#   The pid goes to $OS_STATE_DIR/fallback/<name>.pid. The global ~/.claude/handoff/drain.stop is never touched (status reports it).
+# off: <name>.stop written and <name>.enabled removed first (the loop exits at its next check), then, only if the recorded pid is alive AND its command
+#   line is drain.sh --name <name>, that ONE pid gets TERM. Never a pattern kill. A gate child still running is reported, not killed (it may be mid-merge).
+# No AI review and no stamping happens here: the drain merges only what the gate already accepts (green + required approvals).
+# Seams for tests: FALLBACK_REPOS_FILE FALLBACK_DRAIN FALLBACK_LEASE_CMD FALLBACK_LEASES_CMD FALLBACK_INBOX_CMD FALLBACK_SEND_CMD FALLBACK_LAST_MERGE_CMD
+#   FALLBACK_KEYCHAIN_CHECK_CMD FALLBACK_NO_GRACE=1 FALLBACK_DRAIN_ONCE FALLBACK_NOW_MS.
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/os-config.sh
+. "$HERE/lib/os-config.sh" 2>/dev/null && os_config_load 2>/dev/null || true
+# shellcheck source=lib/single-instance.sh
+. "$HERE/lib/single-instance.sh" 2>/dev/null || true
+export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
+
+STATE="${OS_STATE_DIR:-$HOME/.whisky-os-state}"
+FB="$STATE/fallback"; DSD="$STATE/drain"; LOCKS="${OS_LOCK_DIR:-$STATE/locks}"
+GLOBAL_STOP="${FALLBACK_GLOBAL_STOP:-$HOME/.claude/handoff/drain.stop}"
+PROJECTS="${OS_PROJECTS_DIR:?os_config_load did not set OS_PROJECTS_DIR}"
+REPOS_FILE="${FALLBACK_REPOS_FILE:-$HERE/../config/fallback.repos.json}"
+DRAIN="${FALLBACK_DRAIN:-$HERE/drain.sh}"
+LEASE_CMD="${FALLBACK_LEASE_CMD:-$HERE/controller-lease.sh}"
+SEND_CMD="${FALLBACK_SEND_CMD:-$HERE/brain-send.sh}"
+INBOX_CMD="${FALLBACK_INBOX_CMD:-$HERE/brain-inbox.sh}"
+MAX_AGE_MIN="${FALLBACK_MAX_AGE_MIN:-15}"
+mkdir -p "$FB" "$DSD" 2>/dev/null || true
+
+# Values the Mac runner config may keep in the services env: read by name, never sourced.
+svc_get() { # <KEY> -> value from env, else $OS_SERVICES_ENV (last assignment, quotes stripped)
+  local k="$1" v="${!1:-}"
+  if [ -z "$v" ] && [ -f "${OS_SERVICES_ENV:-}" ]; then v="$(grep -E "^${k}=" "$OS_SERVICES_ENV" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"'"'")"; fi
+  printf '%s' "$v"
+}
+is_num() { case "${1:-}" in ''|*[!0-9.]*|.|*.*.*) return 1 ;; esac; awk -v n="$1" 'BEGIN{exit !(n>0)}'; }
+
+# repos as TSV: name<TAB>repo<TAB>dir(abs)<TAB>gate(abs)<TAB>requiredJson-or-empty
+repo_rows() {
+  python3 -I -c '
+import json,sys,os
+root=sys.argv[2]
+for r in json.load(open(sys.argv[1]))["repos"]:
+    d=os.path.join(root,r["dir"]); g=r["gate"] if r["gate"].startswith("/") else os.path.join(d,r["gate"])
+    print("\t".join([r["name"],r["repo"],d,g,json.dumps(r["requiredJson"]) if r.get("requiredJson") else ""]))' "$REPOS_FILE" "$PROJECTS"
+}
+
+pid_is_drain() { # <pid> <name> : the literal pid is alive and its command line is drain.sh ... --name <name>
+  local pid="$1" name="$2" cmd
+  case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+  kill -0 "$pid" 2>/dev/null || return 1
+  cmd="$(ps -o command= -p "$pid" 2>/dev/null) "
+  case "$cmd" in *drain.sh*"--name $name "*) return 0 ;; esac
+  return 1
+}
+our_pid() { head -1 "$FB/$1.pid" 2>/dev/null; }
+lock_pid() { head -1 "$LOCKS/drain-$1/pid" 2>/dev/null; }
+
+# ---- controller leases ----
+# lease_holder <owner/name> -> prints "free" | "held <holder>" | "unknown"
+lease_holder() {
+  local repo="$1" out
+  if [ -n "${FALLBACK_LEASES_CMD:-}" ]; then out="$($FALLBACK_LEASES_CMD 2>/dev/null)" || { echo unknown; return; }
+  else
+    local url tok; url="$(svc_get BRAIN_URL)"; [ -n "$url" ] || url="$(svc_get OS_BRAIN_URL)"; tok="$(svc_get HANDS_MAC_TOKEN)"
+    { [ -n "$url" ] && [ -n "$tok" ]; } || { echo unknown; return; }
+    out="$(printf 'header = "Authorization: Bearer %s"\n' "$tok" | curl -sS -m 15 -K - "${url%/}/hands/leases" 2>/dev/null)" || { echo unknown; return; }
+  fi
+  python3 -I -c '
+import json,sys
+try: d=json.loads(sys.stdin.read())
+except Exception: print("unknown"); sys.exit()
+if not isinstance(d,dict) or not isinstance(d.get("leases"),list): print("unknown"); sys.exit()
+repo=sys.argv[1].lower()
+for l in d["leases"]:
+    if str(l.get("repo","")).lower()==repo: print("held "+str(l.get("holder",""))); sys.exit()
+print("free")' "$repo" <<<"$out"
+}
+# free_repo <owner/name> -> 0 when the repo has no live lease (the holder's lease is released first), else 1 with the reason on stdout
+free_repo() {
+  local repo="$1" st holder
+  st="$(lease_holder "$repo")"
+  case "$st" in
+    free) return 0 ;;
+    unknown) echo "lease state unreadable (brain/token): not started"; return 1 ;;
+    held\ *) holder="${st#held }"
+      OS_CONTROLLER_ID="$holder" "$LEASE_CMD" release "$repo" </dev/null >/dev/null 2>&1 || true
+      st="$(lease_holder "$repo")"
+      [ "$st" = free ] && return 0
+      echo "lease still held (${st#held }): not started"; return 1 ;;
+  esac
+  return 1
+}
+
+# ---- hands (phase 2) ----
+arm_hands() {
+  local bud lim kc
+  bud="$(svc_get HANDS_DAILY_BUDGET_USD)"; lim="$(svc_get HANDS_API_SPEND_LIMIT_USD)"
+  if ! is_num "$bud"; then echo "hands: NOT armed, HANDS_DAILY_BUDGET_USD is unset or not a number above 0 (required: the daily dollar cap)"; return; fi
+  if ! is_num "$lim"; then echo "hands: NOT armed, HANDS_API_SPEND_LIMIT_USD is unset (required: the Console hard limit)"; return; fi
+  if [ -n "${FALLBACK_KEYCHAIN_CHECK_CMD:-}" ]; then $FALLBACK_KEYCHAIN_CHECK_CMD >/dev/null 2>&1; kc=$?; else security find-generic-password -s ebda-anthropic-api-key >/dev/null 2>&1; kc=$?; fi
+  if [ "$kc" != 0 ]; then echo "hands: NOT armed, no Keychain item ebda-anthropic-api-key"; return; fi
+  touch "$FB/hands.armed"
+  echo "hands: armed (API key, daily cap \$$bud, PRs only, HANDS_MAY_MERGE=false). The brain's own HANDS_HALT Worker var is NOT changed by this switch: until a deploy clears it the brain hands out no jobs."
+}
+disarm_hands() { if [ -f "$FB/hands.armed" ]; then rm -f "$FB/hands.armed"; echo "hands: disarmed"; fi; }
+
+# ---- on ----
+cmd_on() {
+  local hands=0 started=0 refused=0 out=""
+  [ "${1:-}" = "--hands" ] && hands=1
+  [ -f "$REPOS_FILE" ] || { echo "fallback: repo list $REPOS_FILE missing"; return 1; }
+  while IFS=$'\t' read -r name repo dir gate req; do
+    [ -n "$name" ] || continue
+    if [ ! -d "$dir" ]; then out+="$name: refused, checkout $dir missing"$'\n'; refused=$((refused+1)); continue; fi
+    if [ ! -f "$gate" ]; then out+="$name: refused, its gate $gate is missing (never the default gate)"$'\n'; refused=$((refused+1)); continue; fi
+    local pid; pid="$(our_pid "$name")"
+    if pid_is_drain "$pid" "$name"; then rm -f "$DSD/$name.stop"; touch "$DSD/$name.enabled"; out+="$name: already running (pid $pid)"$'\n'; started=$((started+1)); continue; fi
+    local lp; lp="$(lock_pid "$name")"
+    if [ -n "$lp" ] && pid_is_drain "$lp" "$name"; then out+="$name: another drain loop already holds it (pid $lp); left alone"$'\n'; refused=$((refused+1)); continue; fi
+    local why; if ! why="$(free_repo "$repo")"; then out+="$name: $why"$'\n'; refused=$((refused+1)); continue; fi
+    rm -f "$DSD/$name.stop"; touch "$DSD/$name.enabled"
+    local args=(--repo "$repo" --dir "$dir" --gate "$gate" --name "$name" --hold-risky)
+    [ -n "${FALLBACK_DRAIN_ONCE:-}" ] && args+=(--once)
+    if [ -n "$req" ]; then DRAIN_REQUIRED_JSON="$req" nohup bash "$DRAIN" "${args[@]}" </dev/null >>"$FB/$name.log" 2>&1 & else nohup bash "$DRAIN" "${args[@]}" </dev/null >>"$FB/$name.log" 2>&1 & fi
+    local npid=$!; printf '%s\n' "$npid" > "$FB/$name.pid"
+    [ -z "${FALLBACK_NO_GRACE:-}" ] && sleep 1
+    out+="$name: drain started (pid $npid, gate ${gate#"$dir"/}, hold-risky, stop file $DSD/$name.stop)"$'\n'; started=$((started+1))
+  done < <(repo_rows)
+  [ -f "$GLOBAL_STOP" ] && out+="NOTE: global stop file $GLOBAL_STOP is present: every drain idles until it is removed (left alone)"$'\n'
+  { [ "$started" -gt 0 ] && printf 'on\n' || printf 'off\n'; } > "$FB/mode"
+  [ "$hands" = 1 ] && out+="$(arm_hands)"$'\n'
+  printf 'fallback on: %s started, %s refused\n%s' "$started" "$refused" "$out"
+  [ "$started" -gt 0 ]
+}
+
+# ---- off ----
+cmd_off() {
+  local out=""
+  while IFS=$'\t' read -r name repo dir gate req; do
+    [ -n "$name" ] || continue
+    touch "$DSD/$name.stop"; rm -f "$DSD/$name.enabled"
+    local pid; pid="$(our_pid "$name")"
+    if [ -z "$pid" ]; then out+="$name: stop file written; no loop of ours recorded"$'\n'; continue; fi
+    if pid_is_drain "$pid" "$name"; then
+      [ -z "${FALLBACK_NO_GRACE:-}" ] && sleep 2
+      if pid_is_drain "$pid" "$name"; then
+        local kids; kids="$(ps -axo pid=,ppid=,command= 2>/dev/null | awk -v p="$pid" '$2==p && /merge-gate/ {print $1}' | tr '\n' ' ')"
+        [ -n "${kids// /}" ] && out+="$name: gate process(es) ${kids}running; they finish their verified merge on their own"$'\n'
+        kill "$pid" 2>/dev/null
+        local i=0
+        while pid_is_drain "$pid" "$name" && [ "$i" -lt 10 ]; do [ -n "${FALLBACK_NO_GRACE:-}" ] && break; sleep 1; i=$((i+1)); done
+      fi
+      if pid_is_drain "$pid" "$name"; then out+="$name: pid $pid still alive after TERM (stop file is present; it exits at its next check)"$'\n'
+      else out+="$name: stopped (pid $pid gone, stop file present)"$'\n'; fi
+    else
+      out+="$name: recorded pid $pid is not a live drain.sh for this repo (nothing signalled); stop file present"$'\n'
+    fi
+    rm -f "$FB/$name.pid"
+  done < <(repo_rows)
+  printf 'off\n' > "$FB/mode"
+  out+="$(disarm_hands)"
+  printf 'fallback off:\n%s\n' "$out"
+}
+
+# ---- status ----
+cmd_status() {
+  local mode; mode="$(cat "$FB/mode" 2>/dev/null || echo off)"
+  printf 'fallback: %s\n' "$mode"
+  while IFS=$'\t' read -r name repo dir gate req; do
+    [ -n "$name" ] || continue
+    local pid lp state hb lease lm
+    pid="$(our_pid "$name")"; lp="$(lock_pid "$name")"
+    if pid_is_drain "$pid" "$name"; then state="running (pid $pid, ours)"
+    elif [ -n "$lp" ] && pid_is_drain "$lp" "$name"; then state="running (pid $lp, not ours)"
+    else state="not running"; fi
+    hb=""; [ -f "$DSD/$name.heartbeat" ] && hb=", heartbeat $(( ($(date +%s) - $(stat -f %m "$DSD/$name.heartbeat" 2>/dev/null || echo 0)) / 60 )) min ago"
+    lease="$(lease_holder "$repo")"
+    if [ -n "${FALLBACK_LAST_MERGE_CMD:-}" ]; then lm="$($FALLBACK_LAST_MERGE_CMD "$repo" 2>/dev/null)"
+    else lm="$(gh pr list --repo "$repo" --state merged --limit 1 --json number,mergedAt --jq '.[0] | "#\(.number) \(.mergedAt)"' 2>/dev/null)"; fi
+    printf '%s: %s%s; enabled=%s stop=%s; lease: %s; last merge: %s; gate %s\n' "$name" "$state" "$hb" "$([ -f "$DSD/$name.enabled" ] && echo yes || echo no)" "$([ -f "$DSD/$name.stop" ] && echo yes || echo no)" "$lease" "${lm:-unknown}" "${gate#"$dir"/}"
+  done < <(repo_rows)
+  [ -f "$GLOBAL_STOP" ] && echo "global stop file present ($GLOBAL_STOP): all drains idle"
+  if [ -f "$FB/hands.armed" ]; then echo "hands: armed (API key, daily cap \$$(svc_get HANDS_DAILY_BUDGET_USD), PRs only); brain HANDS_HALT is a Worker var and not readable from here"
+  else echo "hands: not armed (Mac uses Ahmad's own login; brain HANDS_HALT stays as deployed)"; fi
+}
+
+# ---- poll ----
+# The command grammar. Prints "<verb>[ --hands]" for a valid command, nothing otherwise.
+parse_cmd() {
+  python3 -I -c '
+import re,sys
+t=sys.argv[1].strip()
+m=re.fullmatch(r"/fallback(?:@[A-Za-z0-9_]+)?\s+(on|off|status)(\s+--hands)?",t,re.I)
+if m and (m.group(2) is None or m.group(1).lower()=="on"): print(m.group(1).lower()+(" --hands" if m.group(2) else ""))' "$1"
+}
+reply() { "$SEND_CMD" text "$1" </dev/null >/dev/null 2>&1 || echo "fallback: reply failed (brain-send)" >&2; }
+
+cmd_poll() {
+  type single_instance >/dev/null 2>&1 && single_instance fallback-poll
+  local raw; raw="$($INBOX_CMD list 2>/dev/null)" || { echo "fallback: inbox unreadable"; return 2; }
+  local now_ms="${FALLBACK_NOW_MS:-$(( $(date +%s) * 1000 ))}"
+  # TSV: id<TAB>text<TAB>age_min<TAB>hasfile. Only items that LOOK like a /fallback command are touched; everything else stays unread for the controller.
+  local rows; rows="$(printf '%s' "$raw" | python3 -I -c '
+import json,sys
+now=int(sys.argv[1])
+try: items=json.load(sys.stdin).get("items",[])
+except Exception: items=[]
+for i in sorted(items,key=lambda x:x.get("at",0)):
+    t=str(i.get("text","")).strip().replace("\t"," ").replace("\n"," ")
+    if not t.lower().startswith("/fallback"): continue
+    print("\t".join([str(i.get("id","")),t,str((now-int(i.get("at",0)))//60000),"1" if i.get("file") else "0"]))' "$now_ms")"
+  [ -n "$rows" ] || return 0
+  while IFS=$'\t' read -r id text age hasfile; do
+    [ -n "$id" ] || continue
+    local c msg
+    c="$(parse_cmd "$text")"
+    if [ "$hasfile" = 1 ] || [ -z "$c" ]; then msg="fallback: not a valid command ('/fallback on|off|status' or '/fallback on --hands'); ignored"
+    elif [ "$age" -gt "$MAX_AGE_MIN" ] 2>/dev/null; then msg="fallback: '$c' is ${age} min old (limit ${MAX_AGE_MIN}); ignored, send it again"
+    else
+      case "$c" in
+        on\ --hands) msg="$(cmd_on --hands 2>&1)" ;;
+        on) msg="$(cmd_on 2>&1)" ;;
+        off) msg="$(cmd_off 2>&1)" ;;
+        status) msg="$(cmd_status 2>&1)" ;;
+      esac
+    fi
+    reply "$msg"
+    "$INBOX_CMD" ack "$id" </dev/null >/dev/null 2>&1 || echo "fallback: ack of $id failed" >&2
+  done <<<"$rows"
+  return 0
+}
+
+verb="${1:-}"; shift || true
+case "$verb" in
+  on) cmd_on "$@" ;;
+  off) cmd_off ;;
+  status) cmd_status ;;
+  poll) cmd_poll "$@" ;;
+  *) sed -n 2,8p "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac
