@@ -176,6 +176,9 @@ cmd_on() {
     local npid=$!; printf '%s\n' "$npid" > "$FB/$name.pid"
     [ -z "${FALLBACK_NO_GRACE:-}" ] && sleep 1
     local aw="${FALLBACK_ALIVE_WAIT:-3}"; [ -n "${FALLBACK_NO_GRACE:-}" ] && aw="${FALLBACK_ALIVE_WAIT:-0}"
+    # fork-to-exec window: right after the fork `ps` can still show THIS script's command line (Linux CI: every loop looked dead at wait 0), so the child
+    # gets up to 1 s to show up as the drain before it counts as gone
+    local tries=0; until pid_is_drain "$npid" "$name" || [ "$tries" -ge 10 ]; do sleep 0.1; tries=$((tries+1)); done
     [ "$aw" -gt 0 ] 2>/dev/null && sleep "$aw"
     if ! pid_is_drain "$npid" "$name"; then
       rm -f "$FB/$name.pid" "$DSD/$name.enabled"
