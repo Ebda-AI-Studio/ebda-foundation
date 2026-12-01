@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { EBDA } from './brand';
-import { CONTROL, FLUID, FONT, INFO, MOTION, RADIUS, ROLES, TOKENS, TYPE, fontFaceCss, hueSat, isOrange } from './tokens';
+import { CONTROL, Z, FLUID, FONT, INFO, MOTION, RADIUS, ROLES, TOKENS, TYPE, fontFaceCss, hueSat, isOrange } from './tokens';
 
 const css = readFileSync(new URL('./tokens.css', import.meta.url), 'utf8');
 const cssVar = (name: string) => new RegExp(`--ebda-${name}:\\s*(#[0-9A-Fa-f]{6})`).exec(css)?.[1];
@@ -137,5 +137,17 @@ describe('fluid sizing (FLUID-SIZING-1)', () => {
     expect(CONTROL.md).toBe(44);
     expect(CONTROL.lg).toBe(48);
     expect(/--ebda-control-height:\s*44px/.test(css)).toBe(true);
+  });
+  it('LAYER-SCALE-1: tokens.css layer scale equals Z, modal-top sits above modal and cookie bar and below toast, no gaps in order', () => {
+    const layer = (n: string) => Number(new RegExp(`--ebda-layer-${n}:\\s*(\\d+);`).exec(css)?.[1]);
+    const map = { sticky: 'sticky', header: 'header', 'bottom-bar': 'bottomBar', drawer: 'drawer', modal: 'modal', 'cookie-bar': 'cookieBar', 'modal-top': 'modalTop', toast: 'toast' } as const;
+    for (const [cssName, key] of Object.entries(map)) expect(layer(cssName), cssName).toBe(Z[key]);
+    expect(Z.modalTop).toBeGreaterThan(Z.modal);
+    expect(Z.modalTop).toBeGreaterThan(Z.cookieBar);
+    expect(Z.modalTop).toBeLessThan(Z.toast);
+    const order = Object.values(Z);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(new Set(order).size).toBe(order.length);
+    expect(css).toContain('--ebda-cookie-bar-z: var(--ebda-layer-cookie-bar);');
   });
 });

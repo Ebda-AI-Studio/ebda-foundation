@@ -1,0 +1,1 @@
+- LAYER-SCALE-1 (packages/foundation/src/{tokens.css,tokens.ts,tokens.test.ts}, design/DESIGN.md): z-index layer scale tokens `--ebda-layer-*` (sticky..toast) mirrored by `Z`, new `modal-top` 58 for a confirm dialog opened from inside a modal (above modal 50 and cookie bar 55, below toast 60); `--ebda-cookie-bar-z` now aliases the scale, value unchanged

@@ -35,6 +35,7 @@ the face. Numbers and Latin runs inside Arabic stay LTR (`<bdi>` / `dir="ltr"`).
 - Focus: one ring on every interactive element, 2px solid `focus` colour (4.4:1 on cream, gold-lift on night grounds), 2px offset; never remove it, never change the element's radius on focus.
 - Hover: colour, border or tint only. Pressed: a deeper tint than hover (no translate, no scale). Disabled: 50% opacity, no hover.
 - Loading: a skeleton that holds the final layout height replaces any bare "..." or spinner on a region (lists, cards, panels, screens). A spinner is only for an action already in flight on a button. Skeleton pulse is opacity only, respects reduced motion, and the region carries `role="status"` with an `aria-label`.
+- Layers (LAYER-SCALE-1): z-index is a token ladder, never a literal. `--ebda-layer-*` (`Z` in `tokens.ts`): sticky 10 · header 20 · bottom-bar 30 · drawer 40 · modal 50 · cookie-bar 55 · modal-top 58 · toast 60. Read it as `z-[var(--ebda-layer-modal)]`. `modal-top` is for a dialog that opens from inside another modal (confirm, unsaved-changes "Leave this page?"): it must outrank every `modal` whatever the DOM order. No raw `z-50` / `z-[60]` in a product component.
 - Elevation tokens: `--elev-2` menus and popovers, `--elev-3` toasts, drawers and modals; no other literal `box-shadow`.
 
 ### Icons (UIUX F1)
