@@ -9,6 +9,9 @@
 		<key>PATH</key>
 		<string>__PATH__</string>
 	</dict>
+	<!-- The poll starts long-lived drain loops (`/fallback on`). Without this key launchd kills a job's leftover process group when the job exits, which ended all three loops within a second (2026-12-01 rehearsal 3). -->
+	<key>AbandonProcessGroup</key>
+	<true/>
 	<key>Label</key>
 	<string>com.ebda.os.fallback-poll</string>
 	<key>ProgramArguments</key>

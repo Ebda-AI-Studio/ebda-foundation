@@ -18,7 +18,7 @@
 #   line is drain.sh --name <name>, that ONE pid gets TERM. Never a pattern kill. A gate child still running is reported, not killed (it may be mid-merge).
 # No AI review and no stamping happens here: the drain merges only what the gate already accepts (green + required approvals).
 # Seams for tests: FALLBACK_REPOS_FILE FALLBACK_DRAIN FALLBACK_LEASE_CMD FALLBACK_LEASES_CMD FALLBACK_INBOX_CMD FALLBACK_SEND_CMD FALLBACK_LAST_MERGE_CMD
-#   FALLBACK_KEYCHAIN_CHECK_CMD FALLBACK_NO_GRACE=1 FALLBACK_DRAIN_ONCE FALLBACK_NOW_MS.
+#   FALLBACK_KEYCHAIN_CHECK_CMD FALLBACK_ALIVE_WAIT FALLBACK_NO_GRACE=1 FALLBACK_DRAIN_ONCE FALLBACK_NOW_MS.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/os-config.sh
@@ -168,9 +168,19 @@ cmd_on() {
     rm -f "$DSD/$name.stop"; touch "$DSD/$name.enabled"
     local args=(--repo "$repo" --dir "$dir" --gate "$gate" --name "$name" --hold-risky)
     [ -n "${FALLBACK_DRAIN_ONCE:-}" ] && args+=(--once)
-    if [ -n "$req" ]; then DRAIN_REQUIRED_JSON="$req" nohup bash "$DRAIN" ${args[@]+"${args[@]}"} </dev/null >>"$FB/$name.log" 2>&1 & else nohup bash "$DRAIN" ${args[@]+"${args[@]}"} </dev/null >>"$FB/$name.log" 2>&1 & fi
+    # The loop must outlive this script. It is started from the launchd-run poll job, and launchd kills a job's leftover process group when the job exits
+    # (2026-12-01 rehearsal 3: all three loops died within a second of `/fallback on`). So the loop gets its OWN session (perl setsid; nohup alone keeps the
+    # group), the plist abandons the group too, and the start is only reported as started after the loop is seen alive (below).
+    local det=(nohup); command -v perl >/dev/null 2>&1 && det=(perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' --)
+    if [ -n "$req" ]; then DRAIN_REQUIRED_JSON="$req" "${det[@]}" bash "$DRAIN" ${args[@]+"${args[@]}"} </dev/null >>"$FB/$name.log" 2>&1 & else "${det[@]}" bash "$DRAIN" ${args[@]+"${args[@]}"} </dev/null >>"$FB/$name.log" 2>&1 & fi
     local npid=$!; printf '%s\n' "$npid" > "$FB/$name.pid"
     [ -z "${FALLBACK_NO_GRACE:-}" ] && sleep 1
+    local aw="${FALLBACK_ALIVE_WAIT:-3}"; [ -n "${FALLBACK_NO_GRACE:-}" ] && aw="${FALLBACK_ALIVE_WAIT:-0}"
+    [ "$aw" -gt 0 ] 2>/dev/null && sleep "$aw"
+    if ! pid_is_drain "$npid" "$name"; then
+      rm -f "$FB/$name.pid" "$DSD/$name.enabled"
+      out+="$name: NOT RUNNING: the drain loop (pid $npid) was gone ${aw}s after it started, so nothing will be merged for this repo. Last log lines: $(tail -3 "$FB/$name.log" 2>/dev/null | tr '\n' '|' | cut -c1-300)"$'\n'; refused=$((refused+1)); continue
+    fi
     out+="$name: drain started (pid $npid, gate ${gate#"$dir"/}, hold-risky, stop file $DSD/$name.stop)"$'\n'; started=$((started+1))
   done < <(repo_rows)
   [ -s "$FREED" ] && out+="$(cat "$FREED")"$'\n'
