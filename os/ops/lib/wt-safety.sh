@@ -23,7 +23,7 @@
 # shellcheck source=os-config.sh
 command -v os_config_load >/dev/null 2>&1 || . "$(dirname "${BASH_SOURCE[0]}")/os-config.sh" 2>/dev/null || true
 [ -n "${OS_ORG:-}" ] || ! command -v os_config_load >/dev/null 2>&1 || os_config_load
-WT_JUNK_RE='(^|/)(node_modules|dist|build|out|coverage|\.next|\.open-next|\.turbo|\.wrangler|\.vite|\.cache|\.parcel-cache|__pycache__|\.pytest_cache|\.vercel|target|\.tmp|tmp|graphify-out|\.generated|\.husky/_)(/|$)|(^|/)\.DS_Store$|\.(log|tsbuildinfo|pyc)$|(^|/)\.env(\.[A-Za-z0-9_-]+)?$'
+WT_JUNK_RE='(^|/)(node_modules|dist|build|out|coverage|\.next|\.open-next|\.turbo|\.wrangler|\.vite|\.cache|\.parcel-cache|__pycache__|\.pytest_cache|\.vercel|target|\.tmp|tmp|graphify-out|\.generated|\.husky/_|dist-cf|test-results|playwright-report)(/|$)|(^|/)\.DS_Store$|(^|/)workers-test/route-table\.json$|(^|/)docs/api/route-inventory\.md$|(^|/)cache-worker-entry\.ts$|(^|/)help-corpus\.mjs$|\.generated\.json$|\.(log|tsbuildinfo|pyc)$|(^|/)\.env(\.[A-Za-z0-9_-]+)?$'
 
 # Untracked (`??`) paths that tooling regenerates in every builder worktree and that hold no work (2026-12-01: the
 # cleanup reported removed=0 / kept 112 because `.local/state/gh/device-id` and `apps/web/AGENTS.md` made every merged
