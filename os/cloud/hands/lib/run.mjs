@@ -3,7 +3,7 @@
 import { runJob } from './job.mjs';
 import { validThreshold } from './usage-guard.mjs';
 
-export async function runBatch(batch, { brain, cfg, exec, usage, log = () => {}, now = () => Date.now(), runCapMin, keepWorkdir = false, env, creds, meter }) {
+export async function runBatch(batch, { brain, cfg, exec, usage, log = () => {}, now = () => Date.now(), runCapMin, keepWorkdir = false, env, creds, meter, waste }) {
   const results = [];
   const capMin = runCapMin ?? (batch.kind === 'urgent' ? batch.perJobCapMin : cfg.runCapMin);
   const runDeadline = now() + capMin * 60_000;
@@ -36,12 +36,13 @@ export async function runBatch(batch, { brain, cfg, exec, usage, log = () => {},
     }
     log(`job ${job.id} (${job.finding?.kind} ${job.finding?.repo ?? ''}): start, ${g.reason}`);
     let o;
+    let jobBudgetUsd; // declared outside the try: usage.record() below reads it (it was block-scoped before: a ReferenceError after every job on the Mac API-key path)
     try {
       // I2: a hard dollar cap for THIS job at the forwarder: the per-job config cap, and never more than what the run has left
-      let jobBudgetUsd = typeof batch.budgetUsd === 'number' ? Math.max(0.01, Math.min(cfg.jobBudgetUsd ?? 5, batch.budgetUsd - spent)) : cfg.jobBudgetUsd;
+      jobBudgetUsd = typeof batch.budgetUsd === 'number' ? Math.max(0.01, Math.min(cfg.jobBudgetUsd ?? 5, batch.budgetUsd - spent)) : cfg.jobBudgetUsd;
       // OS-FALLBACK-1: never more than what today's dollar cap has left
       if (typeof usage.remainingUsd === 'function') jobBudgetUsd = Math.max(0.01, Math.min(jobBudgetUsd ?? Infinity, usage.remainingUsd()));
-      o = await runJob(job, { brain, cfg, exec, usage, log, now, runDeadline, capMin: batch.perJobCapMin, keepWorkdir, env, creds, meter, jobBudgetUsd });
+      o = await runJob(job, { brain, cfg, exec, usage, log, now, runDeadline, capMin: batch.perJobCapMin, keepWorkdir, env, creds, meter, jobBudgetUsd, waste });
     } catch (e) {
       o = { status: 'could_not_fix', note: `hands error: ${String(e?.message ?? e).slice(0, 300)}` };
     }

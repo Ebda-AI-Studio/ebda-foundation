@@ -4,7 +4,6 @@ ci-runner-guard	ops/launchd/com.ebda.os.ci-runner-guard.plist
 hung-job-guard	ops/launchd/com.ebda.os.hung-job-guard.plist
 mac-maintenance	ops/launchd/com.ebda.os.mac-maintenance.plist
 workspace-hygiene	ops/launchd/com.ebda.os.workspace-hygiene.plist
-usage-sentinel	ops/launchd/com.ebda.os.usage-sentinel.plist
 graph-backfill	ops/launchd/com.ebda.os.graph-backfill.plist
 instinct-extract	ops/launchd/com.ebda.os.instinct-extract.plist
 session-mining	ops/launchd/com.ebda.os.session-mining.plist
