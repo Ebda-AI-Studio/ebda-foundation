@@ -44,8 +44,8 @@ describe('facts', () => {
       expect(BARE_EN.test(p.nameEn), p.id).toBe(false);
     }
   });
-  it('only live or announced products are public; unannounced ones carry no blurb', () => {
-    expect(publicProducts().map((p) => p.id)).toEqual(['store', 'chat', 'crm', 'erp']);
+  it('live and the five coming-soon products are public, each with a blurb in both languages', () => {
+    expect(publicProducts().map((p) => p.id)).toEqual(['store', 'chat', 'crm', 'erp', 'invites', 'ads', 'quote-studio']);
     for (const p of FACTS.products.filter((x) => x.announce)) {
       expect(p.blurbEn.length).toBeGreaterThan(0);
       expect(p.blurbAr.length).toBeGreaterThan(0);

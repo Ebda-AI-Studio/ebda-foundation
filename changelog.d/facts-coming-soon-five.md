@@ -1,0 +1,1 @@
+- COMING-SOON-2 (packages/foundation/src/facts.ts, facts.test.ts): Ebda Invites, Ads and Quote Studio are announced coming-soon products again (Ahmad 2026-11-11 via CLAUDE.md Public copy, DRAIN-NO-FEATURES-1), with an en and ar blurb each
