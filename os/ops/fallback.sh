@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Ebda AI OS - fallback.sh: the Telegram switch for when Claude usage ends (Ruling OS-FALLBACK-1, Ahmad 2026-12-01).
 #
-#   fallback.sh on [--hands]   hand the repos to the no-AI drain loops (and, with --hands, arm the API-key hands runner)
+#   fallback.sh on [--hands] [--force]   (--force: also take over a controller lease renewed in the last 20 min) hand the repos to the no-AI drain loops (and, with --hands, arm the API-key hands runner)
 #   fallback.sh off            stop what `on` started (stop files + the literal pids this script recorded) and disarm the hands
 #   fallback.sh status         loops, controller leases, last merge, hands mode
 #   fallback.sh poll [--once]  read Ahmad's Telegram texts from the brain inbox (brain-inbox.sh list), act on /fallback commands, reply, then ack
@@ -85,20 +85,29 @@ except Exception: print("unknown"); sys.exit()
 if not isinstance(d,dict) or not isinstance(d.get("leases"),list): print("unknown"); sys.exit()
 repo=sys.argv[1].lower()
 for l in d["leases"]:
-    if str(l.get("repo","")).lower()==repo: print("held "+str(l.get("holder",""))); sys.exit()
+    if str(l.get("repo","")).lower()==repo: print("held "+str(l.get("holder",""))+" "+str(l.get("claimedAt","?"))); sys.exit()
 print("free")' "$repo" <<<"$out"
 }
-# free_repo <owner/name> -> 0 when the repo has no live lease (the holder's lease is released first), else 1 with the reason on stdout
+# free_repo <owner/name> [force] -> 0 when the repo has no live lease (a stale holder's lease is released first), else 1 with the reason on stdout.
+# A lease claimed/renewed within FALLBACK_LEASE_FRESH_MIN (default 20) belongs to a controller that is probably still running: both would drive the
+# same queue, so it is refused unless force (`/fallback on --force`). A claim time the brain does not report counts as fresh (fail closed).
+# Every release is recorded in $FREED (a line naming the holder) for the reply.
 free_repo() {
-  local repo="$1" st holder
+  local repo="$1" force="${2:-0}" st rest holder claimed age fresh="${FALLBACK_LEASE_FRESH_MIN:-20}"
   st="$(lease_holder "$repo")"
   case "$st" in
     free) return 0 ;;
     unknown) echo "lease state unreadable (brain/token): not started"; return 1 ;;
-    held\ *) holder="${st#held }"
+    held\ *) rest="${st#held }"; holder="${rest% *}"; claimed="${rest##* }"
+      if [ "$force" != 1 ]; then
+        age=-1; case "$claimed" in ''|*[!0-9]*) ;; *) age=$(( ($(date +%s) * 1000 - claimed) / 60000 )) ;; esac
+        if [ "$age" -lt 0 ] || [ "$age" -lt "$fresh" ]; then
+          echo "live controller lease held by $holder ($([ "$age" -ge 0 ] && echo "renewed ${age} min ago" || echo "renewal time unknown")): not taken over; send '/fallback on --force' if that session is gone"; return 1
+        fi
+      fi
       OS_CONTROLLER_ID="$holder" "$LEASE_CMD" release "$repo" </dev/null >/dev/null 2>&1 || true
       st="$(lease_holder "$repo")"
-      [ "$st" = free ] && return 0
+      if [ "$st" = free ]; then echo "$repo: controller lease released (holder $holder): stop that session" >> "$FREED"; return 0; fi
       echo "lease still held (${st#held }): not started"; return 1 ;;
   esac
   return 1
@@ -119,8 +128,9 @@ disarm_hands() { if [ -f "$FB/hands.armed" ]; then rm -f "$FB/hands.armed"; echo
 
 # ---- on ----
 cmd_on() {
-  local hands=0 started=0 refused=0 out=""
-  [ "${1:-}" = "--hands" ] && hands=1
+  local hands=0 force=0 started=0 refused=0 out="" a
+  for a in "$@"; do case "$a" in --hands) hands=1 ;; --force) force=1 ;; esac; done
+  FREED="$(mktemp)"; : > "$FREED"
   [ -f "$REPOS_FILE" ] || { echo "fallback: repo list $REPOS_FILE missing"; return 1; }
   while IFS=$'\t' read -r name repo dir gate req; do
     [ -n "$name" ] || continue
@@ -130,7 +140,7 @@ cmd_on() {
     if pid_is_drain "$pid" "$name"; then rm -f "$DSD/$name.stop"; touch "$DSD/$name.enabled"; out+="$name: already running (pid $pid)"$'\n'; started=$((started+1)); continue; fi
     local lp; lp="$(lock_pid "$name")"
     if [ -n "$lp" ] && pid_is_drain "$lp" "$name"; then out+="$name: another drain loop already holds it (pid $lp); left alone"$'\n'; refused=$((refused+1)); continue; fi
-    local why; if ! why="$(free_repo "$repo")"; then out+="$name: $why"$'\n'; refused=$((refused+1)); continue; fi
+    local why; if ! why="$(free_repo "$repo" "$force")"; then out+="$name: $why"$'\n'; refused=$((refused+1)); continue; fi
     rm -f "$DSD/$name.stop"; touch "$DSD/$name.enabled"
     local args=(--repo "$repo" --dir "$dir" --gate "$gate" --name "$name" --hold-risky)
     [ -n "${FALLBACK_DRAIN_ONCE:-}" ] && args+=(--once)
@@ -139,6 +149,8 @@ cmd_on() {
     [ -z "${FALLBACK_NO_GRACE:-}" ] && sleep 1
     out+="$name: drain started (pid $npid, gate ${gate#"$dir"/}, hold-risky, stop file $DSD/$name.stop)"$'\n'; started=$((started+1))
   done < <(repo_rows)
+  [ -s "$FREED" ] && out+="$(cat "$FREED")"$'\n'
+  rm -f "$FREED"
   [ -f "$GLOBAL_STOP" ] && out+="NOTE: global stop file $GLOBAL_STOP is present: every drain idles until it is removed (left alone)"$'\n'
   { [ "$started" -gt 0 ] && printf 'on\n' || printf 'off\n'; } > "$FB/mode"
   [ "$hands" = 1 ] && out+="$(arm_hands)"$'\n'
@@ -203,8 +215,10 @@ parse_cmd() {
   python3 -I -c '
 import re,sys
 t=sys.argv[1].strip()
-m=re.fullmatch(r"/fallback(?:@[A-Za-z0-9_]+)?\s+(on|off|status)(\s+--hands)?",t,re.I)
-if m and (m.group(2) is None or m.group(1).lower()=="on"): print(m.group(1).lower()+(" --hands" if m.group(2) else ""))' "$1"
+m=re.fullmatch(r"/fallback(?:@[A-Za-z0-9_]+)?\s+(on|off|status)((?:\s+--(?:hands|force))*)",t,re.I)
+if m:
+    fl=m.group(2).split()
+    if (not fl or m.group(1).lower()=="on") and len(set(fl))==len(fl): print(" ".join([m.group(1).lower()]+sorted(x.lower() for x in fl)))' "$1"
 }
 reply() { "$SEND_CMD" text "$1" </dev/null >/dev/null 2>&1 || echo "fallback: reply failed (brain-send)" >&2; }
 
@@ -231,8 +245,7 @@ for i in sorted(items,key=lambda x:x.get("at",0)):
     elif [ "$age" -gt "$MAX_AGE_MIN" ] 2>/dev/null; then msg="fallback: '$c' is ${age} min old (limit ${MAX_AGE_MIN}); ignored, send it again"
     else
       case "$c" in
-        on\ --hands) msg="$(cmd_on --hands 2>&1)" ;;
-        on) msg="$(cmd_on 2>&1)" ;;
+        on*) msg="$(cmd_on ${c#on} 2>&1)" ;;
         off) msg="$(cmd_off 2>&1)" ;;
         status) msg="$(cmd_status 2>&1)" ;;
       esac

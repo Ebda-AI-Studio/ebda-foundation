@@ -445,9 +445,9 @@ export class BrainDO extends DurableObject<Env> {
     return true;
   }
 
-  async activeLeases(now: number = Date.now()): Promise<Array<{ repo: string; holder: string; expiresAt: number; note?: string }>> {
+  async activeLeases(now: number = Date.now()): Promise<Array<{ repo: string; holder: string; expiresAt: number; claimedAt: number; note?: string }>> {
     this.sql.exec(`DELETE FROM leases WHERE expires_at <= ?`, now);
-    return this.rows(`SELECT repo, holder, note, expires_at FROM leases ORDER BY repo`).map((r) => ({ repo: String(r.repo), holder: String(r.holder), expiresAt: Number(r.expires_at), ...(r.note ? { note: String(r.note) } : {}) }));
+    return this.rows(`SELECT repo, holder, note, claimed_at, expires_at FROM leases ORDER BY repo`).map((r) => ({ repo: String(r.repo), holder: String(r.holder), expiresAt: Number(r.expires_at), claimedAt: Number(r.claimed_at), ...(r.note ? { note: String(r.note) } : {}) }));
   }
 
   /** Queued jobs minus those whose repo has a live controller lease (they stay queued for a later tick). */

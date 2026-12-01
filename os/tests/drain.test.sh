@@ -12,13 +12,14 @@ export HOME="$T/home"; mkdir -p "$HOME/.claude/handoff" "$T/bin" "$T/checkout"
 export OS_STATE_DIR="$T/state" OS_LOCK_DIR="$T/locks" EBDA_OS_LOCAL_ENV="$T/none.env" OS_SERVICES_ENV="$T/none.services"
 export PATH="$T/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 SD="$OS_STATE_DIR/drain"
-export RERUN_WAIT=0 RERUN_VERIFY_SLEEP=0 STARVE_SLEEP=0 PRS_FILE="$T/prs.json" GATE_LOG="$T/gate.log" GATE_RC=0 POST_LOG="$T/post.log" MAIN_RUNS="$T/main-runs.json" RERUN_LOG="$T/rerun.log" T
+export DRAIN_LIST_BACKOFF="0 0 0" RERUN_WAIT=0 RERUN_VERIFY_SLEEP=0 STARVE_SLEEP=0 PRS_FILE="$T/prs.json" GATE_LOG="$T/gate.log" GATE_RC=0 POST_LOG="$T/post.log" MAIN_RUNS="$T/main-runs.json" RERUN_LOG="$T/rerun.log" T
 
 # gh stub: pr list -> $PRS_FILE; run list -> main runs ($MAIN_RUNS) or, with --commit SHA, $T/runs-SHA.json; run rerun -> $RERUN_LOG;
 # api compare -> {"ahead_by": $AHEAD}; api commits/SHA/statuses -> $T/status-SHA.json ([] when absent; STATUS_FAIL=1 = API error)
 cat > "$T/bin/gh" <<'STUB'
 #!/bin/bash
 [ -n "${GH_FAIL:-}" ] && exit 1
+case "$*" in "pr list"*"--limit 60"*) [ -n "${LIST60_FAIL:-}" ] && { echo "HTTP 504: 504 Gateway Timeout (https://api.github.com/graphql)" >&2; exit 1; } ;; esac
 case "$1 $2" in
   "pr list") case "$*" in *headRefName,headRefOid*) cat "$T/open-pairs.txt" 2>/dev/null ;; *--label*headRefName*) cat "$T/fixes-branches.txt" 2>/dev/null ;; *--label*) cat "$T/fixes-list.txt" 2>/dev/null ;; *number,headRefName*) cat "$T/pr-order.txt" 2>/dev/null ;; *) cat "$PRS_FILE" ;; esac ;;
   "run cancel") case " ${GHOST_IDS:-} " in *" $3 "*) echo "HTTP 409: Cannot cancel a workflow run that is completed" >&2; exit 1 ;; esac; case " ${FLAKY_IDS:-} " in *" $3 "*) echo "HTTP 502: Bad Gateway" >&2; exit 1 ;; esac; echo "$*" >> "$RERUN_LOG"; echo "completed $(cut -d' ' -f2 "$T/rs-$3" 2>/dev/null || echo 1)" > "$T/rs-$3" ;;
@@ -84,7 +85,7 @@ REPO_SLUG="drain-test-$$/r"
 run() { bash "$DRAIN" --repo "$REPO_SLUG" --dir "$T/checkout" --gate "$T/gate.sh" --name r --once "$@" 2>&1; }
 main_runs() { echo "$1" > "$MAIN_RUNS"; }   # newest first: id sha status conclusion attempt
 mr() { printf '{"databaseId":%s,"headSha":"%s","status":"%s","conclusion":"%s","attempt":%s}' "$1" "$2" "$3" "$4" "${5:-1}"; }
-reset() { rm -rf "$SD" "$GATE_LOG" "$POST_LOG" "$RERUN_LOG" "$T/locks" "$HOME/.claude/handoff/drain.stop" "$T"/status-*.json "$T"/runs-*.json "$T/fixes-list.txt" "$T/fixes-branches.txt" "$T/pr-order.txt" "$T/queued.json" "$T/open-pairs.txt" "$T"/rs-* "$T"/mg-runs.json "$T"/mgjob-*.txt "$T"/tree-*.txt "$T"/njobs-*.json; : > "$GATE_LOG"; mkdir -p "$SD"; GATE_RC=0; unset GH_FAIL MAIN_FAIL GHOST_IDS FLAKY_IDS REFUSE_RERUN STATUS_FAIL MG_FAIL TIP_FAIL TREE_FAIL TIP NJOBS_FAIL; AHEAD=0; export AHEAD
+reset() { rm -rf "$SD" "$GATE_LOG" "$POST_LOG" "$RERUN_LOG" "$T/locks" "$HOME/.claude/handoff/drain.stop" "$T"/status-*.json "$T"/runs-*.json "$T/fixes-list.txt" "$T/fixes-branches.txt" "$T/pr-order.txt" "$T/queued.json" "$T/open-pairs.txt" "$T"/rs-* "$T"/mg-runs.json "$T"/mgjob-*.txt "$T"/tree-*.txt "$T"/njobs-*.json; : > "$GATE_LOG"; mkdir -p "$SD"; GATE_RC=0; unset GH_FAIL LIST60_FAIL MAIN_FAIL GHOST_IDS FLAKY_IDS REFUSE_RERUN STATUS_FAIL MG_FAIL TIP_FAIL TREE_FAIL TIP NJOBS_FAIL; AHEAD=0; export AHEAD
   main_runs "[$(mr 900 m000000aa completed success)]"; }
 on() { touch "$SD/r.enabled"; }
 # money fixtures (Ruling MONEY-SHA-1): the controller's commit status on a head sha. money_ok SHA [state] [created_at]
@@ -450,4 +451,8 @@ reset; on; prs "$(pr 1 a1 green)"; run "1 2 3" >/dev/null 2>&1; rc=$?; [ "$rc" =
 reset; on; prs "$(pr 1 a1 green)"; run "" >/dev/null 2>&1; rc=$?; [ "$rc" = 2 ] && ok "an empty PR argument (zero PRs parsed): exit 2" || no "empty PR list exited $rc"
 reset; on; prs "$(pr 1 a1 green)"; run 99 >/dev/null 2>&1; rc=$?; [ "$rc" = 4 ] && ok "explicit list with none open: exit 4, not a quiet 0" || no "none-open list exited $rc"
 reset; on; run abc >/dev/null 2>&1; [ $? = 2 ] && ok "non-numeric PR argument exits 2" || no "non-numeric PR accepted"
+# a GitHub 504 on the --limit 60 PR list (ebda-store, 2026-12-01) is retried with smaller pages, said out loud, and the PRs are still gated
+reset; on; prs "$(pr 1 a1 green)"; out="$(LIST60_FAIL=1 run 2>&1)"
+{ grep -q 'PR list read with --limit 30 after 2 failed attempt' <<<"$out" && grep -q 'PR #1 a1 ready' <<<"$out" && [ "$(calls)" = 1 ]; } && ok "504 on --limit 60: retried with backoff then --limit 30, logged, the green PR is gated" || no "504 not survived ($out)"
+reset; on; prs "$(pr 1 a1 green)"; out="$(GH_FAIL=1 run 2>&1)"; grep -q 'cannot read PRs' <<<"$out" && ok "every list attempt failing still skips the cycle (not nothing, not a stall)" || no "total list failure ($out)"
 echo "drain: $p passed, $f failed"; [ "$f" = 0 ]

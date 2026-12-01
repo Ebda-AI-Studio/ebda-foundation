@@ -81,16 +81,28 @@ alive "$DECOY" && pass "off never signals a pid that is not a drain.sh for that 
 FB bash "$OPS/fallback.sh" status > "$T/st2.out" 2>&1
 grep -q 'stop=yes' "$T/st2.out" && pass "status after off shows the stop file" || fail "status after off"
 
-# --- 5. lease: held by a controller -> released as that holder, re-read, then started; still held -> not started
+# --- 5. lease: a STALE holder (renewed > 20 min ago) is released as that holder, named in the reply, then started; a FRESH one is refused unless --force
+OLD=$(( $(date +%s) * 1000 - 60 * 60000 )); FRESH=$(( $(date +%s) * 1000 - 3 * 60000 ))
 rm -f "$T/state/drain/"*.stop; : > "$T/drain.args"
-echo '{"leases":[{"repo":"O/Store","holder":"ctl-14","expiresAt":9999999999999}]}' > "$T/leases.json"
+echo "{\"leases\":[{\"repo\":\"O/Store\",\"holder\":\"ctl-14\",\"claimedAt\":$OLD}]}" > "$T/leases.json"
 FB bash "$OPS/fallback.sh" on > "$T/on3.out" 2>&1; sleep 1
-{ grep -q 'ctl-14 release o/store' "$T/lease.calls" && grep -q 't-store: drain started' "$T/on3.out"; } && pass "controller lease released as its holder, re-read free, then drain started" || { fail "lease handover"; cat "$T/on3.out" "$T/lease.calls"; }
+{ grep -q 'ctl-14 release o/store' "$T/lease.calls" && grep -q 't-store: drain started' "$T/on3.out" && grep -q 'controller lease released (holder ctl-14): stop that session' "$T/on3.out"; } && pass "stale lease released as its holder, the reply names the holder and says stop that session" || { fail "lease handover"; cat "$T/on3.out" "$T/lease.calls"; }
+FB bash "$OPS/fallback.sh" off >/dev/null 2>&1
+rm -f "$T/state/drain/"*.stop; : > "$T/drain.args"; : > "$T/lease.calls"
+echo "{\"leases\":[{\"repo\":\"o/store\",\"holder\":\"ctl-14\",\"claimedAt\":$FRESH}]}" > "$T/leases.json"
+FB bash "$OPS/fallback.sh" on > "$T/on4.out" 2>&1; sleep 1
+{ grep -q 'live controller lease held by ctl-14 (renewed 3 min ago): not taken over' "$T/on4.out" && ! grep -q 'biz/store' "$T/drain.args" && [ ! -s "$T/lease.calls" ]; } && pass "a lease renewed 3 min ago is NOT taken over (no release call, no drain)" || { fail "fresh lease"; cat "$T/on4.out"; }
+echo '{"leases":[{"repo":"o/store","holder":"ctl-14"}]}' > "$T/leases.json"
+FB bash "$OPS/fallback.sh" on > "$T/on4b.out" 2>&1
+grep -q 'renewal time unknown' "$T/on4b.out" && pass "a lease with no reported claim time counts as fresh (fail closed)" || fail "unknown claim time"
+echo "{\"leases\":[{\"repo\":\"o/store\",\"holder\":\"ctl-14\",\"claimedAt\":$FRESH}]}" > "$T/leases.json"
+FB bash "$OPS/fallback.sh" on --force > "$T/on4c.out" 2>&1; sleep 1
+{ grep -q 'ctl-14 release' "$T/lease.calls" && grep -q 'controller lease released (holder ctl-14): stop that session' "$T/on4c.out" && grep -q 't-store: drain started' "$T/on4c.out"; } && pass "--force takes over a fresh lease and names the holder" || { fail "force"; cat "$T/on4c.out"; }
 FB bash "$OPS/fallback.sh" off >/dev/null 2>&1
 rm -f "$T/state/drain/"*.stop; : > "$T/drain.args"; touch "$T/lease.sticky"
-echo '{"leases":[{"repo":"o/store","holder":"ctl-14"}]}' > "$T/leases.json"
-FB bash "$OPS/fallback.sh" on > "$T/on4.out" 2>&1; sleep 1
-{ grep -q 't-store: lease still held (ctl-14): not started' "$T/on4.out" && ! grep -q 'biz/store' "$T/drain.args"; } && pass "a lease that cannot be released blocks that repo (fail closed)" || { fail "sticky lease"; cat "$T/on4.out"; }
+echo "{\"leases\":[{\"repo\":\"o/store\",\"holder\":\"ctl-14\",\"claimedAt\":$OLD}]}" > "$T/leases.json"
+FB bash "$OPS/fallback.sh" on > "$T/on4d.out" 2>&1; sleep 1
+{ grep -q 't-store: lease still held (ctl-14' "$T/on4d.out" && ! grep -q 'biz/store' "$T/drain.args"; } && pass "a lease that cannot be released blocks that repo (fail closed)" || { fail "sticky lease"; cat "$T/on4d.out"; }
 echo 'not json' > "$T/leases.json"
 FB bash "$OPS/fallback.sh" on > "$T/on5.out" 2>&1
 grep -q 'lease state unreadable' "$T/on5.out" && pass "an unreadable lease list refuses (unknown is not free)" || fail "unknown lease"
@@ -124,12 +136,12 @@ NOW=1800000000000
 python3 -I -c '
 import json,sys
 now=int(sys.argv[1])
-rows=[("i1","/fallback on",1,False),("i2","/fallback on; rm -rf ~",1,False),("i3","hello controller",1,False),("i4","/fallback status",1,False),("i5","/fallback off",60,False),("i6","/fallback on --hands off",1,False),("i7","/fallback status",1,True),("i8","/fallback off --hands",1,False)]
+rows=[("i1","/fallback on",1,False),("i2","/fallback on; rm -rf ~",1,False),("i3","hello controller",1,False),("i4","/fallback status",1,False),("i5","/fallback off",60,False),("i6","/fallback on --hands off",1,False),("i7","/fallback status",1,True),("i8","/fallback off --hands",1,False),("i9","/fallback on --force --force",1,False)]
 print(json.dumps({"items":[{"id":i,"text":t,"at":now-m*60000,**({"file":{"kind":"photo"}} if f else {})} for i,t,m,f in rows]}))' "$NOW" > "$T/inbox.json"
 : > "$T/sent"; : > "$T/acks"; : > "$T/drain.args"
 FB env FALLBACK_NOW_MS=$NOW bash "$OPS/fallback.sh" poll > "$T/poll.out" 2>&1; sleep 1
 [ "$(grep -c -- '--name' "$T/drain.args")" = 2 ] && pass "poll: '/fallback on' acted on (loops started)" || { fail "poll on"; cat "$T/poll.out" "$T/drain.args"; }
-{ grep -q 'i2' "$T/acks" && grep -q 'i6' "$T/acks" && grep -q 'i8' "$T/acks" && [ "$(grep -c 'not a valid command' "$T/sent")" = 4 ]; } && pass "poll: injected / malformed / attachment commands are ignored and answered, not executed (incl. 'on; rm -rf')" || { fail "poll invalid"; cat "$T/sent" "$T/acks"; }
+{ grep -q 'i2' "$T/acks" && grep -q 'i6' "$T/acks" && grep -q 'i8' "$T/acks" && [ "$(grep -c 'not a valid command' "$T/sent")" = 5 ] && grep -q 'i9' "$T/acks"; } && pass "poll: injected / malformed / attachment commands are ignored and answered, not executed (incl. 'on; rm -rf')" || { fail "poll invalid"; cat "$T/sent" "$T/acks"; }
 grep -q 'i3' "$T/acks" && fail "i3 acked" || pass "poll: a text that is not a /fallback command is left unread for the controller"
 { grep -q "'off' is 60 min old" "$T/sent" && [ -f "$T/state/drain/t-store.enabled" ]; } && pass "poll: a stale '/fallback off' is ignored (freshness limit)" || { fail "stale"; cat "$T/sent"; }
 grep -q 'fallback: on' "$T/sent" && pass "poll: status reply sent" || fail "status reply"
