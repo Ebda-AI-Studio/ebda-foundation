@@ -239,7 +239,7 @@ export async function main(argv = process.argv.slice(2), env = process.env, out 
   });
   log(`run ${batch.runId} (${batch.kind}): ${batch.jobs.length} job(s), per-job cap ${batch.perJobCapMin} min, usage threshold ${thresholdPct}% (brain ${batch.usageThresholdPct ?? 'n/a'}%)`);
   // OS-FALLBACK-2: the API-key Mac has no dollar cap; the waste guards (lib/waste-guard.mjs) are on exactly then
-  const waste = mode === 'mac-api' && !args.dryRun ? new WasteGuard({ dir: env.HANDS_WASTE_DIR || join(env.OS_STATE_DIR || join(homedir(), '.whisky-os-state'), 'fallback', 'hands-waste') }) : undefined;
+  const waste = mode === 'mac-api' && !args.dryRun ? new WasteGuard({ dir: env.HANDS_WASTE_DIR || join(env.OS_STATE_DIR || join(homedir(), '.whisky-os-state'), 'fallback', 'hands-waste'), approvalLogins: String(env.HANDS_APPROVAL_LOGINS ?? env.MERGE_GATE_APPROVAL_LOGINS ?? env.OS_PERSONAL_OWNER ?? '').split(',').map((x) => x.trim()).filter(Boolean) }) : undefined;
   const results = await runBatch(batch, { brain, cfg, exec, usage, log, keepWorkdir: false, env: childEnv, creds, meter, waste });
   for (const p of [proxy, testsProxy, mirror, forwarder]) {
     if (!p) continue;

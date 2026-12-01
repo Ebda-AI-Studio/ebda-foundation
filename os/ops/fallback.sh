@@ -104,7 +104,11 @@ free_repo() {
   st="$(lease_holder "$repo")"
   case "$st" in
     free) return 0 ;;
-    unknown) echo "lease state unreadable (brain/token): not started"; return 1 ;;
+    unknown)
+      # a lease that cannot be read (brain unreachable, token missing/wrong) is not proof that nobody holds it: refused, and said how to go on anyway.
+      # `--force` is Ahmad's explicit word that no controller session is running, so then the repo is taken without the read.
+      if [ "$force" = 1 ]; then echo "$repo: lease state unreadable (brain/token); taken over because you sent --force: make sure no controller session is driving this repo" >> "$FREED"; return 0; fi
+      echo "lease state unreadable (brain/token): not started; send '/fallback on --force' to take it over anyway"; return 1 ;;
     held\ *) rest="${st#held }"; holder="${rest% *}"; claimed="${rest##* }"
       if [ "$force" != 1 ]; then
         age=-1; case "$claimed" in ''|*[!0-9]*) ;; *) age=$(( ($(date +%s) * 1000 - claimed) / 60000 )) ;; esac
@@ -142,7 +146,16 @@ cmd_on() {
   local hands=0 force=0 started=0 refused=0 out="" a
   for a in "$@"; do case "$a" in --hands) hands=1 ;; --force) force=1 ;; esac; done
   FREED="$(mktemp)"; : > "$FREED"
-  [ -f "$REPOS_FILE" ] || { echo "fallback: repo list $REPOS_FILE missing"; return 1; }
+  [ -f "$REPOS_FILE" ] || { echo "fallback: repo list $REPOS_FILE missing (re-run os/install.sh, it installs fallback.repos.json)"; return 1; }
+  # A global stop file makes EVERY drain idle without a word (a Nov-21 drain.stop did exactly that in the 2026-12-01 rehearsal). Refuse loudly instead;
+  # `--force` parks it (renamed, never deleted) because Ahmad asked for the drain to run.
+  if [ -f "$GLOBAL_STOP" ]; then
+    if [ "$force" = 1 ]; then
+      local parked="$GLOBAL_STOP.parked-$(date -u +%Y%m%dT%H%M%SZ)"; mv "$GLOBAL_STOP" "$parked" 2>/dev/null && out+="global stop file parked as $parked because you sent --force (rename it back to stop all drains)"$'\n'
+    else
+      printf 'fallback on: refused, 0 started. The global stop file %s is present, so every drain would idle without merging anything. Remove it, or send /fallback on --force to park it and start.\n' "$GLOBAL_STOP"; return 1
+    fi
+  fi
   while IFS=$'\t' read -r name repo dir gate req; do
     [ -n "$name" ] || continue
     if [ ! -d "$dir" ]; then out+="$name: refused, checkout $dir missing"$'\n'; refused=$((refused+1)); continue; fi
@@ -226,12 +239,20 @@ parse_cmd() {
   python3 -I -c '
 import re,sys
 t=sys.argv[1].strip()
+# iPhone Smart Punctuation turns "--" into an em dash (and sometimes an en dash): read any dash-like character as the "--" of a flag
+t=re.sub(r"[‐-―−]","--",t)
 m=re.fullmatch(r"/fallback(?:@[A-Za-z0-9_]+)?\s+(on|off|status)((?:\s+--(?:hands|force))*)",t,re.I)
 if m:
     fl=m.group(2).split()
     if (not fl or m.group(1).lower()=="on") and len(set(fl))==len(fl): print(" ".join([m.group(1).lower()]+sorted(x.lower() for x in fl)))' "$1"
 }
-reply() { "$SEND_CMD" text "$1" </dev/null >/dev/null 2>&1 || echo "fallback: reply failed (brain-send)" >&2; }
+# The installer records where this copy came from (~/.claude/scripts/.fallback-src). When that file has since changed, this copy is stale: say so in the reply.
+stale_note() {
+  local src; src="$(head -1 "$HERE/.fallback-src" 2>/dev/null)"
+  [ -n "$src" ] && [ -f "$src" ] && ! cmp -s "$src" "${BASH_SOURCE[0]}" && printf '\nNOTE: this installed fallback.sh differs from %s (it is stale): re-run os/install.sh.' "$src"
+  return 0
+}
+reply() { "$SEND_CMD" text "$1$(stale_note)" </dev/null >/dev/null 2>&1 || echo "fallback: reply failed (brain-send)" >&2; }
 
 cmd_poll() {
   type single_instance >/dev/null 2>&1 && single_instance fallback-poll

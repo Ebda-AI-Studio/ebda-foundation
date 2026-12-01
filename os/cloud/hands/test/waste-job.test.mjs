@@ -10,7 +10,7 @@ const H1 = 'c'.repeat(40);
 const dirs = [];
 const tmp = async () => { const d = await mkdtemp(join(tmpdir(), 'wj-')); dirs.push(d); return d; };
 afterEach(async () => { while (dirs.length) await rm(dirs.pop(), { recursive: true, force: true }); });
-const pr = (x = {}) => ({ number: 9, headRefOid: H1, isDraft: false, reviewDecision: 'APPROVED', labels: [], isInMergeQueue: false, statusCheckRollup: [{ name: 'unit', conclusion: 'FAILURE' }], ...x });
+const pr = (x = {}) => ({ number: 9, headRefOid: H1, isDraft: false, comments: [{ author: { login: 'owner' }, body: `APPROVE @${H1}` }], labels: [], isInMergeQueue: false, statusCheckRollup: [{ name: 'unit', conclusion: 'FAILURE' }], ...x });
 const stuck = (id = 'job_ws1') => ({ id, mergePolicy: 'pr-and-question', finding: { source: 'w', kind: 'pr-stuck', key: 'k', title: 't', repo: 'o/r', detail: { head: 'feat/x', state: 'failed-checks' } } });
 const NO_LEASES = { leases: async () => ({ leases: [] }) };
 
@@ -29,41 +29,41 @@ async function run(prData, { waste, job = stuck(), repo = {} } = {}) {
 
 describe('runJob with the waste guard', () => {
   it('an approved PR passes the gate and the job proceeds (to the clone)', async () => {
-    const { out, cloned } = await run(pr(), { waste: new WasteGuard({ dir: await tmp() }) });
+    const { out, cloned } = await run(pr(), { waste: new WasteGuard({ approvalLogins: ['owner'], dir: await tmp() }) });
     expect(cloned).toBe(true);
     expect(out.note).toMatch(/clone failed/);
   });
   it('an unapproved PR: could_not_fix, nothing cloned, nothing asked of the model', async () => {
-    const { out, cloned, calls } = await run(pr({ reviewDecision: 'REVIEW_REQUIRED' }), { waste: new WasteGuard({ dir: await tmp() }) });
+    const { out, cloned, calls } = await run(pr({ comments: [] }), { waste: new WasteGuard({ approvalLogins: ['owner'], dir: await tmp() }) });
     expect(out.status).toBe('could_not_fix');
-    expect(out.note).toMatch(/waste-guard: .*not approved/);
+    expect(out.note).toMatch(/waste-guard: .*no approval at its current head/);
     expect(cloned).toBe(false);
     expect(calls.some((c) => c[0] === 'claude')).toBe(false);
     expect(out.note).not.toMatch(/^question:/); // never a Telegram question for a guard refusal
   });
   it('a PR in the merge queue goes back to the queue untouched (skipped_usage)', async () => {
-    const { out, cloned } = await run(pr({ isInMergeQueue: true }), { waste: new WasteGuard({ dir: await tmp() }) });
+    const { out, cloned } = await run(pr({ isInMergeQueue: true }), { waste: new WasteGuard({ approvalLogins: ['owner'], dir: await tmp() }) });
     expect(out.status).toBe('skipped_usage');
     expect(cloned).toBe(false);
   });
   it('the repo requireLabels config is honoured', async () => {
-    const w = new WasteGuard({ dir: await tmp() });
+    const w = new WasteGuard({ approvalLogins: ['owner'], dir: await tmp() });
     expect((await run(pr(), { waste: w, repo: { requireLabels: ['fix-ok'] } })).out.note).toMatch(/lacks required label/);
     expect((await run(pr({ labels: [{ name: 'fix-ok' }] }), { waste: w, repo: { requireLabels: ['fix-ok'] } })).cloned).toBe(true);
   });
   it('an unreadable PR lookup refuses (fail closed)', async () => {
-    const { out, cloned } = await run(null, { waste: new WasteGuard({ dir: await tmp() }) });
+    const { out, cloned } = await run(null, { waste: new WasteGuard({ approvalLogins: ['owner'], dir: await tmp() }) });
     expect(out.status).toBe('could_not_fix');
     expect(cloned).toBe(false);
   });
   it('every run that passed the gate counts as an attempt: the third on the same head is refused', async () => {
     const dir = await tmp();
     const seen = [];
-    for (let i = 0; i < 3; i++) seen.push((await run(pr({ statusCheckRollup: [] }), { waste: new WasteGuard({ dir }) })).cloned);
+    for (let i = 0; i < 3; i++) seen.push((await run(pr({ statusCheckRollup: [] }), { waste: new WasteGuard({ approvalLogins: ['owner'], dir }) })).cloned);
     expect(seen).toEqual([true, true, false]);
   });
   it('no waste guard (login mode, container): the gate is not consulted and no gh pr view is made', async () => {
-    const { calls, cloned } = await run(pr({ reviewDecision: 'REVIEW_REQUIRED' }), {});
+    const { calls, cloned } = await run(pr({ comments: [] }), {});
     expect(cloned).toBe(true);
     expect(calls.some((c) => c[0] === 'gh' && c[2] === 'view')).toBe(false);
   });

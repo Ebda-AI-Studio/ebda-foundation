@@ -105,14 +105,18 @@ FB bash "$OPS/fallback.sh" on > "$T/on4d.out" 2>&1; sleep 1
 { grep -q 't-store: lease still held (ctl-14' "$T/on4d.out" && ! grep -q 'biz/store' "$T/drain.args"; } && pass "a lease that cannot be released blocks that repo (fail closed)" || { fail "sticky lease"; cat "$T/on4d.out"; }
 echo 'not json' > "$T/leases.json"
 FB bash "$OPS/fallback.sh" on > "$T/on5.out" 2>&1
-grep -q 'lease state unreadable' "$T/on5.out" && pass "an unreadable lease list refuses (unknown is not free)" || fail "unknown lease"
+{ grep -q 'lease state unreadable' "$T/on5.out" && grep -q "send '/fallback on --force'" "$T/on5.out" && ! grep -q 'drain started' "$T/on5.out"; } && pass "an unreadable lease list refuses (unknown is not free) and says how to go on" || { fail "unknown lease"; cat "$T/on5.out"; }
+FB bash "$OPS/fallback.sh" on --force > "$T/on5f.out" 2>&1; sleep 1
+{ grep -q 't-store: drain started' "$T/on5f.out" && grep -q 'o/store: lease state unreadable (brain/token); taken over because you sent --force' "$T/on5f.out"; } && pass "--force with an unreadable lease list takes the repo over and says so" || { fail "force on unreadable lease"; cat "$T/on5f.out"; }
 FB bash "$OPS/fallback.sh" off >/dev/null 2>&1; rm -f "$T/lease.sticky"; echo '{"leases":[]}' > "$T/leases.json"
 
-# --- 6. global stop file is reported, never removed
-touch "$T/home/.claude/handoff/drain.stop"
-FB bash "$OPS/fallback.sh" on > "$T/on6.out" 2>&1; sleep 1
-{ grep -q 'global stop file' "$T/on6.out" && [ -f "$T/home/.claude/handoff/drain.stop" ]; } && pass "the global drain.stop is reported and left alone" || fail "global stop"
-FB bash "$OPS/fallback.sh" off >/dev/null 2>&1; rm -f "$T/home/.claude/handoff/drain.stop"
+# --- 6. a global stop file would make every drain idle silently: refused loudly; --force parks it (renamed, never deleted)
+touch "$T/home/.claude/handoff/drain.stop"; : > "$T/drain.args"
+FB bash "$OPS/fallback.sh" on > "$T/on6.out" 2>&1; rc6=$?; sleep 1
+{ [ "$rc6" != 0 ] && grep -q 'refused, 0 started' "$T/on6.out" && grep -q 'send /fallback on --force' "$T/on6.out" && [ -f "$T/home/.claude/handoff/drain.stop" ] && [ ! -s "$T/drain.args" ]; } && pass "a global drain.stop makes 'on' refuse loudly (nothing started, file left, says how to go on)" || { fail "global stop refusal"; cat "$T/on6.out"; }
+FB bash "$OPS/fallback.sh" on --force > "$T/on6f.out" 2>&1; sleep 1
+{ [ ! -f "$T/home/.claude/handoff/drain.stop" ] && compgen -G "$T/home/.claude/handoff/drain.stop.parked-*" >/dev/null && grep -q 'global stop file parked as' "$T/on6f.out" && grep -q 't-store: drain started' "$T/on6f.out"; } && pass "--force parks the global drain.stop (renamed, not deleted) and starts" || { fail "global stop force"; cat "$T/on6f.out"; }
+FB bash "$OPS/fallback.sh" off >/dev/null 2>&1; rm -f "$T/home/.claude/handoff/"drain.stop*
 
 # --- 7. hands arming: needs only the Keychain item; NO dollar cap and no Console limit marker is required (OS-FALLBACK-2)
 : > "$T/svc.env"
@@ -177,6 +181,31 @@ grep -q 'i3' "$T/acks" && fail "i3 acked" || pass "poll: a text that is not a /f
 { grep -q "'off' is 60 min old" "$T/sent" && [ -f "$T/state/drain/t-store.enabled" ]; } && pass "poll: a stale '/fallback off' is ignored (freshness limit)" || { fail "stale"; cat "$T/sent"; }
 grep -q 'fallback: on' "$T/sent" && pass "poll: status reply sent" || fail "status reply"
 FB bash "$OPS/fallback.sh" off >/dev/null 2>&1
+
+# --- 9. iPhone Smart Punctuation: an em dash, an en dash or a minus sign where "--" was typed must still parse (2026-12-01: "/fallback on —hands —force" was rejected)
+python3 -I -c '
+import json,sys
+now=int(sys.argv[1])
+rows=[("d1","/fallback on —hands —force"),("d2","/fallback on –hands"),("d3","/fallback on −force"),("d4","/fallback on --hands --force"),("d5","/fallback on —hands —hands"),("d6","/fallback on ——hands")]
+print(json.dumps({"items":[{"id":i,"text":t,"at":now-60000} for i,t in rows]}))' "$NOW" > "$T/inbox.json"
+: > "$T/sent"; : > "$T/acks"
+FB env FALLBACK_NOW_MS=$NOW FALLBACK_KEYCHAIN_CHECK_CMD=true bash "$OPS/fallback.sh" poll > "$T/dash.out" 2>&1
+for id in d1 d2 d3 d4; do grep -q "$id" "$T/acks" && pass "poll: $id acked" || fail "poll: $id not acked"; done
+{ [ "$(grep -c 'not a valid command' "$T/sent")" = 2 ]; } && pass "poll: only the duplicate-flag and double-dash forms are refused; em dash, en dash, minus sign and plain -- all parse" || { fail "dash grammar"; cat "$T/sent"; }
+FB bash "$OPS/fallback.sh" off >/dev/null 2>&1
+
+# --- 10. a stale installed copy says so in the Telegram reply (the installer records where the copy came from in .fallback-src)
+cp -R "$OPS" "$T/opscopy"; rm -rf "$T/opscopy/tests"; cp "$OPS/fallback.sh" "$T/newsrc.sh"; echo '# a newer fallback.sh' >> "$T/newsrc.sh"
+printf '%s\n' "$T/newsrc.sh" > "$T/opscopy/.fallback-src"
+python3 -I -c '
+import json,sys
+print(json.dumps({"items":[{"id":"s1","text":"/fallback status","at":int(sys.argv[1])-60000}]}))' "$NOW" > "$T/inbox.json"
+: > "$T/sent"
+FB env FALLBACK_NOW_MS=$NOW bash "$T/opscopy/fallback.sh" poll > /dev/null 2>&1
+grep -q 'installed fallback.sh differs from .*stale.*re-run os/install.sh' "$T/sent" && pass "a stale installed copy says so in its reply" || { fail "stale note"; cat "$T/sent"; }
+cp "$OPS/fallback.sh" "$T/newsrc.sh"; : > "$T/sent"
+FB env FALLBACK_NOW_MS=$NOW bash "$T/opscopy/fallback.sh" poll > /dev/null 2>&1
+grep -q 'stale' "$T/sent" && fail "an identical copy was called stale" || pass "an identical installed copy says nothing"
 
 echo "fallback: $_pass passed, $_fail failed"
 [ "$_fail" = 0 ]
