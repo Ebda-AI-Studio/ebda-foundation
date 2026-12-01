@@ -72,6 +72,11 @@ done < <(cd "$OSD/ops" && find . -type f \
   ! -name 'install.sh' ! -name 'tests-pending.list' ! -name '.DS_Store' | sed 's|^\./||' | sort)
 copy_if_changed "$OSD/config/os.env" "$HOME/.claude/os.env"
 copy_if_changed "$OSD/config/prod-watch.json" "$HOME/.claude/prod-watch.json"   # probe list for outside-watch.sh (F-OBS-1)
+copy_if_changed "$OSD/config/prod-watch.json" "$HOME/.claude/config/prod-watch.json"   # loop-status.sh and loop-watchdog.sh read "$HERE/../config/prod-watch.json" (same class as fallback.repos.json)
+# fallback.sh reads its repo list from $HERE/../config (= ~/.claude/config): the installer never copied it, so `/fallback on` answered "repo list missing" (2026-12-01 rehearsal)
+copy_if_changed "$OSD/config/fallback.repos.json" "$HOME/.claude/config/fallback.repos.json"
+# where the installed fallback.sh was installed FROM: it compares itself with that file and says "installed copy is stale" in its Telegram replies when they differ
+if [ "$DRY" = 0 ] && [ "$(cat "$DEST/.fallback-src" 2>/dev/null)" != "$OSD/ops/fallback.sh" ]; then mkdir -p "$DEST"; printf '%s\n' "$OSD/ops/fallback.sh" > "$DEST/.fallback-src"; fi
 for f in "$OSD"/schemas/*.json; do [ -f "$f" ] && copy_if_changed "$f" "$HOME/.claude/schemas/$(basename "$f")"; done
 for f in "$OSD/vendor/landlock-run/main.c" "$OSD/vendor/landlock-run/LICENSE"; do
   [ -f "$f" ] && copy_if_changed "$f" "$HOME/.claude/vendor/landlock-run/$(basename "$f")"
