@@ -172,6 +172,12 @@ describe('F-06 / F-06b: the container env and the per-run credentials', () => {
     expect(Object.keys(e)).not.toContain('HANDS_EGRESS_ALLOW'); // F-03: the brain host is not on Claude's allowlist
     expect(Object.keys(e)).not.toContain('HANDS_ANTHROPIC_API_KEY');
   });
+  it('OS-FALLBACK-2: api mode carries NO weekly-usage threshold into the container; max mode (the only mode with a plan window) does', async () => {
+    const api = await buildContainerEnv({ ...base, HANDS_ANTHROPIC_API_KEY: 'sk-test', HANDS_API_SPEND_LIMIT_USD: '150' }, 'run_1', null);
+    expect(Object.keys(api)).not.toContain('HANDS_USAGE_THRESHOLD_PCT');
+    const max = await buildContainerEnv({ ...base, HANDS_CLAUDE_AUTH: 'max', CLAUDE_CODE_OAUTH_TOKEN: 'o' }, 'run_1', null);
+    expect(max.HANDS_USAGE_THRESHOLD_PCT).toBe('80');
+  });
   it('max mode: the OAuth token and no API key', async () => {
     const e = await buildContainerEnv({ ...base, HANDS_CLAUDE_AUTH: 'max', CLAUDE_CODE_OAUTH_TOKEN: 'o' }, 'run_1', null);
     expect(Object.keys(e)).toContain('CLAUDE_CODE_OAUTH_TOKEN');

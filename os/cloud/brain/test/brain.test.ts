@@ -47,6 +47,18 @@ describe('dedupe', () => {
     expect(s.jobs.queuedNightly).toBe(1);
     expect(s.findings.recent[0]).toMatchObject({ seen_count: 2 });
   });
+  it('OS-FALLBACK-2: a stuck PR sighted again by the next shepherd tick (same pr:<repo>#<n>:<state> key) is never queued twice', async () => {
+    const h = await harness();
+    const stuck = (detail: Record<string, unknown>) => finding({ kind: 'pr-stuck', key: 'pr:o/r#7:failed-checks', title: 'PR #7 failing checks', detail });
+    const a = await h.run((b) => b.ingestFinding(stuck({ sha: 'a' }), T0));
+    const b2 = await h.run((b) => b.ingestFinding(stuck({ sha: 'a' }), T0 + 15 * MIN));
+    const c = await h.run((b) => b.ingestFinding(stuck({ sha: 'a' }), T0 + 30 * MIN));
+    expect([a.deduped, b2.deduped, c.deduped]).toEqual([false, true, true]);
+    const s = await h.run((b) => b.state(T0 + 30 * MIN));
+    expect(s.findings.recent).toHaveLength(1);
+    expect(s.findings.recent[0]).toMatchObject({ seen_count: 3 });
+    expect(s.jobs.queuedNightly + s.jobs.queuedUrgent).toBe(1);
+  });
   it('a recurrence after the cool-down with new evidence reopens the same row instead of a second finding', async () => {
     const h = await harness();
     const f = finding({ key: 'recur' });
