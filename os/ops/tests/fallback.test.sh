@@ -114,17 +114,13 @@ FB bash "$OPS/fallback.sh" on > "$T/on6.out" 2>&1; sleep 1
 { grep -q 'global stop file' "$T/on6.out" && [ -f "$T/home/.claude/handoff/drain.stop" ]; } && pass "the global drain.stop is reported and left alone" || fail "global stop"
 FB bash "$OPS/fallback.sh" off >/dev/null 2>&1; rm -f "$T/home/.claude/handoff/drain.stop"
 
-# --- 7. hands arming: refuses without HANDS_API_SPEND_LIMIT_USD (the Console marker) / Keychain item; NO daily dollar cap is required (OS-FALLBACK-2)
-printf 'HANDS_DAILY_BUDGET_USD=5\n' > "$T/svc.env"
-FB env FALLBACK_KEYCHAIN_CHECK_CMD=true bash "$OPS/fallback.sh" on --hands > "$T/h1.out" 2>&1
-{ grep -q 'NOT armed, HANDS_API_SPEND_LIMIT_USD' "$T/h1.out" && [ ! -f "$T/state/fallback/hands.armed" ]; } && pass "hands: no Console limit marker -> not armed (a daily budget alone does not arm)" || { fail "hands limit marker"; cat "$T/h1.out"; }
-FB bash "$OPS/fallback.sh" off >/dev/null 2>&1
-printf 'HANDS_API_SPEND_LIMIT_USD=50\n' > "$T/svc.env"
+# --- 7. hands arming: needs only the Keychain item; NO dollar cap and no Console limit marker is required (OS-FALLBACK-2)
+: > "$T/svc.env"
 FB env FALLBACK_KEYCHAIN_CHECK_CMD=false bash "$OPS/fallback.sh" on --hands > "$T/h1c.out" 2>&1
-grep -q 'no Keychain item' "$T/h1c.out" && pass "hands: no Keychain item -> not armed" || fail "hands keychain"
+{ grep -q 'no Keychain item' "$T/h1c.out" && [ ! -f "$T/state/fallback/hands.armed" ]; } && pass "hands: no Keychain item -> not armed" || fail "hands keychain"
 FB bash "$OPS/fallback.sh" off >/dev/null 2>&1
 FB env FALLBACK_KEYCHAIN_CHECK_CMD=true bash "$OPS/fallback.sh" on --hands > "$T/h2.out" 2>&1
-{ [ -f "$T/state/fallback/hands.armed" ] && grep -q 'HANDS_HALT Worker var is NOT changed' "$T/h2.out" && grep -q 'NO dollar cap' "$T/h2.out"; } && pass "hands: armed with limit marker + key and NO daily budget, says there is no dollar cap and the brain halt is untouched" || { fail "hands arm"; cat "$T/h2.out"; }
+{ [ -f "$T/state/fallback/hands.armed" ] && grep -q 'HANDS_HALT Worker var is NOT changed' "$T/h2.out" && grep -q 'NO dollar cap' "$T/h2.out"; } && pass "hands: armed with the key alone (no daily budget, no limit marker), says there is no dollar cap and the brain halt is untouched" || { fail "hands arm"; cat "$T/h2.out"; }
 # status reports the spend ledger (per job and per day), never a cap
 mkdir -p "$T/state/fallback/hands-spend"; printf '1.2500\n0.7500\n' > "$T/state/fallback/hands-spend/$(date -u +%Y-%m-%d).usd"
 FB bash "$OPS/fallback.sh" status > "$T/hs.out" 2>&1
@@ -132,6 +128,22 @@ FB bash "$OPS/fallback.sh" status > "$T/hs.out" 2>&1
 rm -rf "$T/state/fallback/hands-spend"
 FB bash "$OPS/fallback.sh" off > "$T/h3.out" 2>&1
 { [ ! -f "$T/state/fallback/hands.armed" ] && grep -q 'hands: disarmed' "$T/h3.out"; } && pass "off disarms the hands" || fail "disarm"
+# lease read: the Mac bearer comes from the Keychain (service ebda-os-brain-HANDS_MAC_TOKEN) when the services env has none; curl and security are stubs
+# (security records ONLY its arguments and returns a fake token; curl records the header it was handed on stdin, never to a log of real values)
+cat > "$T/bin/security" <<EOF2
+#!/bin/sh
+printf '%s\n' "\$*" >> "$T/security2.args"
+echo fake-bearer-for-test
+EOF2
+cat > "$T/bin/curl" <<EOF2
+#!/bin/sh
+cat > "$T/curl.stdin"; printf '%s\n' "\$*" > "$T/curl.args"; echo '{"leases":[]}'
+EOF2
+chmod +x "$T/bin/security" "$T/bin/curl"; : > "$T/security2.args"; printf 'BRAIN_URL=https://brain.test\n' > "$T/svc.env"
+env HOME="$T/home" PATH="$T/bin:$PATH" EBDA_OS_LOCAL_ENV="$T/none.env" OS_SERVICES_ENV="$T/svc.env" OS_STATE_DIR="$T/state" OS_LOCK_DIR="$T/state/locks" OS_PROJECTS_DIR="$T/proj" \
+  FALLBACK_REPOS_FILE="$T/repos.json" FALLBACK_LAST_MERGE_CMD="$T/bin/lastmerge" FALLBACK_GLOBAL_STOP="$T/home/.claude/handoff/drain.stop" bash "$OPS/fallback.sh" status > "$T/ls.out" 2>&1
+{ grep -qx 'find-generic-password -s ebda-os-brain-HANDS_MAC_TOKEN -w' "$T/security2.args" && grep -q 'Bearer fake-bearer-for-test' "$T/curl.stdin" && grep -q 'brain.test/hands/leases' "$T/curl.args" && ! grep -q 'fake-bearer-for-test' "$T/ls.out" && grep -q 'lease: free' "$T/ls.out"; } && pass "status reads the lease with the Keychain bearer (right service, sent on stdin, never printed)" || { fail "keychain bearer for leases"; cat "$T/security2.args" "$T/curl.args" 2>/dev/null; }
+rm -f "$T/bin/security" "$T/bin/curl"
 # hands Keychain service name: HANDS_API_KEYCHAIN_SERVICE (per-machine local env) is honoured like mac-local.sh does; default otherwise.
 # `security` is a stub that records ONLY its arguments (the service name); no value is read, and the real Keychain is never touched.
 cat > "$T/bin/security" <<EOF2

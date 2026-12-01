@@ -10,7 +10,7 @@ import { runBatch } from '../lib/run.mjs';
 import { main } from '../run-batch.mjs';
 
 const KEY = 'sk-ant-SENTINEL-do-not-log-0123456789';
-const ok = { ANTHROPIC_API_KEY: KEY, HANDS_API_SPEND_LIMIT_USD: '50' };
+const ok = { ANTHROPIC_API_KEY: KEY };
 const dirs = [];
 const tmp = async () => { const d = await mkdtemp(join(tmpdir(), 'fb-ledger-')); dirs.push(d); return d; };
 afterEach(async () => { while (dirs.length) await rm(dirs.pop(), { recursive: true, force: true }); });
@@ -22,12 +22,11 @@ describe('mac-api tripwire', () => {
     expect(authModeOf({ HANDS_MAC_AUTH: 'api' }, true)).toBe('api'); // the container ignores it
     expect(expectedApiKeySource('mac-api')).toBe('ANTHROPIC_API_KEY');
   });
-  it('passes with key + console limit and NO daily dollar cap', () => {
+  it('passes with the key alone: no daily dollar cap and no Console limit marker', () => {
     expect(billableKeyTripwire(ok, 'mac-api')).toBeNull();
-    expect(billableKeyTripwire({ ...ok, HANDS_DAILY_BUDGET_USD: '0' }, 'mac-api')).toBeNull(); // a stale cap variable neither required nor read
+    expect(billableKeyTripwire({ ...ok, HANDS_DAILY_BUDGET_USD: '0', HANDS_API_SPEND_LIMIT_USD: '0' }, 'mac-api')).toBeNull(); // stale cap variables are neither required nor read
   });
-  it('keeps the console limit as its own requirement, and refuses a missing key, an OAuth token and foreign endpoints', () => {
-    expect(billableKeyTripwire({ ...ok, HANDS_API_SPEND_LIMIT_USD: undefined }, 'mac-api')).toMatch(/HANDS_API_SPEND_LIMIT_USD/);
+  it('refuses a missing key, an OAuth token and foreign endpoints', () => {
     expect(billableKeyTripwire({ ...ok, ANTHROPIC_API_KEY: undefined }, 'mac-api')).toMatch(/needs ANTHROPIC_API_KEY/);
     expect(billableKeyTripwire({ ...ok, CLAUDE_CODE_OAUTH_TOKEN: 'o' }, 'mac-api')).toMatch(/two credentials/);
     expect(billableKeyTripwire({ ...ok, ANTHROPIC_BASE_URL: 'https://evil.example' }, 'mac-api')).toMatch(/foreign|billable/);
@@ -39,12 +38,11 @@ describe('mac-api tripwire', () => {
 
 describe('main() non-dry-run in mac-api mode (the path a dry run skips)', () => {
   const base = { HANDS_MAC_AUTH: 'api', HANDS_MAC_TOKEN: 'm', BRAIN_URL: 'http://127.0.0.1:9', HANDS_GIT_NAME: 'n', HANDS_GIT_EMAIL: 'e', ...ok };
-  it('exits 4 without the Console limit marker and the key never appears in the output; with a valid configuration the key is still never logged', async () => {
+  it('with a valid configuration the key is never logged, and no limit marker is needed to start', async () => {
     const lines = [];
-    expect(await main(['--claim'], { ...base, HANDS_API_SPEND_LIMIT_USD: undefined }, (s) => lines.push(s))).toBe(4);
-    expect(lines.join('\n')).toMatch(/HANDS_API_SPEND_LIMIT_USD/);
     await main(['--claim'], { ...base, HANDS_CONFIG_JSON: '{"repos":{}}', HANDS_WORKDIR: await tmp(), HANDS_SPEND_LEDGER_DIR: await tmp() }, (s) => lines.push(s));
     expect(lines.join('\n')).not.toContain(KEY);
+    expect(lines.join('\n')).not.toMatch(/HANDS_API_SPEND_LIMIT_USD/);
   });
   it('does not refuse for a missing daily budget any more', async () => {
     const lines = [];

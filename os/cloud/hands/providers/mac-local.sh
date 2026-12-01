@@ -23,7 +23,13 @@ export OS_STATE_DIR OS_REPO_SLUG
 for k in ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY AWS_BEARER_TOKEN_BEDROCK; do
   [ -z "${!k:-}" ] || { echo "hands-mac-local: REFUSED: $k is set in the environment (the Mac uses its own login; remove it from OS_SERVICES_ENV); nothing claimed" >&2; exit 4; }
 done
-# F-06b: the Mac has its OWN bearer; the container's per-run token and the HMAC key never exist here
+# F-06b: the Mac has its OWN bearer; the container's per-run token and the HMAC key never exist here. It lives in the Keychain (the services env never
+# had it): read it from there when the services env does not set it, into this process only (never printed).
+if [ -z "${HANDS_MAC_TOKEN:-}" ]; then
+  # shellcheck source=/dev/null
+  . "$OS_DIR/ops/lib/keychain.sh"
+  HANDS_MAC_TOKEN="$(keychain_get "${HANDS_MAC_TOKEN_KEYCHAIN_SERVICE:-ebda-os-brain-HANDS_MAC_TOKEN}" 2>/dev/null | head -1)"; export HANDS_MAC_TOKEN
+fi
 for k in BRAIN_URL HANDS_MAC_TOKEN GH_TOKEN HANDS_GIT_NAME HANDS_GIT_EMAIL; do
   [ -n "${!k:-}" ] || { echo "hands-mac-local: $k unset (put it in OS_SERVICES_ENV); nothing claimed"; exit 0; }
 done
@@ -34,18 +40,15 @@ cleanup() { find "$HANDS_WORKDIR" -mindepth 1 -maxdepth 1 -type d -name 'job_*' 
 trap cleanup EXIT
 trap 'exit 143' TERM INT HUP
 # OS-FALLBACK-1 phase 2 (Ruling OS-FALLBACK-1): when Ahmad sent `/fallback on --hands` the switch left $OS_STATE_DIR/fallback/hands.armed. Only then does the
-# Mac run on an API key: HANDS_API_SPEND_LIMIT_USD (the Console hard limit marker) is REQUIRED; there is NO daily dollar cap (OS-FALLBACK-2: waste guards instead, spend is recorded and reported), the key is read from the
+# Mac run on an API key: there is NO dollar cap and no limit marker is required (OS-FALLBACK-2: waste guards instead, spend is recorded and reported), the key is read from the
 # Keychain (service ebda-anthropic-api-key) at this moment and goes into the node process env ONLY (inline prefix: not exported, never printed or logged).
 # Without the marker nothing changes: the Mac uses Ahmad's own login. HANDS_MAY_MERGE stays false (lib/policy.mjs); the brain's HANDS_HALT still gates every claim.
 if [ -f "${OS_STATE_DIR:-$HOME/.whisky-os-state}/fallback/hands.armed" ]; then
-  for k in HANDS_API_SPEND_LIMIT_USD; do
-    case "${!k:-}" in ''|*[!0-9.]*|.|*.*.*) echo "hands-mac-local: REFUSED: API-key fallback armed but $k is unset or not a number (set it in OS_SERVICES_ENV); nothing claimed" >&2; exit 4 ;; esac
-  done
   # shellcheck source=/dev/null
   . "$OS_DIR/ops/lib/keychain.sh"
   _key="$(keychain_get "${HANDS_API_KEYCHAIN_SERVICE:-ebda-anthropic-api-key}" 2>/dev/null)"
   [ -n "$_key" ] || { echo "hands-mac-local: REFUSED: API-key fallback armed but the Keychain has no ebda-anthropic-api-key; nothing claimed" >&2; exit 4; }
-  HANDS_MAC_AUTH=api ANTHROPIC_API_KEY="$_key" HANDS_API_SPEND_LIMIT_USD="$HANDS_API_SPEND_LIMIT_USD" \
+  HANDS_MAC_AUTH=api ANTHROPIC_API_KEY="$_key" \
     node "$HERE/run-batch.mjs" --claim --max "${HANDS_MAC_MAX_JOBS:-5}" --provider mac-local
   rc=$?; unset _key; exit "$rc"
 fi

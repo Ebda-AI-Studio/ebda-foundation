@@ -69,12 +69,19 @@ our_pid() { head -1 "$FB/$1.pid" 2>/dev/null; }
 lock_pid() { head -1 "$LOCKS/drain-$1/pid" 2>/dev/null; }
 
 # ---- controller leases ----
+# The Mac's brain bearer lives in the Keychain (service ebda-os-brain-HANDS_MAC_TOKEN, override HANDS_MAC_TOKEN_KEYCHAIN_SERVICE); the services env never had it
+# (2026-12-01: /hands/leases answered 401 to an empty bearer). Read only into a variable, passed to curl on stdin, never printed.
+mac_token_from_keychain() {
+  # shellcheck source=lib/keychain.sh
+  . "$HERE/lib/keychain.sh" 2>/dev/null || return 0
+  keychain_get "${HANDS_MAC_TOKEN_KEYCHAIN_SERVICE:-ebda-os-brain-HANDS_MAC_TOKEN}" 2>/dev/null | head -1
+}
 # lease_holder <owner/name> -> prints "free" | "held <holder>" | "unknown"
 lease_holder() {
   local repo="$1" out
   if [ -n "${FALLBACK_LEASES_CMD:-}" ]; then out="$($FALLBACK_LEASES_CMD 2>/dev/null)" || { echo unknown; return; }
   else
-    local url tok; url="$(svc_get BRAIN_URL)"; [ -n "$url" ] || url="$(svc_get OS_BRAIN_URL)"; tok="$(svc_get HANDS_MAC_TOKEN)"
+    local url tok; url="$(svc_get BRAIN_URL)"; [ -n "$url" ] || url="$(svc_get OS_BRAIN_URL)"; tok="$(svc_get HANDS_MAC_TOKEN)"; [ -n "$tok" ] || tok="$(mac_token_from_keychain)"
     { [ -n "$url" ] && [ -n "$tok" ]; } || { echo unknown; return; }
     out="$(printf 'header = "Authorization: Bearer %s"\n' "$tok" | curl -sS -m 15 -K - "${url%/}/hands/leases" 2>/dev/null)" || { echo unknown; return; }
   fi
@@ -115,10 +122,8 @@ free_repo() {
 
 # ---- hands (phase 2) ----
 arm_hands() {
-  local lim kc svc
+  local kc svc
   svc="${HANDS_API_KEYCHAIN_SERVICE:-$(svc_get HANDS_API_KEYCHAIN_SERVICE)}"; svc="${svc:-ebda-anthropic-api-key}"   # same service name as cloud/hands/providers/mac-local.sh (os_config_load sourced ~/.ebda-os.local.env)
-  lim="$(svc_get HANDS_API_SPEND_LIMIT_USD)"   # OS-FALLBACK-2: no daily dollar cap; only the Console hard-limit marker is required
-  if ! is_num "$lim"; then echo "hands: NOT armed, HANDS_API_SPEND_LIMIT_USD is unset (required: the Console hard limit)"; return; fi
   if [ -n "${FALLBACK_KEYCHAIN_CHECK_CMD:-}" ]; then $FALLBACK_KEYCHAIN_CHECK_CMD >/dev/null 2>&1; kc=$?; else security find-generic-password -s "$svc" >/dev/null 2>&1; kc=$?; fi
   if [ "$kc" != 0 ]; then echo "hands: NOT armed, no Keychain item $svc"; return; fi
   touch "$FB/hands.armed"
