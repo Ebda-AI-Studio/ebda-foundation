@@ -243,6 +243,7 @@ teardown_one() {
   # --- all gates passed: remove worktree + branch ---
   # NO --force fallback: git refuses to remove a tree that gained modified/untracked files since gate 2 (the file may
   # have been written in the seconds between the check and here). Keep it for manual review instead of losing it.
+  wt_clear_generated "$wt"   # only allowlisted untracked artifacts (lib/wt-safety.sh)
   if git -C "$parent" worktree remove "$wt" 2>/dev/null; then
     ok "   ✓ removed worktree"
   else

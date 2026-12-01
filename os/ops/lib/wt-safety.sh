@@ -25,9 +25,74 @@ command -v os_config_load >/dev/null 2>&1 || . "$(dirname "${BASH_SOURCE[0]}")/o
 [ -n "${OS_ORG:-}" ] || ! command -v os_config_load >/dev/null 2>&1 || os_config_load
 WT_JUNK_RE='(^|/)(node_modules|dist|build|out|coverage|\.next|\.open-next|\.turbo|\.wrangler|\.vite|\.cache|\.parcel-cache|__pycache__|\.pytest_cache|\.vercel|target|\.tmp|tmp|graphify-out|\.generated|\.husky/_)(/|$)|(^|/)\.DS_Store$|\.(log|tsbuildinfo|pyc)$|(^|/)\.env(\.[A-Za-z0-9_-]+)?$'
 
+# Untracked (`??`) paths that tooling regenerates in every builder worktree and that hold no work (2026-12-01: the
+# cleanup reported removed=0 / kept 112 because `.local/state/gh/device-id` and `apps/web/AGENTS.md` made every merged
+# worktree look dirty). ONE array of ANCHORED ERE patterns, matched against the whole repo-relative path from
+# `git status --porcelain=v1 -z` (never a substring: `src/.local/x.ts` and `apps/web/sub/AGENTS.md` stay real).
+# Only `??` entries are ever excused: a modified/staged/deleted TRACKED file is real dirt even when it is a
+# generated one (apps/admin/AGENTS.md is tracked and `next dev` rewrites it: that edit must still keep the worktree).
+#   apps/<app>/AGENTS.md: written by `next dev` (node_modules/next/dist/server/lib/generate-agent-files.js, marker
+#   BEGIN:nextjs-agent-rules). It is excused ONLY while it still carries that marker, so a hand-written one is kept.
+WT_GENERATED_UNTRACKED_RE=(
+  '^\.local/'
+  '^apps/[^/]+/AGENTS\.md$'
+  '^playwright-report/'
+  '^test-results/'
+  '^\.wrangler/'
+  '^\.next/'
+  '^\.turbo/'
+)
+WT_GENERATED_MARKER_RE='^apps/[^/]+/AGENTS\.md$'
+WT_GENERATED_MARKER='BEGIN:nextjs-agent-rules'
+
+# wt_generated_untracked <wt> <relpath>: 0 when the untracked path is an allowlisted generated artifact.
+wt_generated_untracked() {
+  local wt="$1" path="$2" re
+  for re in "${WT_GENERATED_UNTRACKED_RE[@]}"; do
+    if [[ "$path" =~ $re ]]; then
+      if [[ "$path" =~ $WT_GENERATED_MARKER_RE ]]; then
+        grep -qF "$WT_GENERATED_MARKER" "$wt/$path" 2>/dev/null || return 1
+      fi
+      return 0
+    fi
+  done
+  return 1
+}
+
+# wt_dirty_list <wt>: one line per real dirty entry ("XY path"), allowlisted generated untracked paths excluded.
+# -z + --untracked-files=all: no directory collapsing, so a real file beside generated ones is still listed.
+wt_dirty_list() {
+  local wt="$1" ent st path skip=0
+  while IFS= read -r -d '' ent; do
+    if [ "$skip" = 1 ]; then skip=0; continue; fi      # rename/copy source path (no status prefix)
+    st="${ent:0:2}"; path="${ent:3}"
+    case "$st" in R*|C*|?R|?C) skip=1;; esac
+    if [ "$st" = "??" ] && wt_generated_untracked "$wt" "$path"; then continue; fi
+    printf '%s %s\n' "$st" "$path"
+  done < <(git -C "$wt" status --porcelain=v1 -z --untracked-files=all 2>/dev/null)
+}
+
+# wt_clear_generated <wt>: delete ONLY the untracked allowlisted artifacts (never anything else) so `git worktree remove`
+# (run WITHOUT --force, on purpose) does not refuse over them. Call it only after wt_dirty_count said 0 and every other gate passed.
+wt_clear_generated() {
+  local wt="$1" ent st path skip=0 d
+  while IFS= read -r -d '' ent; do
+    if [ "$skip" = 1 ]; then skip=0; continue; fi
+    st="${ent:0:2}"; path="${ent:3}"
+    case "$st" in R*|C*|?R|?C) skip=1;; esac
+    [ "$st" = "??" ] || continue
+    case "/$path/" in */../*) continue;; esac
+    wt_generated_untracked "$wt" "$path" && rm -f -- "$wt/$path"
+  done < <(git -C "$wt" status --porcelain=v1 -z --untracked-files=all 2>/dev/null)
+  for d in .local playwright-report test-results .wrangler .next .turbo; do
+    [ -d "$wt/$d" ] && [ ! -L "$wt/$d" ] && find "$wt/$d" -depth -type d -empty -delete 2>/dev/null
+  done
+  return 0
+}
+
 wt_dirty_count() {
   local wt="$1" n i
-  n=$(git -C "$wt" status --porcelain --untracked-files=all 2>/dev/null | wc -l | tr -d ' ')
+  n=$(wt_dirty_list "$wt" | wc -l | tr -d ' ')
   i=$(git -C "$wt" status --porcelain --ignored=matching --untracked-files=all 2>/dev/null \
         | sed -n 's/^!! //p' | grep -Ev "$WT_JUNK_RE" | wc -l | tr -d ' ')
   echo $(( ${n:-0} + ${i:-0} ))
