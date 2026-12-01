@@ -115,14 +115,20 @@ free_repo() {
 
 # ---- hands (phase 2) ----
 arm_hands() {
-  local bud lim kc
-  bud="$(svc_get HANDS_DAILY_BUDGET_USD)"; lim="$(svc_get HANDS_API_SPEND_LIMIT_USD)"
-  if ! is_num "$bud"; then echo "hands: NOT armed, HANDS_DAILY_BUDGET_USD is unset or not a number above 0 (required: the daily dollar cap)"; return; fi
+  local lim kc svc
+  svc="${HANDS_API_KEYCHAIN_SERVICE:-$(svc_get HANDS_API_KEYCHAIN_SERVICE)}"; svc="${svc:-ebda-anthropic-api-key}"   # same service name as cloud/hands/providers/mac-local.sh (os_config_load sourced ~/.ebda-os.local.env)
+  lim="$(svc_get HANDS_API_SPEND_LIMIT_USD)"   # OS-FALLBACK-2: no daily dollar cap; only the Console hard-limit marker is required
   if ! is_num "$lim"; then echo "hands: NOT armed, HANDS_API_SPEND_LIMIT_USD is unset (required: the Console hard limit)"; return; fi
-  if [ -n "${FALLBACK_KEYCHAIN_CHECK_CMD:-}" ]; then $FALLBACK_KEYCHAIN_CHECK_CMD >/dev/null 2>&1; kc=$?; else security find-generic-password -s ebda-anthropic-api-key >/dev/null 2>&1; kc=$?; fi
-  if [ "$kc" != 0 ]; then echo "hands: NOT armed, no Keychain item ebda-anthropic-api-key"; return; fi
+  if [ -n "${FALLBACK_KEYCHAIN_CHECK_CMD:-}" ]; then $FALLBACK_KEYCHAIN_CHECK_CMD >/dev/null 2>&1; kc=$?; else security find-generic-password -s "$svc" >/dev/null 2>&1; kc=$?; fi
+  if [ "$kc" != 0 ]; then echo "hands: NOT armed, no Keychain item $svc"; return; fi
   touch "$FB/hands.armed"
-  echo "hands: armed (API key, daily cap \$$bud, PRs only, HANDS_MAY_MERGE=false). The brain's own HANDS_HALT Worker var is NOT changed by this switch: until a deploy clears it the brain hands out no jobs."
+  echo "hands: armed (API key, NO dollar cap, waste guards on: approved PRs only, max 2 attempts per head, stop on no progress, one job at a time, HANDS_MAY_MERGE=false). The brain's own HANDS_HALT Worker var is NOT changed by this switch: until a deploy clears it the brain hands out no jobs."
+}
+# the hands' spend ledger (one number per job, one file per UTC day, written by cloud/hands lib/usage-guard.mjs SpendLedgerGuard): reported, never a cap
+hands_spend_line() {
+  local f="${HANDS_SPEND_LEDGER_DIR:-$FB/hands-spend}/$(date -u +%Y-%m-%d).usd"
+  if [ ! -f "$f" ]; then echo "spend today (UTC): \$0.00 over 0 jobs"; return; fi
+  awk 'NF{n++; s+=$1; l=$1} END{printf "spend today (UTC): $%.2f over %d job(s), last job $%.2f", s, n, l}' "$f"
 }
 disarm_hands() { if [ -f "$FB/hands.armed" ]; then rm -f "$FB/hands.armed"; echo "hands: disarmed"; fi; }
 
@@ -205,7 +211,7 @@ cmd_status() {
     printf '%s: %s%s; enabled=%s stop=%s; lease: %s; last merge: %s; gate %s\n' "$name" "$state" "$hb" "$([ -f "$DSD/$name.enabled" ] && echo yes || echo no)" "$([ -f "$DSD/$name.stop" ] && echo yes || echo no)" "$lease" "${lm:-unknown}" "${gate#"$dir"/}"
   done < <(repo_rows)
   [ -f "$GLOBAL_STOP" ] && echo "global stop file present ($GLOBAL_STOP): all drains idle"
-  if [ -f "$FB/hands.armed" ]; then echo "hands: armed (API key, daily cap \$$(svc_get HANDS_DAILY_BUDGET_USD), PRs only); brain HANDS_HALT is a Worker var and not readable from here"
+  if [ -f "$FB/hands.armed" ]; then echo "hands: armed (API key, no dollar cap, waste guards on); $(hands_spend_line); brain HANDS_HALT is a Worker var and not readable from here"
   else echo "hands: not armed (Mac uses Ahmad's own login; brain HANDS_HALT stays as deployed)"; fi
 }
 

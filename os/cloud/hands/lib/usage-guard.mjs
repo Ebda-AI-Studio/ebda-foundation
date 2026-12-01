@@ -185,13 +185,13 @@ export class BudgetOnlyGuard {
 }
 
 /**
- * OS-FALLBACK-1 phase 2: the Mac runs on an API key (Keychain) after the Claude plan is spent. There is no weekly window, so the guard is a DAILY
- * dollar cap kept in a ledger (one file per UTC day under ledgerDir, one number per line). Fail closed: a cap that is not a number above 0, or a
- * ledger that cannot be read, refuses every job. record() charges a job's spend; a job with no usage reading is charged its whole per-job cap.
+ * OS-FALLBACK-2 (replaces the daily dollar cap of OS-FALLBACK-1, Ahmad's ruling): the Mac runs on an API key with NO dollar cap. This guard only
+ * RECORDS and REPORTS spend (one file per UTC day under ledgerDir, one number per line); it never refuses a job. Waste is stopped by
+ * waste-guard.mjs, the per-job time / spend ceiling and the one-job-at-a-time loop. record() charges a job's spend; a job with no usage reading
+ * is charged its whole per-job cap (unknown spend is never zero in the report).
  */
-export class DailyBudgetGuard {
-  constructor({ dailyUsd, ledgerDir, now = () => Date.now() }) {
-    this.dailyUsd = dailyUsd;
+export class SpendLedgerGuard {
+  constructor({ ledgerDir, now = () => Date.now() }) {
     this.ledgerDir = ledgerDir;
     this.now = now;
     this.thresholdPct = 100;
@@ -205,12 +205,8 @@ export class DailyBudgetGuard {
       return readFileSync(this.file(), 'utf8').split('\n').filter(Boolean).reduce((a, l) => a + (Number.isFinite(Number(l)) ? Number(l) : 0), 0);
     } catch (e) {
       if (e?.code === 'ENOENT') return 0;
-      return Number.NaN; // unreadable ledger = unknown spend
+      return Number.NaN; // unreadable ledger = unknown spend (reported as unknown, never as 0)
     }
-  }
-  remainingUsd() {
-    const s = this.spentUsd();
-    return Number.isFinite(s) && validBudget(this.dailyUsd) ? Math.max(0, this.dailyUsd - s) : 0;
   }
   record(costUsd) {
     const c = Number.isFinite(costUsd) && costUsd > 0 ? costUsd : 0;
@@ -219,13 +215,7 @@ export class DailyBudgetGuard {
   }
   observe() {}
   async check() {
-    if (!validBudget(this.dailyUsd)) return { allowed: false, reason: `invalid HANDS_DAILY_BUDGET_USD (${String(this.dailyUsd)}): refusing every job (fail closed)` };
     const s = this.spentUsd();
-    if (!Number.isFinite(s)) return { allowed: false, reason: 'daily spend ledger unreadable: refusing (unknown spend is never zero)' };
-    if (s >= this.dailyUsd) return { allowed: false, reason: `daily budget $${this.dailyUsd.toFixed(2)} spent ($${s.toFixed(2)})` };
-    return { allowed: true, reason: `api key: $${s.toFixed(2)} of $${this.dailyUsd.toFixed(2)} daily budget spent` };
+    return { allowed: true, reason: `api key, no dollar cap: ${Number.isFinite(s) ? `$${s.toFixed(2)} spent today` : 'spend today unknown (ledger unreadable)'}; waste guards apply` };
   }
-}
-function validBudget(v) {
-  return typeof v === 'number' && Number.isFinite(v) && v > 0;
 }

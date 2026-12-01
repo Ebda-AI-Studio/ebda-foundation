@@ -25,7 +25,8 @@ import { CLAUDE_ISOLATION } from './lib/job.mjs';
 import { exec as realExec } from './lib/exec.mjs';
 import { asSandbox, untrustedEnv } from './lib/git.mjs';
 import { runBatch } from './lib/run.mjs';
-import { BudgetOnlyGuard, DailyBudgetGuard, UsageGuard } from './lib/usage-guard.mjs';
+import { WasteGuard } from './lib/waste-guard.mjs';
+import { BudgetOnlyGuard, SpendLedgerGuard, UsageGuard } from './lib/usage-guard.mjs';
 import { priceTable } from './lib/prices.mjs';
 
 /** Credentials the hands hold in memory; no child process inherits them from the hands' env. */
@@ -229,7 +230,7 @@ export async function main(argv = process.argv.slice(2), env = process.env, out 
   const thresholdPct = parsed === undefined ? cfg.usageThresholdPct : parsed === null ? Number.NaN : parsed;
   if (Number.isNaN(thresholdPct)) log(`HANDS_USAGE_THRESHOLD_PCT=${JSON.stringify(env.HANDS_USAGE_THRESHOLD_PCT)} is not a number 1..100: refusing every job`);
   // OS-FALLBACK-1: on a Mac API key there is no weekly window either; the guard is the DAILY dollar cap (ledger on disk, UTC day).
-  const usage = mode === 'mac-api' && !args.dryRun ? new DailyBudgetGuard({ dailyUsd: Number(env.HANDS_DAILY_BUDGET_USD), ledgerDir: env.HANDS_SPEND_LEDGER_DIR || join(env.OS_STATE_DIR || join(homedir(), '.whisky-os-state'), 'fallback', 'hands-spend') }) : mode === 'api' && !args.dryRun ? new BudgetOnlyGuard() : new UsageGuard({
+  const usage = mode === 'mac-api' && !args.dryRun ? new SpendLedgerGuard({ ledgerDir: env.HANDS_SPEND_LEDGER_DIR || join(env.OS_STATE_DIR || join(homedir(), '.whisky-os-state'), 'fallback', 'hands-spend') }) : mode === 'api' && !args.dryRun ? new BudgetOnlyGuard() : new UsageGuard({
     thresholdPct,
     manualPath: cfg.usageState ? join(cfg.usageState, 'manual.json') : '',
     snapshotPath: cfg.usageSnapshot,
@@ -237,7 +238,9 @@ export async function main(argv = process.argv.slice(2), env = process.env, out 
     log,
   });
   log(`run ${batch.runId} (${batch.kind}): ${batch.jobs.length} job(s), per-job cap ${batch.perJobCapMin} min, usage threshold ${thresholdPct}% (brain ${batch.usageThresholdPct ?? 'n/a'}%)`);
-  const results = await runBatch(batch, { brain, cfg, exec, usage, log, keepWorkdir: false, env: childEnv, creds, meter });
+  // OS-FALLBACK-2: the API-key Mac has no dollar cap; the waste guards (lib/waste-guard.mjs) are on exactly then
+  const waste = mode === 'mac-api' && !args.dryRun ? new WasteGuard({ dir: env.HANDS_WASTE_DIR || join(env.OS_STATE_DIR || join(homedir(), '.whisky-os-state'), 'fallback', 'hands-waste') }) : undefined;
+  const results = await runBatch(batch, { brain, cfg, exec, usage, log, keepWorkdir: false, env: childEnv, creds, meter, waste });
   for (const p of [proxy, testsProxy, mirror, forwarder]) {
     if (!p) continue;
     if (p.denied.size) log(`egress denied during the run: ${[...p.denied].join(', ')}`);

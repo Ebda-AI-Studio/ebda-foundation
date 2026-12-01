@@ -114,22 +114,41 @@ FB bash "$OPS/fallback.sh" on > "$T/on6.out" 2>&1; sleep 1
 { grep -q 'global stop file' "$T/on6.out" && [ -f "$T/home/.claude/handoff/drain.stop" ]; } && pass "the global drain.stop is reported and left alone" || fail "global stop"
 FB bash "$OPS/fallback.sh" off >/dev/null 2>&1; rm -f "$T/home/.claude/handoff/drain.stop"
 
-# --- 7. hands arming: refuses without HANDS_DAILY_BUDGET_USD / HANDS_API_SPEND_LIMIT_USD / Keychain item
+# --- 7. hands arming: refuses without HANDS_API_SPEND_LIMIT_USD (the Console marker) / Keychain item; NO daily dollar cap is required (OS-FALLBACK-2)
+printf 'HANDS_DAILY_BUDGET_USD=5\n' > "$T/svc.env"
 FB env FALLBACK_KEYCHAIN_CHECK_CMD=true bash "$OPS/fallback.sh" on --hands > "$T/h1.out" 2>&1
-{ grep -q 'NOT armed, HANDS_DAILY_BUDGET_USD' "$T/h1.out" && [ ! -f "$T/state/fallback/hands.armed" ]; } && pass "hands: no daily budget -> not armed" || { fail "hands budget"; cat "$T/h1.out"; }
+{ grep -q 'NOT armed, HANDS_API_SPEND_LIMIT_USD' "$T/h1.out" && [ ! -f "$T/state/fallback/hands.armed" ]; } && pass "hands: no Console limit marker -> not armed (a daily budget alone does not arm)" || { fail "hands limit marker"; cat "$T/h1.out"; }
 FB bash "$OPS/fallback.sh" off >/dev/null 2>&1
-printf 'HANDS_DAILY_BUDGET_USD=0\nHANDS_API_SPEND_LIMIT_USD=50\n' > "$T/svc.env"
-FB env FALLBACK_KEYCHAIN_CHECK_CMD=true bash "$OPS/fallback.sh" on --hands > "$T/h1b.out" 2>&1
-grep -q 'NOT armed, HANDS_DAILY_BUDGET_USD' "$T/h1b.out" && pass "hands: budget 0 -> not armed" || fail "hands budget 0"
-FB bash "$OPS/fallback.sh" off >/dev/null 2>&1
-printf 'HANDS_DAILY_BUDGET_USD=5\nHANDS_API_SPEND_LIMIT_USD=50\n' > "$T/svc.env"
+printf 'HANDS_API_SPEND_LIMIT_USD=50\n' > "$T/svc.env"
 FB env FALLBACK_KEYCHAIN_CHECK_CMD=false bash "$OPS/fallback.sh" on --hands > "$T/h1c.out" 2>&1
 grep -q 'no Keychain item' "$T/h1c.out" && pass "hands: no Keychain item -> not armed" || fail "hands keychain"
 FB bash "$OPS/fallback.sh" off >/dev/null 2>&1
 FB env FALLBACK_KEYCHAIN_CHECK_CMD=true bash "$OPS/fallback.sh" on --hands > "$T/h2.out" 2>&1
-{ [ -f "$T/state/fallback/hands.armed" ] && grep -q 'HANDS_HALT Worker var is NOT changed' "$T/h2.out"; } && pass "hands: armed with budget + limit + key, and says the brain halt is untouched" || { fail "hands arm"; cat "$T/h2.out"; }
+{ [ -f "$T/state/fallback/hands.armed" ] && grep -q 'HANDS_HALT Worker var is NOT changed' "$T/h2.out" && grep -q 'NO dollar cap' "$T/h2.out"; } && pass "hands: armed with limit marker + key and NO daily budget, says there is no dollar cap and the brain halt is untouched" || { fail "hands arm"; cat "$T/h2.out"; }
+# status reports the spend ledger (per job and per day), never a cap
+mkdir -p "$T/state/fallback/hands-spend"; printf '1.2500\n0.7500\n' > "$T/state/fallback/hands-spend/$(date -u +%Y-%m-%d).usd"
+FB bash "$OPS/fallback.sh" status > "$T/hs.out" 2>&1
+{ grep -q 'spend today (UTC): \$2.00 over 2 job(s), last job \$0.75' "$T/hs.out" && ! grep -q 'daily cap' "$T/hs.out"; } && pass "status reports the hands spend per day and last job, and names no daily cap" || { fail "status spend"; grep hands "$T/hs.out"; }
+rm -rf "$T/state/fallback/hands-spend"
 FB bash "$OPS/fallback.sh" off > "$T/h3.out" 2>&1
 { [ ! -f "$T/state/fallback/hands.armed" ] && grep -q 'hands: disarmed' "$T/h3.out"; } && pass "off disarms the hands" || fail "disarm"
+# hands Keychain service name: HANDS_API_KEYCHAIN_SERVICE (per-machine local env) is honoured like mac-local.sh does; default otherwise.
+# `security` is a stub that records ONLY its arguments (the service name); no value is read, and the real Keychain is never touched.
+cat > "$T/bin/security" <<EOF2
+#!/bin/sh
+printf '%s\n' "\$*" >> "$T/security.args"
+exit 0
+EOF2
+chmod +x "$T/bin/security"; : > "$T/security.args"
+printf 'HANDS_API_KEYCHAIN_SERVICE=ebda-hands-anthropic-key\n' > "$T/override.env"
+FB env EBDA_OS_LOCAL_ENV="$T/override.env" bash "$OPS/fallback.sh" on --hands > "$T/h4.out" 2>&1
+{ grep -qx 'find-generic-password -s ebda-hands-anthropic-key' "$T/security.args" && [ -f "$T/state/fallback/hands.armed" ]; } && pass "hands: HANDS_API_KEYCHAIN_SERVICE override is the service looked up" || { fail "hands keychain override"; cat "$T/security.args"; }
+FB bash "$OPS/fallback.sh" off >/dev/null 2>&1; : > "$T/security.args"
+FB bash "$OPS/fallback.sh" on --hands > "$T/h5.out" 2>&1
+{ grep -qx 'find-generic-password -s ebda-anthropic-api-key' "$T/security.args"; } && pass "hands: default service is ebda-anthropic-api-key" || { fail "hands keychain default"; cat "$T/security.args"; }
+FB bash "$OPS/fallback.sh" off >/dev/null 2>&1
+grep -q -- ' -w' "$T/security.args" && fail "the key value was requested (-w)" || pass "hands: the Keychain lookup never asks for the value"
+rm -f "$T/bin/security"
 
 # --- 8. poll: Telegram command grammar, freshness, attachments; other texts untouched
 NOW=1800000000000

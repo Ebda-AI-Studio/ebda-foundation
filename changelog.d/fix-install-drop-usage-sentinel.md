@@ -1,0 +1,1 @@
+- FIX-INSTALL-USAGE-1 (os/launchd/mac-local.list, os/MANIFEST.md, os/tests/install-dryrun.test.sh): os/install.sh no longer installs com.ebda.os.usage-sentinel (usage guard removed for good, job is launchctl-disabled, installs errored on it); MANIFEST row is DROP; a test pins that the install list never contains usage-sentinel

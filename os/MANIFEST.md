@@ -149,7 +149,7 @@ Every job the previous OS ran (the 34 plist templates plus `launchd/unported-job
 | services-watch | PORT-BRAIN | services | HTTP probes; brain health.ts covers only 2 URLs |
 | session-mining | KEEP-MAC | session-mining | claude CLI over local session files |
 | token-scope-audit | KEEP-MAC | token-scope-audit | weekly: reads local launchd plists, settings.json env, shell profiles and the wrangler login for agent-reachable production write credentials (canon D02-013); opt-in via `OS_TOKEN_SCOPE_AUDIT=1` |
-| usage-sentinel | KEEP-MAC | usage-sentinel | reads local Claude usage |
+| usage-sentinel | DROP | - | usage guard removed for good (Ahmad 2026-12-01), job launchctl-disabled; not installed |
 | workspace-hygiene | KEEP-MAC | workspace-hygiene | local worktrees and disk |
 | world-watch | PORT-BRAIN | world-watch | HTTP poll of external sources |
 | dream | KEEP-MAC | dream | dream cycle runs the Claude CLI over local memory; findings go to the brain job queue, no messages |
