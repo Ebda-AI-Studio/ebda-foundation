@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+## v0.4.8
+- FLUID-SIZING-1 (packages/foundation/src/{tokens.css,tokens.ts,components.css,guards.ts}, design/DESIGN.md): fluid type + spacing tokens (`--ebda-fluid-*`, clamp() with rem bounds, never pure vw), page-width tokens `--ebda-page-full` / `--ebda-page-reading` + `.ebda-page-*`, container-query utilities (`.ebda-cq`, `.ebda-cq-grid`, `.ebda-cq-split`), guards G9 (raw page max-w caps) and G10 (fixed px widths) for a shrink-only consumer baseline; tap targets, sidebar, brand unchanged.
+
 ## v0.4.7
 - CANON-GUARDS-1 (os/ops/{always-loaded-cap,admin-bypass-watch,key-age-alarm}.sh, os/ops/launchd, os/launchd/mac-local.list, os/config/secret-inventory/, os/ops/{os-selftest,update-memory-pipeline}.sh): canon guards D01-006 (byte caps on always-loaded files, reported by os-selftest and the memory pipeline), D07-002 (ruleset bypass alert every 30 min) and D09-007 (secret age alarm 6/12 months from an off-repo names-and-dates inventory)
 - D07-008/D07-011 (ci/deploy-change/weaken-guard.mjs, docs/standard/deploy-weaken-guard.md, test/deploy-weaken-guard.test.ts, test/fixtures/deploy-weaken/): weaken guard round 2 flags own-line exit 0 and || exit 0, set +eu/+ex/-u +e, skip flags with comments/expressions/inline/job and workflow level, negated branches, paths filters; a deploy command only inside echo or a comment no longer counts; every undetectable evasion is documented
