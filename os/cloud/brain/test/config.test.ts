@@ -59,11 +59,10 @@ describe('cost and abuse limits in the deploy config', () => {
     expect(cfg.limits.cpu_ms).toBeLessThanOrEqual(30000);
     expect(cfg.limits.subrequests).toBeLessThanOrEqual(500);
   });
-  it('the hands deploy HALTED (RR-halt: a deploy from main never switches them on), on the API key, with the declared Console spend limit ($200) under which the monthly budget sits', () => {
+  it('the hands deploy HALTED (RR-halt: a deploy from main never switches them on), on the API key, with the declared Console spend limit ($200)', () => {
     expect(vars.HANDS_HALT).toBe('1');
     expect(vars.HANDS_CLAUDE_AUTH).toBe('api');
     expect(Number(vars.HANDS_API_SPEND_LIMIT_USD)).toBe(200);
-    expect(Number(vars.HANDS_MONTHLY_BUDGET_USD)).toBeLessThan(Number(vars.HANDS_API_SPEND_LIMIT_USD));
     expect(Object.keys(vars).filter((k) => /API_SPEND_LIMIT/.test(k))).toEqual(['HANDS_API_SPEND_LIMIT_USD']); // one env name
   });
   it('the brain\'s own Cloudflare stop is at or below Ahmad\'s $20 alert (and its warn at or below $10)', () => {
@@ -71,17 +70,15 @@ describe('cost and abuse limits in the deploy config', () => {
     expect(Number(vars.CF_WARN_USD)).toBeLessThanOrEqual(10);
     expect(Number(vars.CF_WARN_USD)).toBeLessThanOrEqual(Number(vars.CF_STOP_USD));
   });
-  it('the per-job budget and the pessimistic charge are set, ordered, and fit the daily budget', () => {
+  it('the per-job budget and the pessimistic charge are set and ordered', () => {
     const pess = Number(vars.HANDS_JOB_PESSIMISTIC_USD);
     const job = Number(vars.HANDS_JOB_BUDGET_USD);
     expect(pess > 0 && pess <= job).toBe(true);
-    expect(job).toBeLessThanOrEqual(Number(vars.HANDS_DAILY_BUDGET_USD));
   });
-  it('the monthly dollar budget is set and stays under the $200 credit (<= $190); the daily budget is set and below the monthly', () => {
-    const monthly = Number(vars.HANDS_MONTHLY_BUDGET_USD);
-    expect(Number.isFinite(monthly) && monthly > 0 && monthly <= 190).toBe(true);
-    const daily = Number(vars.HANDS_DAILY_BUDGET_USD);
-    expect(daily > 0 && daily < monthly).toBe(true);
+  it('the brain carries NO dollar cap: no monthly or daily budget var is bound (Ruling OS-FALLBACK-2); the Console limit and the per-job budget remain', () => {
+    expect(Object.keys(vars).filter((k) => /^HANDS_(MONTHLY|DAILY)_BUDGET_USD$/.test(k))).toEqual([]);
+    expect(Number(vars.HANDS_JOB_BUDGET_USD)).toBeGreaterThan(0);
+    expect(Number(vars.HANDS_API_SPEND_LIMIT_USD)).toBeGreaterThan(0);
   });
   it('no job kind routes to opus by default, and the configured default model is not opus; opus jobs are capped per day', () => {
     expect(vars.HANDS_DEFAULT_MODEL).not.toBe('opus');

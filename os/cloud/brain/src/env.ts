@@ -77,8 +77,6 @@ export interface Env {
   HANDS_DEFAULT_MODEL?: string;
   HANDS_OPUS_JOBS_PER_DAY?: string;
   /** dollar budgets: monthly (default 150, must stay under the $200 credit) and daily (default 10) */
-  HANDS_MONTHLY_BUDGET_USD?: string;
-  HANDS_DAILY_BUDGET_USD?: string;
   /** a Claude run nothing metered is charged this much per job (default 2), never $0; the per-job hard budget the forwarder enforces (default 5) */
   HANDS_JOB_PESSIMISTIC_USD?: string;
   HANDS_JOB_BUDGET_USD?: string;
