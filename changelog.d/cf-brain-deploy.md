@@ -1,0 +1,1 @@
+- OPS-BRAIN-DEPLOY (.github/workflows/cf-brain-deploy.yml, test/cf-brain-deploy.test.ts): the OS brain Worker deploys on green main through deploy.sh, verifies live /health commit == sha, rolls back on a mismatch; skips with a notice until the Cloudflare secrets exist
