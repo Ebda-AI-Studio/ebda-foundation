@@ -141,6 +141,17 @@ Escape hatch, reason required: `/* design-allow: <rule> - <why> */` on the same 
 
 **Consuming the guards (steps).** 1) `ebda-foundation sync` vendors `design-guards.ts` (with `brand-assets.ts` and `tokens.ts` beside it). 2) Copy `design/design-guard.test.template.ts` to `tests/design-guard.test.ts` and replace `<vendored-path>` with the vendored folder. 3) Set `LOGOS` to your product's logo/favicon files and put one-handed merchant screens under a `merchant-flow/` directory (or add the `merchant-flow` class to the element or rule) so they get the 48 px floor. 4) Run it in CI with the product's other unit tests; it must be green before a visual PR merges. Exceptions need `/* design-allow: <rule> - <why> */` (rules: `target-size`, `font-family`, `orange`, ...; merchant storefront looks keep their own fonts and colours and carry a reasoned allow). The template is itself tested end to end against a clean and a dirty fixture product (`test/design-guard-template.test.ts`).
 
+## Fluid sizing (FLUID-SIZING-1, 2026-12-01)
+
+Problem measured 2026-12-01: storefront content stops at a 1280 px cap and type is identical from 900 to 2560 px; the admin has 81 page-level `max-w-2xl..7xl` caps (content stops growing at 672-1280 px while the window keeps growing). Fix: size from the container and the window, not from frozen steps.
+
+- **Fluid type and space** (`--ebda-fluid-text-*`, `--ebda-fluid-gutter|gap|section|card-pad`; `FLUID` in `tokens.ts`). Every value is `clamp(<rem min>, <rem> + <vw>, <rem max>)`: the minimum equals the fixed token (phones are unchanged), the maximum is reached near 1920 px, and the rem terms keep browser zoom and the user's font size working. Never pure `vw`. Caption stays 12 px (a floor, not a step). Leading stays unitless / the existing Arabic leading.
+- **Page widths by page type** (`--ebda-page-full` = no cap, `--ebda-page-reading` = 56rem; classes `.ebda-page-full`, `.ebda-page-reading`, add `.ebda-page-center` to centre a reading page). `page-full`: lists, tables, dashboards, editors, orders. `page-reading`: long forms, settings, legal. A page picks one of the two; ad-hoc `max-w-*` caps on pages are gone.
+- **Container queries** for components (`.ebda-cq` sets `container-type: inline-size`; `.ebda-cq-grid` auto-fits columns of `--ebda-cq-min`; `.ebda-cq-split` goes two columns at 40rem of the container). Cards, tables and editor panels adapt to their container, so the same component works in a narrow column and a wide page.
+- **Fixed on purpose**: tap targets 44 / 48 px (D12-016), sidebar width, icon sizes, radii, borders. Brand, RTL mirroring (logical properties only) and the one type family are untouched. Merchant storefront theme fonts and colours stay the merchant's.
+- **Guards** (`src/guards.ts`): G9 counts raw page caps (`max-w-2xl..7xl`, `max-w-screen-*`, `max-w-[Npx|Nrem]`), G10 counts fixed px widths of 3+ digits (`w-[480px]`, `min-w-[320px]`). A consumer runs them with a per-file baseline that may only shrink (`baselineViolations`), so no new raw cap or fixed width can land while the old ones are removed. Reference implementation: the consumer's `admin-design-tokens` test.
+- **Verification**: contact sheets at 390 / 820 / 1280 / 1440 / 1920 before vs after, impeccable pass and Ahmad's visual OK before a consumer merges (M06).
+
 ## Do
 
 - One filled gold primary action per view, at the inline-end of the page header; secondary beside it; destructive never first.
@@ -170,7 +181,7 @@ Escape hatch, reason required: `/* design-allow: <rule> - <why> */` on the same 
 
 ## Guard rules
 
-`src/guards.ts` exports G1-G7 (raw palette, one-off sizes, hex, bare `rounded`, letter-spacing, self-styled nav items, text-glyph icons via `iconGlyphIssues`; `baselineViolations` checks a shrink-only baseline). A product runs them over its UI source in a unit test with a per-file
+`src/guards.ts` exports G1-G7 and G9-G10 (raw palette, one-off sizes, hex, bare `rounded`, letter-spacing, self-styled nav items, text-glyph icons via `iconGlyphIssues`; `baselineViolations` checks a shrink-only baseline). A product runs them over its UI source in a unit test with a per-file
 baseline that may only shrink; an empty baseline is the exit gate. Reference implementation: ebda-store `tests/unit/admin-design-tokens.test.ts`.
 
 `src/glossary.ts` exports G8 (`glossaryIssues`): the banned-variant list of `design/copy-glossary.md` (Arabic auth and onboarding vocabulary) checked over each product's `messages/*.json` inside `GLOSSARY_SCOPES`; the product test lists any hit, no baseline (the namespaces start clean after the B1/B2 copy changes, or carry a shrink-only baseline until then).
