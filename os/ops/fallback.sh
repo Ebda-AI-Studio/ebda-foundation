@@ -18,7 +18,7 @@
 #   line is drain.sh --name <name>, that ONE pid gets TERM. Never a pattern kill. A gate child still running is reported, not killed (it may be mid-merge).
 # No AI review and no stamping happens here: the drain merges only what the gate already accepts (green + required approvals).
 # Seams for tests: FALLBACK_REPOS_FILE FALLBACK_DRAIN FALLBACK_LEASE_CMD FALLBACK_LEASES_CMD FALLBACK_INBOX_CMD FALLBACK_SEND_CMD FALLBACK_LAST_MERGE_CMD
-#   FALLBACK_KEYCHAIN_CHECK_CMD FALLBACK_NO_GRACE=1 FALLBACK_DRAIN_ONCE FALLBACK_NOW_MS.
+#   FALLBACK_KEYCHAIN_CHECK_CMD FALLBACK_HALT_CMD FALLBACK_HANDS_TTL_MIN FALLBACK_NO_GRACE=1 FALLBACK_DRAIN_ONCE FALLBACK_NOW_MS.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/os-config.sh
@@ -125,13 +125,36 @@ free_repo() {
 }
 
 # ---- hands (phase 2) ----
+# The brain halts the hands by a Worker var (wrangler HANDS_HALT=1), and a deploy from main never switches them on. `/fallback on --hands` lifts it for the
+# Mac's OWN claims through POST /hands/halt (the Mac bearer, from the Keychain; limited time, the brain re-halts by itself), `off` puts it back. A stored halt
+# (cost stop) is not lifted. brain_hands_halt <true|false> prints a short result and returns 0 only when the brain answered ok.
+brain_hands_halt() {
+  local want="$1" out body ttl="${FALLBACK_HANDS_TTL_MIN:-360}"
+  case "$want" in true) body='{"halt":true}' ;; *) body="{\"halt\":false,\"ttlMin\":$ttl}" ;; esac
+  if [ -n "${FALLBACK_HALT_CMD:-}" ]; then out="$($FALLBACK_HALT_CMD "$want" 2>/dev/null)" || { echo "the brain did not answer"; return 1; }
+  else
+    local url tok; url="$(svc_get BRAIN_URL)"; [ -n "$url" ] || url="$(svc_get OS_BRAIN_URL)"; tok="$(svc_get HANDS_MAC_TOKEN)"; [ -n "$tok" ] || tok="$(mac_token_from_keychain)"
+    { [ -n "$url" ] && [ -n "$tok" ]; } || { echo "no brain URL or Mac token on this Mac"; return 1; }
+    out="$(printf 'header = "Authorization: Bearer %s"\n' "$tok" | curl -sS -m 15 -K - -X POST -H 'content-type: application/json' --data-binary "$body" "${url%/}/hands/halt" 2>/dev/null)" || { echo "the brain did not answer"; return 1; }
+  fi
+  python3 -I -c '
+import json,sys
+try: d=json.loads(sys.stdin.read())
+except Exception: print("the brain answered something unreadable"); sys.exit(1)
+if d.get("ok") is not True: print("the brain refused: "+str(d.get("error",d))[:120]); sys.exit(1)
+h=d.get("halted")
+print("still halted by the brain ("+str(h)+")" if h else "the brain is not halted for the Mac")' <<<"$out"
+}
 arm_hands() {
   local kc svc
   svc="${HANDS_API_KEYCHAIN_SERVICE:-$(svc_get HANDS_API_KEYCHAIN_SERVICE)}"; svc="${svc:-ebda-anthropic-api-key}"   # same service name as cloud/hands/providers/mac-local.sh (os_config_load sourced ~/.ebda-os.local.env)
   if [ -n "${FALLBACK_KEYCHAIN_CHECK_CMD:-}" ]; then $FALLBACK_KEYCHAIN_CHECK_CMD >/dev/null 2>&1; kc=$?; else security find-generic-password -s "$svc" >/dev/null 2>&1; kc=$?; fi
   if [ "$kc" != 0 ]; then echo "hands: NOT armed, no Keychain item $svc"; return; fi
   touch "$FB/hands.armed"
-  echo "hands: armed (API key, NO dollar cap, waste guards on: approved PRs only, max 2 attempts per head, stop on no progress, one job at a time, HANDS_MAY_MERGE=false). The brain's own HANDS_HALT Worker var is NOT changed by this switch: until a deploy clears it the brain hands out no jobs."
+  local hr
+  if hr="$(brain_hands_halt false)" && [ "${hr#still halted}" = "$hr" ]; then hr="brain halt: lifted for the Mac's claims for ${FALLBACK_HANDS_TTL_MIN:-360} min (it lapses by itself; /fallback off puts it back now)"
+  else hr="brain halt: NOT lifted ($hr): the brain will hand out no jobs, so the hands cannot run. Send /fallback on --hands again once that is fixed"; fi
+  echo "hands: armed (API key, NO dollar cap, waste guards on: approved PRs only, max 2 attempts per head, stop on no progress, one job at a time, HANDS_MAY_MERGE=false). $hr."
 }
 # the hands' spend ledger (one number per job, one file per UTC day, written by cloud/hands lib/usage-guard.mjs SpendLedgerGuard): reported, never a cap
 hands_spend_line() {
@@ -139,7 +162,12 @@ hands_spend_line() {
   if [ ! -f "$f" ]; then echo "spend today (UTC): \$0.00 over 0 jobs"; return; fi
   awk 'NF{n++; s+=$1; l=$1} END{printf "spend today (UTC): $%.2f over %d job(s), last job $%.2f", s, n, l}' "$f"
 }
-disarm_hands() { if [ -f "$FB/hands.armed" ]; then rm -f "$FB/hands.armed"; echo "hands: disarmed"; fi; }
+disarm_hands() {
+  [ -f "$FB/hands.armed" ] || return 0
+  rm -f "$FB/hands.armed"
+  local hr; if hr="$(brain_hands_halt true)"; then hr="brain halt: restored"; else hr="brain halt: NOT restored ($hr): the release lapses by itself within ${FALLBACK_HANDS_TTL_MIN:-360} min"; fi
+  echo "hands: disarmed; $hr"
+}
 
 # ---- on ----
 cmd_on() {

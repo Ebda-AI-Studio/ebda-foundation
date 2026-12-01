@@ -755,11 +755,36 @@ export class BrainDO extends DurableObject<Env> {
 
   // ---------- F-01 halt, spend record (no dollar cap) ----------
   /** Why the hands may not start anything, or null. The var is the second line of defence, the DO key the first. */
-  halted(): string | null {
+  halted(mac = false, now: number = Date.now()): string | null {
     const v = String(this.env.HANDS_HALT ?? '0').toLowerCase();
-    if (v === '1' || v === 'true') return 'HANDS_HALT is set on the Worker';
-    const h = this.getMeta<{ reason: string; at: number }>('halt');
+    // The Worker var is a deploy-level halt: a deploy from main never switches the hands on. ONE thing may lift it at run time, and only for the Mac's own
+    // claims (`mac`): an unexpired release the Mac token set through POST /hands/halt (/fallback on --hands). The container hands keep the var.
+    if ((v === '1' || v === 'true') && !(mac && this.macReleased(now))) return 'HANDS_HALT is set on the Worker';
+    const h = this.getMeta<{ reason: string; at: number }>('halt');   // the stored halt (cost stop, manual) always wins over a release
     return h ? `halted: ${h.reason}` : null;
+  }
+
+  private macReleased(now: number): boolean {
+    const r = this.getMeta<{ until: number }>('hands:release');
+    return !!r && typeof r.until === 'number' && r.until > now;
+  }
+
+  /** `/fallback on --hands`: lift the Worker-var halt for the Mac's claims for `ttlMin` minutes (default 360, max 720); it lapses by itself. */
+  releaseMacHands(ttlMin: number | undefined, now: number = Date.now()): { released: boolean; until: number } {
+    const m = Math.min(720, Math.max(1, Number.isFinite(ttlMin) ? Math.floor(ttlMin as number) : 360));
+    const until = now + m * 60_000;
+    this.setMeta('hands:release', { until, at: now });
+    return { released: true, until };
+  }
+
+  /** Why the Mac's claims are refused right now, or null (what a claim would see). */
+  macHalted(now: number = Date.now()): string | null {
+    return this.halted(true, now);
+  }
+
+  /** `/fallback off`: put the halt back at once (idempotent). */
+  holdMacHands(): void {
+    this.setMeta('hands:release', { until: 0, at: Date.now() });
   }
 
   /** Turn the halt on (idempotent): every start refuses, both containers are destroyed now. `alert` sends ONE p1 message per reason per day. */
@@ -982,7 +1007,7 @@ export class BrainDO extends DurableObject<Env> {
 
   /** Mac fallback: the mac-local hands claim queued nightly work themselves when awake. */
   async claim(providerName: string, max: number, now: number = Date.now()): Promise<HandsBatch | { refused: string }> {
-    const stop = this.halted();
+    const stop = this.halted(providerName.startsWith('mac'), now);
     if (stop) return { refused: stop };
     // F-07: the Mac has a daily job cap too (it spends Ahmad's own plan quota); counted from the jobs claimed today
     const macCap = intVar(this.env.HANDS_MAC_JOBS_PER_DAY, 5);

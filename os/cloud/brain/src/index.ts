@@ -237,6 +237,15 @@ async function handleHands(request: Request, env: Env, path: string): Promise<Re
   } catch {
     return json({ error: 'bad json' }, 400);
   }
+  if (path === '/hands/halt') {
+    // `/fallback on --hands` / `off`: the Mac token (and nothing else: a run token has no run here) lifts or restores the Worker-var halt for the
+    // Mac's own claims. A release lapses by itself (ttlMin, default 360, max 720); a stored halt (cost stop) is not lifted by it.
+    if ((await handsScope(request, env, null, brain)) !== 'mac') return denied();
+    if (typeof body?.halt !== 'boolean') return json({ error: 'halt must be a boolean' }, 400);
+    if (body.halt) await brain.holdMacHands();
+    else await brain.releaseMacHands(typeof body.ttlMin === 'number' ? body.ttlMin : undefined);
+    return json({ ok: true, halted: await brain.macHalted() });
+  }
   if ((m = path.match(/^\/hands\/jobs\/([\w-]+)\/outcome$/))) {
     const owner = await brain.runOfJob(m[1]!);
     if (!owner || !(await handsScope(request, env, owner.runId, brain))) return denied();
