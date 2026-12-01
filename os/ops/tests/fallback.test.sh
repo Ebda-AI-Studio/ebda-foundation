@@ -115,7 +115,7 @@ touch "$T/home/.claude/handoff/drain.stop"; : > "$T/drain.args"
 FB bash "$OPS/fallback.sh" on > "$T/on6.out" 2>&1; rc6=$?; sleep 1
 { [ "$rc6" != 0 ] && grep -q 'refused, 0 started' "$T/on6.out" && grep -q 'send /fallback on --force' "$T/on6.out" && [ -f "$T/home/.claude/handoff/drain.stop" ] && [ ! -s "$T/drain.args" ]; } && pass "a global drain.stop makes 'on' refuse loudly (nothing started, file left, says how to go on)" || { fail "global stop refusal"; cat "$T/on6.out"; }
 FB bash "$OPS/fallback.sh" on --force > "$T/on6f.out" 2>&1; sleep 1
-{ [ ! -f "$T/home/.claude/handoff/drain.stop" ] && ls "$T/home/.claude/handoff/" | grep -q '^drain.stop.parked-' && grep -q 'global stop file parked as' "$T/on6f.out" && grep -q 't-store: drain started' "$T/on6f.out"; } && pass "--force parks the global drain.stop (renamed, not deleted) and starts" || { fail "global stop force"; cat "$T/on6f.out"; }
+{ [ ! -f "$T/home/.claude/handoff/drain.stop" ] && compgen -G "$T/home/.claude/handoff/drain.stop.parked-*" >/dev/null && grep -q 'global stop file parked as' "$T/on6f.out" && grep -q 't-store: drain started' "$T/on6f.out"; } && pass "--force parks the global drain.stop (renamed, not deleted) and starts" || { fail "global stop force"; cat "$T/on6f.out"; }
 FB bash "$OPS/fallback.sh" off >/dev/null 2>&1; rm -f "$T/home/.claude/handoff/"drain.stop*
 
 # --- 7. hands arming: needs only the Keychain item; NO dollar cap and no Console limit marker is required (OS-FALLBACK-2)
