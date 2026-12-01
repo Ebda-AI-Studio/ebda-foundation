@@ -119,7 +119,7 @@ read_int() { local v; v="$(cat "$1" 2>/dev/null || true)"; case "$v" in ''|*[!0-
 # GitHub's GraphQL 504s on a big rollup (ebda-store, --limit 60, 2026-12-01): retry with backoff, then smaller pages (60, 60, 30, 15; the newest PRs
 # come first, so a shortened list is logged, never silent). DRAIN_LIST_BACKOFF is the space-separated sleeps between attempts (tests: "0 0 0").
 list_raw() {
-  local lim out n=0 sl; local sleeps=(${DRAIN_LIST_BACKOFF:-3 8 15})
+  local lim out n=0 sl; local -a sleeps; read -ra sleeps <<<"${DRAIN_LIST_BACKOFF:-3 8 15}"
   for lim in 60 60 30 15; do
     if out="$(gh pr list --repo "$REPO" --state open --base main --limit "$lim" --json number,mergeable,statusCheckRollup,isDraft,labels,headRefOid 2>/dev/null)"; then
       [ "$lim" -lt 60 ] && log "PR list read with --limit $lim after $n failed attempt(s): the list may be shorter than the open PRs" >&2
