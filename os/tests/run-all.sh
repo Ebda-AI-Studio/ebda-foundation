@@ -13,6 +13,7 @@ echo "== no-update-branch =="; T0=$SECONDS; bash "$ROOT/os/tests/no-update-branc
 echo "== no-pipe-grep-q =="; T0=$SECONDS; bash "$ROOT/os/tests/no-pipe-grep-q.test.sh" || rc=1; slow "no-pipe-grep-q"
 echo "== no-literal-config =="; T0=$SECONDS; bash "$ROOT/os/tests/no-literal-config.test.sh" || rc=1; slow "no-literal-config"
 echo "== standard-links =="; T0=$SECONDS; node "$ROOT/os/tests/standard-links.test.mjs" || rc=1; slow "standard-links"
+echo "== launchd-abandon-group =="; T0=$SECONDS; bash "$ROOT/os/tests/launchd-abandon-group.test.sh" || rc=1; slow "launchd-abandon-group"
 echo "== os-local-list =="; T0=$SECONDS; bash "$ROOT/os/tests/os-local-list.test.sh" || rc=1; slow "os-local-list"
 echo "== handoff-lint =="; T0=$SECONDS; bash "$ROOT/os/tests/handoff-lint.test.sh" || rc=1; slow "handoff-lint"
 echo "== hook-boundary =="; T0=$SECONDS; bash "$ROOT/os/tests/hook-boundary.test.sh" || rc=1; slow "hook-boundary"
