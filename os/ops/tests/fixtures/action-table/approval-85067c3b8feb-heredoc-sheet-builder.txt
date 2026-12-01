@@ -1,0 +1,6 @@
+cat > /private/tmp/claude-501/-Users-ahmadsharaf/x/scratchpad/c1/sheet.mjs <<'JSEOF'
+import { writeFileSync } from 'node:fs';
+const [dir, out] = process.argv.slice(2);
+writeFileSync(out + '/index.md', '# sheet from ' + dir + '\n');
+JSEOF
+node /private/tmp/claude-501/-Users-ahmadsharaf/x/scratchpad/c1/sheet.mjs /private/tmp/claude-501/-Users-ahmadsharaf/x/scratchpad/c1 $HOME/Desktop/projects/Ebda-AI-Studio/business/ebda/c1-admin-tap-sheet

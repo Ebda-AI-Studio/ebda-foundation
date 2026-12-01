@@ -89,14 +89,22 @@ def main():
         return cfg.get(v[1:], []) if isinstance(v, str) and v.startswith("$") else v
     def search(p, s):
         return re.search(p, s) is not None if p else True
+    SHELLOUT = re.compile(r"subprocess|\bsystem\b|popen|\bexec|spawn|check_output|%x|`|\bshell\b|smtplib|nodemailer|sendmail", re.I)
+    INLINE_ARG = re.compile(r"^(-c|-e|-p|--eval|--print)\s")
     def bash_match(spec, prog, argv):
         progs = ref(spec.get("prog"))
         if progs is not None and prog not in progs:
+            return False
+        # a name inside inline code text (python -c, a heredoc body) is DATA unless the code can shell out or send mail itself
+        if spec.get("inline_needs_shellout") and INLINE_ARG.match(argv) and not SHELLOUT.search(argv):
             return False
         if not search(spec.get("argv_re", ""), argv):
             return False
         for p in spec.get("argv_all", []):
             if not search(cfg.get(p[1:], "") if p.startswith("$") else p, argv):
+                return False
+        for p in spec.get("argv_unless", []):  # a carve-out inside ONE rule: a match means "this is the known-safe shape", the rule does not apply
+            if re.search(p, argv):
                 return False
         return True
 
@@ -162,10 +170,16 @@ def main():
         """yield (prog, argv_string, tokens) for every simple command, recursively; raises ValueError on an unbalanced quote."""
         if depth > 6:
             raise ValueError("nesting too deep")
-        extra, hd_interps = [], set()
+        extra, hd_interps, hd_files = [], set(), {}
         for m in HEREDOC.finditer(cmd):
             line_start = cmd.rfind("\n", 0, m.start()) + 1
             head = cmd[line_start:m.start()]
+            # `cat > FILE <<'EOF' ... EOF` then `python3 FILE`: the body is known text (quoted delimiter = no expansion), so it is judged as inline code
+            # below instead of denied as an unjudgeable "file this command wrote"
+            if m.group(1) and re.match(r"^\s*(?:cat|tee)\b", head):
+                tm = re.search(r"(?:>\s*|\btee\s+)([^\s;&|<>]+)", head + " " + m.group(3))
+                if tm:
+                    hd_files[tm.group(1)] = m.group(4)
             for w in re.findall(r"[A-Za-z0-9_./-]+", head):
                 b = w.rsplit("/", 1)[-1]
                 if b in SHELLS or b in INTERP:
@@ -236,6 +250,10 @@ def main():
                 yield from simple_commands(" ".join(seg), dict(env), depth + 1)
                 continue
             prog = seg[0].rsplit("/", 1)[-1]
+            if prog in INTERP and len(seg) > 1 and seg[1] in hd_files and len(re.findall(r"(?:>\s*|\btee\s+(?:-a\s+)?|\b(?:cp|mv|ln|install|rsync|ditto|dd)\b[^\n;&|]*?\s)" + re.escape(seg[1]) + r"(?![\w./-])", cmd)) == 1 and not re.search(r">>\s*" + re.escape(seg[1]), cmd):
+                # the file is written exactly once, by the quoted heredoc (never appended, copied or linked over), and may be run any number of times: judge its text as inline code of this interpreter
+                yield (prog, "-c " + hd_files[seg[1]], [prog, "-c", hd_files[seg[1]]])
+                continue
             if prog in created or seg[0] in created or (prog in SHELLS | INTERP and any(t in created or t.rsplit("/", 1)[-1] in created for t in seg[1:])):
                 yield ("$dyn", "runs a file this same command wrote, copied or linked", seg)
                 continue
@@ -262,7 +280,13 @@ def main():
                 yield ("$dyn", "command word contains a glob or brace expansion", seg)
                 continue
             opts_args = [t for t in seg[1:] if not t.startswith("-")]
-            stdin_flag = any(t in ("-", "-s") or t.startswith("/dev/") for t in seg[1:])
+            scan = seg[1:]
+            if prog in INTERP:
+                # a bare dash AFTER the script file is an argument of that script (a status text like "a - b"), not "read code from stdin". NB: no apostrophes here, this block sits inside a single-quoted python -c
+                cut = next((i for i, t in enumerate(scan) if re.search(r"(^|/)[\w.-]+\.(py|js|mjs|cjs|ts|rb|pl|php|lua|awk)$", t)), None)
+                if cut is not None:
+                    scan = scan[:cut + 1]
+            stdin_flag = any(t in ("-", "-s") or t.startswith("/dev/") for t in scan)
             if prog in ("source", ".") and (not seg[1:] or any(t.startswith("/dev/") for t in seg[1:])):
                 yield ("$dyn", "source from stdin or process substitution", seg)
                 continue
