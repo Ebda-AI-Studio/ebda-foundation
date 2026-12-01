@@ -42,7 +42,13 @@ export function approvedAtHead(head, comments, statuses, logins) {
     });
   });
   if (byComment) return true;
-  return (Array.isArray(statuses) ? statuses : []).some((st) => APPROVAL_STATUS_CONTEXTS.includes(st?.context) && st?.state === 'success' && ok.has(String(st?.creator?.login ?? '').toLowerCase()));
+  // GitHub lists statuses newest first and a context can carry several: only the NEWEST of each context counts (the canon gate reads `[...][0]`), so an
+  // old success never outlives a newer failure or pending on the same head.
+  const list = Array.isArray(statuses) ? statuses : [];
+  return APPROVAL_STATUS_CONTEXTS.some((ctx) => {
+    const newest = list.find((st) => st?.context === ctx);
+    return newest?.state === 'success' && ok.has(String(newest?.creator?.login ?? '').toLowerCase());
+  });
 }
 
 /** Pure decision. pr: { number, headRefOid, isDraft, canonApproved, labels:[{name}], isInMergeQueue, statusCheckRollup }; history: attempts for this PR. */

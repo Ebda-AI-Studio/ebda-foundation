@@ -122,6 +122,12 @@ describe('approvedAtHead (the canon gate approval, pinned to the head)', () => {
     expect(approvedAtHead(H1, [], [S('ci/build', 'success')], ['owner'])).toBe(false);
     expect(approvedAtHead(H1, [], [S('controller/review', 'success', 'stranger')], ['owner'])).toBe(false);
   });
+  it('only the NEWEST status of a context counts (newest first): a newer failure or pending beats an older success; a newer success beats an older failure', () => {
+    expect(approvedAtHead(H1, [], [S('controller/review', 'failure'), S('controller/review', 'success')], ['owner'])).toBe(false);
+    expect(approvedAtHead(H1, [], [S('controller/money-review', 'pending'), S('controller/money-review', 'success')], ['owner'])).toBe(false);
+    expect(approvedAtHead(H1, [], [S('controller/review', 'success'), S('controller/review', 'failure')], ['owner'])).toBe(true);
+    expect(approvedAtHead(H1, [], [S('controller/review', 'success', 'stranger'), S('controller/review', 'success')], ['owner'])).toBe(false); // the newest is a stranger's
+  });
   it('WasteGuard.gate reads the head statuses: no comment but a success status approves; a lookup that fails is no approval', async () => {
     const dir = await tmp();
     const view = pr({ comments: [] });
