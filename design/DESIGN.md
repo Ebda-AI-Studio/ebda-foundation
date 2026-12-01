@@ -41,20 +41,20 @@ the face. Numbers and Latin runs inside Arabic stay LTR (`<bdi>` / `dir="ltr"`).
 ### Icons (UIUX F1)
 
 Icon set = `lucide-react`, 16px in 32px controls and 20px in 40/44px controls, stroke 1.75. Never a text glyph (`↑ ↓ ◉ ◌ ⧉ ✕ ⋮ ▼ ◀ ▶ ↶ ↷`); guard G7 (`iconGlyphIssues`) fails on them in JSX text, baseline may only shrink.
-Icon-only buttons are `IconButton` (components.md) and carry `aria-label`. Only chevrons mirror in RTL (`rtl:-scale-x-100`); back and panel icons are swapped by direction (the table), not mirrored; eye, trash and grip never change.
+Icon-only buttons are `IconButton` (components.md) and carry `aria-label`. Only chevrons mirror in RTL (`rtl:-scale-x-100`); back and panel icons are swapped by direction (the table), not mirrored; eye, trash and grip never change. A page has ONE back control (PAGE-HEADER-BACK-1, components.md "Page header"): the breadcrumb parent link when the page has a parent, else one back icon button; the arrow is direction-aware (`ArrowStart`-style: points to the inline-start edge), a real 44px box in its own leading column beside the title block (never an overlay, never over the title), and the header bar uses `min-h`, not a fixed height, so a title + subtitle stack is never clipped. Header rhythm (ADMIN-HEADER-OK-1): title 28, gap 2, subtitle 20, row padding 4px, 58px total (budget 88px); the subtitle stays on phones, clamped to one line with the full text in `title`.
 
-| Action | Icon |
-|---|---|
-| move up / down | `ArrowUp` / `ArrowDown` |
-| show / hide | `Eye` / `EyeOff` |
-| duplicate | `Copy` |
-| delete | `Trash2` |
-| more | `MoreVertical` |
-| drag | `GripVertical` |
-| collapse pane | `PanelRightClose` / `PanelLeftClose` |
-| expand pane | `PanelRightOpen` / `PanelLeftOpen` |
-| locked | `Lock` |
-| back | `ArrowRight` in RTL / `ArrowLeft` in LTR |
+| Action         | Icon                                     |
+| -------------- | ---------------------------------------- |
+| move up / down | `ArrowUp` / `ArrowDown`                  |
+| show / hide    | `Eye` / `EyeOff`                         |
+| duplicate      | `Copy`                                   |
+| delete         | `Trash2`                                 |
+| more           | `MoreVertical`                           |
+| drag           | `GripVertical`                           |
+| collapse pane  | `PanelRightClose` / `PanelLeftClose`     |
+| expand pane    | `PanelRightOpen` / `PanelLeftOpen`       |
+| locked         | `Lock`                                   |
+| back           | `ArrowRight` in RTL / `ArrowLeft` in LTR |
 
 ## Arabic and RTL (non-negotiable)
 
@@ -85,58 +85,72 @@ the design-lead verdicts and the subdomains audit (all business/ebda, local); Ru
 Colour VALUES do not change; this adds roles and rules. Status: DRAFT until Ahmad marks v2.1 final.
 
 ### Grounds
+
 - Reading canvas = brand cream (`--ebda-cream-app`) with ink `--ebda-cream-ink`, hairline `--ebda-cream-line`, muted `--ebda-cream-muted` (5.5:1). Neutral grey canvases (`#FAFAFA`) are retired.
 - Night bands (`--ebda-night`, surface `--ebda-night-surface`, line `--ebda-night-line`, text `--ebda-night-text`, muted `--ebda-night-muted`) carry the product UI: one or two per page, and auth pages. Never a full black page.
 - The header takes the ground of the section under it (cream on cream, night on night) with a hairline bottom border; never a white bar over a dark hero. Footer = night, hairline top, no ornament strip.
 
 ### Type
+
 IBM Plex Sans Arabic + IBM Plex Sans as ONE exported stack and ONE `@font-face` block (`FONT.stack`, `fontFaceCss(baseUrl)`, `--ebda-font-ui`), self-hosted, `font-display: swap`. No second family, no mono (v2.1 deletes mono eyebrows).
 No eyebrow / kicker label above a heading. Section numbers (01/02/03) only on the three sign-up steps. Headlines at most 2 lines on desktop (display 44-56 desktop, 32-36 phone, weight 600); Arabic leading 1.25-1.35 for display, 1.7+ for body;
 never negative or positive letter-spacing on Arabic (guard `arabicSpacingIssues`); numbers use Plex tabular numerals.
 
 ### Colour roles
+
 Gold is the accent only (CTA, active state, one rule line), never a fill for large areas. At most ONE gold CTA per viewport; silver is the secondary state; everything else is outline. Text is ink on cream, cream on night. Forms: control height 44, radius 12 (`--ebda-control-height`, `--ebda-control-radius`); `control-sm` and `control-md` are 44 px since Decision 40, `control-lg` is 48 px.
 
 ### Product visuals
+
 Marketing and company pages NEVER use raster screenshots of demo stores (Ahmad, 2026-11-30). Product visuals are built in HTML/CSS and crisp at any DPR: the System journey pattern, product cards built from the template's own tokens, and HTML admin fragments (a real-looking order row, an InstaPay confirmation, a product editor crop) with hairline frames, the surface radius and no device bezels. One hero visual, not a collage.
-**Exception (Ruling STORE-IPHONE-1, Ahmad 2026-11-30): the /store iPhone template showcase.** The Ebda Store landing keeps its iPhone: the hero phone and the scroll story (the Dahab store assembling frame by frame in an iPhone) and the template picker's phone previews. Those frames are captured at 2x-3x of their rendered size (AVIF/WebP, srcset), crossfade on scroll with transform and opacity only, are fully visible without JS and under reduced motion, and are marked `design-allow: demo-raster - STORE-IPHONE-1` where a guard sees them. Every other page (home, /for/*, /compare/*, /whatsapp, the company site) still follows the rule above.
+**Exception (Ruling STORE-IPHONE-1, Ahmad 2026-11-30): the /store iPhone template showcase.** The Ebda Store landing keeps its iPhone: the hero phone and the scroll story (the Dahab store assembling frame by frame in an iPhone) and the template picker's phone previews. Those frames are captured at 2x-3x of their rendered size (AVIF/WebP, srcset), crossfade on scroll with transform and opacity only, are fully visible without JS and under reduced motion, and are marked `design-allow: demo-raster - STORE-IPHONE-1` where a guard sees them. Every other page (home, /for/_, /compare/_, /whatsapp, the company site) still follows the rule above.
 Guard `demoRasterIssues`: fails on an `<img>`, `<source>` or `url()` raster (png/jpg/webp/avif/gif) whose path names a demo store or screenshot folder (`storedemo`, `demo-store`, `demo/`, `shots/`). Partner and payment logos are fine (vector preferred).
 Where a raster is legitimately needed (help/docs articles, a changelog), ship it at 2x-3x its displayed width (srcset), never upscaled, with a mobile crop on phones (`SCREENSHOT`); mark it `design-allow: demo-raster - <why>`.
 
 ### Motion
+
 Explain-only: timeline steps, a screenshot sliding into its frame, a number counting once. 200-400 ms, transform and opacity only, no parallax, nothing pinned taller than 200vh, reduced-motion = static final state, never per-letter or per-word text.
 
 ### Signature pattern: "Ebda AI at work" timeline
+
 Real HTML/CSS Ebda admin UI (not an image), RTL-native, AI actions as steps with metallic states: silver = working, gold = done («كتبنا وصف المنتج» → «ترجمناه للإنجليزي» → «أكدنا تحويل إنستاباي من الصورة» → «الطلب اتأكد»). It sits in a night band, plays in one viewport, animates step by step on scroll, repeats subtly on /store and /whatsapp.
 
 ### System journey hero (company site; ruling: the hero is never a demo-store screenshot)
+
 4-5 compact hairline cards on the cream canvas joined by thin gold lines (`#B08D57`, 1px). Each card is a minimal real-UI fragment: an icon, ONE line of Egyptian Arabic copy and one small state label. They light up in sequence: silver border = in progress, gold = done.
 Order is RTL-native (right to left in ar, left to right in en: it follows `dir`, no hard-coded sides). Transform and opacity only, 250-350 ms per step (`--step: 300ms`), plays once on load or when in view (`data-paused` on the `<ol>` until visible); under `prefers-reduced-motion` it is static and fully lit.
 No glow, no gradient, no device frame, no photo, no screenshot. At 390 px it stacks vertically with a vertical gold line. Accessible: an `<ol aria-label>` with real text; the connecting lines are `aria-hidden`. Component: `journeyHtml(steps, label)` + `.ebda-journey` in `components.css` (guarded by the same `cssIssues` test).
 
 ### Marketing sections (lifted from ebda-store #1159 / #1160 / #1162, generalised)
+
 - **Fact strip** (`factStripHtml`, `.ebda-facts`): exactly 3 facts, hairline top and inline dividers, a numeral in Plex tabular figures plus one muted label; a fact without a numeral is plain text (never a currency code as a "number"). Replaces pill clusters.
 - **Hairline rows** (`listRowsHtml`, `.ebda-rows`): products, steps, looks. Rows of at least 56px, links with a 44px target, a coming-soon row has no link. No cards, no icon circles.
 - **Comparison verdict + table** (`verdictHtml`, `compareTableHtml`): the verdict first, the Ebda card ruled in gold on top (no fill, no shadow); the table highlights the Ebda column (gold rule on its header only, weight 500 ink), topic column muted 14px, and EVERY row shows a "last updated" date (`<time>`) and its source link when one exists (no source = date only, never a fake source). Stacks on phones.
 - **Sticky mobile CTA** (`stickyCtaHtml`, `.ebda-sticky-cta`): phones only (<= 768px), a 56px cream bar with a hairline top, safe-area inset and ONE full-width gold button; shown after the hero CTA leaves the view, hidden while the footer or pricing buttons show. Single fixed bottom bar: the cookie bar owns the bottom edge, the page sets `--ebda-cookie-bar-h` to its measured height and the CTA sits directly above it, never overlapping. Reserve the bar's height as page bottom padding.
 
 ### Cookie bar
+
 `cookieBarHtml` + `.ebda-cookie-bar` (`components.css`). Docked to the bottom edge, full width, one line on desktop and at most two on phones; NEVER a card mid-screen, never over a CTA or form control (sign-up consent box and submit included): the page reserves the bar's height at the bottom while it shows and a sticky mobile CTA sits above it. Accept and reject are equal 44px buttons, `white-space: nowrap`. The policy link is a real page. Rule (UIUX F5): at most 2 lines and 2 buttons at 390, one line at >= 768; it reserves its own height (`padding-bottom` on the page) so it never covers content; it is never shown on auth and onboarding routes (`/login`, `/signup`, `/forgot-password`, `/reset-password`, `/onboarding`: no optional cookies are set there; if one is, the bar docks and reserves its space). Product e2e: at 390 on `/signup` the submit button's box does not intersect the bar's box.
 Measurable (guard `cookieBarIssues(boundingBox, viewport)`, run in a browser test at 390 and 1440): the bar's bounding-box bottom equals the viewport height, it spans the full width, its top is in the lower half (never centered or floating), and at >= 768px wide it is at most 72px tall (`COOKIE_BAR.maxHeightDesktop`; measured 69px in the reference render, 98px at 390 with two buttons).
 
 ### Social icons
+
 `socialLinksHtml(EBDA.social.accounts, ground)` + `.ebda-social-link`: the real brand mark (Simple Icons paths, CC0, current release) as a BARE glyph in its official colour (`SOCIAL_ICONS`): no chip, no white or black frame, no background shape. 22px glyph on a 44px invisible tap target, first glyph on the text grid, hover = opacity only, `aria-label` naming the network, `rel="me noopener"`. On a night ground a mark with weak contrast uses the brand's white version (`onNight`: TikTok). Each network once per page: ONE row, in the footer (a contact page does not repeat it). Only accounts that exist in `EBDA.social`. No recoloured grey or gold marks.
 
 ### Product panel
+
 `productPanelsHtml([store, chat])` + `.ebda-product-panel`: two hairline panels side by side (stacked at 390 px) on a night band, replacing any product screenshot. Each: name + one-line promise, exactly 3 capability lines with a small line icon (`PANEL_ICONS`, no emoji, no icon-in-circle), ONE live micro-element built in HTML (Store: `orderTicketHtml`, a tiny order ticket whose state is the only gold; Chat: `chatExchangeHtml`, a customer question then the AI answer in the Ebda palette, never WhatsApp green) and a text-link CTA to the product page. HTML/CSS only, Western digits, no raster, no gradient, gold is the accent.
 
 ### Links on public sites
+
 No `href="#"` or empty href, no admin / API link, no coming-soon product linked as live (guard `linkIssues`). The company site links only to pages that exist and make sense to a visitor.
 
 ### Banned (AI tells; the review fails on any of them)
+
 Grid, dot, mesh, glow or radial-gradient backgrounds; blurred orbs; a fake phone mockup with a stock grid; clusters of pills; 3+ line display headlines; icon-in-circle grids; centered-everything layouts; glassmorphism (`backdrop-filter`); gradient text; emoji as icons; generic copy («حلول متكاملة», «تجربة فريدة»); Arabic-Islamic ornament (girih, medallion, arabesque, mashrabiya, tess strips; BRAND-TECH-1).
 
 ### Guards (`@ebda/foundation/design-guards`; a product test walks its CSS / TS / HTML)
+
 `cssIssues` (grid, glow, glass, orb, gradient text) · `demoRasterIssues` · `cookieBarIssues` · `arabicSpacingIssues` · `ornamentIssues` · `logoParityIssues` (product logo and favicon bytes equal `assets/brand`, LOGO-KEEP-1; the 32px favicon file is never a header mark; hashes in `BRAND_ASSET_SHA256`) · `linkIssues` · `targetSizeIssues` (44 px floor, 48 px on a `merchant-flow`; Decision 40, D12-016) · `fontFamilyIssues` (the Plex pair only; D12-002) · `orangeIssues` (no orange hue in hex/rgb/hsl; D12-002).
 Escape hatch, reason required: `/* design-allow: <rule> - <why> */` on the same line or the line above. Consumer test template: `design/design-guard.test.template.ts`.
 
