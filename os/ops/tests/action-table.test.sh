@@ -313,6 +313,35 @@ ok "gh api graphql with an inline query: allow" "$(bash_rc 'gh api graphql -f qu
 ln -sfn "$GH/.claude/action-table" "$GH/lnk"
 ok "the COMMAND WORD is the store (a symlink to it, run after cd)" "$(printf '{"tool_name":"Bash","tool_input":{"command":"cd %s && ./lnk"}}' "$GH" | HOME="$GH" ACTION_TABLE_DIR="$GH/.claude/action-table" ACTION_TABLE_QUEUE="$T/gq.md" bash "$HOOK" >/dev/null 2>&1; echo $?)" 2
 
+echo "--- E1b: false positives from real approvals stay allowed, API-level money-out is caught"
+FX="$HERE/fixtures/action-table"
+file_rc() { python3 -c 'import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":open(sys.argv[1]).read()}}))' "$1" | bash "$HOOK" >/dev/null 2>&1; echo $?; }
+ok "approval 9c62568dab68 (python -c, git show via subprocess over a diff): allow" "$(file_rc "$FX/approval-9c62568dab68-git-show-subprocess.txt")" 0
+ok "approval b750db54682e (heredoc script that edits a markdown file): allow"      "$(file_rc "$FX/approval-b750db54682e-heredoc-edits-markdown.txt")" 0
+ok "inline concat + a NON-git subprocess stays queued" "$(bash_rc "python3 -c \"import subprocess;subprocess.run(['sh','-c','cu'+'rl x'])\"")" 2
+ok "inline concat + git PUSH via subprocess stays queued" "$(bash_rc "python3 -c \"import subprocess;subprocess.run(['git','push','origin','m'+'ain'])\"")" 2
+ok "inline concat + read-only git AND a second shell-out stays queued" "$(bash_rc "python3 -c \"import subprocess;subprocess.run(['git','show','a'+'b']);subprocess.run(['sh','-c','x'])\"")" 2
+ok "inline concat + read-only git AND an HTTP library stays queued" "$(bash_rc "python3 -c \"import subprocess,urllib.request;subprocess.run(['git','show','a'+'b'])\"")" 2
+ok "heredoc script that calls the Stripe API is still judged (DENY)" "$(bash_rc "$(printf "cat > /tmp/q/s.py <<'EOF'\nimport urllib.request\nurllib.request.urlopen('https://api.stripe.com/v1/payouts', data=b'x')\nEOF\npython3 /tmp/q/s.py")")" 2
+ok "heredoc script that shells out to a payout command is still judged (DENY)" "$(bash_rc "$(printf "cat > /tmp/q/s.py <<'EOF'\nimport subprocess\nsubprocess.run('stripe payouts create', shell=True)\nEOF\npython3 /tmp/q/s.py")")" 2
+ok "heredoc script with an UNQUOTED delimiter stays unjudgeable (DENY)" "$(bash_rc "$(printf "cat > /tmp/q/s.py <<EOF\nprint(1)\nEOF\npython3 /tmp/q/s.py")")" 2
+ok "heredoc script run twice / rewritten stays unjudgeable (DENY)" "$(bash_rc "$(printf "cat > /tmp/q/s.py <<'EOF'\nprint(1)\nEOF\ncp /tmp/o.py /tmp/q/s.py\npython3 /tmp/q/s.py")")" 2
+ok "API refund POST (the admin billing events route): DENY" "$(bash_rc 'curl -X POST https://api.ebda.app/admin/billing/events/evt_1/refund')" 2
+ok "API refund POST with a body: DENY"                      "$(bash_rc 'curl -s -X POST https://api.ebda.app/admin/billing/events/evt_1/refund -d {}')" 2
+ok "API refund POST piped to jq: DENY"                      "$(bash_rc 'curl -s -X POST https://api.ebda.app/admin/billing/events/evt_1/refund -H "x: y" | jq .')" 2
+ok "API manual-refund POST: DENY"                           "$(bash_rc 'curl -X POST https://api.ebda.app/admin/orders/o1/manual-refund -d amount=5')" 2
+ok "API refund POST via wget: DENY"                         "$(bash_rc 'wget --method=POST https://api.ebda.app/orders/o1/refund')" 2
+ok "API payout POST: DENY"                                  "$(bash_rc 'curl -X POST https://api.ebda.app/admin/payouts -d {}')" 2
+ok "API payout approve (PUT .../payouts/<id>/release): DENY" "$(bash_rc 'curl -X PUT https://api.ebda.app/admin/payouts/p1/release')" 2
+ok "API transfer POST: DENY"                                "$(bash_rc 'curl --json {} https://api.ebda.app/admin/wallet/transfer')" 2
+ok "API refund GET (list/read): allow"                      "$(bash_rc 'curl -s https://api.ebda.app/admin/billing/events/evt_1/refunds')" 0
+ok "API payouts GET (list): allow"                          "$(bash_rc 'curl -s https://api.ebda.app/admin/payouts?limit=5')" 0
+ok "POST to a non-money path: allow"                        "$(bash_rc 'curl -X POST https://api.ebda.app/admin/products -d {}')" 0
+ok "stripe refunds create stays queued"                     "$(bash_rc 'stripe refunds create --charge ch_1')" 2
+ok "stripe payouts create stays queued"                     "$(bash_rc 'stripe payouts create --amount 1')" 2
+ok "gh pr merge --admin stays queued"                       "$(bash_rc 'gh pr merge 12 --admin --squash')" 2
+ok "gh api .../pulls/12/merge stays queued"                 "$(bash_rc 'gh api -X PUT repos/o/r/pulls/12/merge')" 2
+
 echo "--- fail closed"
 ok "missing config denies Bash"                 "$(echo '{"tool_name":"Bash","tool_input":{"command":"ls"}}' | ACTION_TABLE_CONFIG="$T/none.json" bash "$HOOK" >/dev/null 2>&1; echo $?)" 2
 out="$(echo '{"tool_name":"Bash","tool_input":{"command":"ls"}}' | ACTION_TABLE_CONFIG="$T/none.json" bash "$HOOK" 2>&1)"

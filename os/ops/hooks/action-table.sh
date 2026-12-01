@@ -98,6 +98,9 @@ def main():
         for p in spec.get("argv_all", []):
             if not search(cfg.get(p[1:], "") if p.startswith("$") else p, argv):
                 return False
+        for p in spec.get("argv_unless", []):  # a carve-out inside ONE rule: a match means "this is the known-safe shape", the rule does not apply
+            if re.search(p, argv):
+                return False
         return True
 
     WRAP_ARG = {"sudo": {"-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U", "-r", "-t"}, "doas": {"-u", "-C"},
@@ -162,10 +165,16 @@ def main():
         """yield (prog, argv_string, tokens) for every simple command, recursively; raises ValueError on an unbalanced quote."""
         if depth > 6:
             raise ValueError("nesting too deep")
-        extra, hd_interps = [], set()
+        extra, hd_interps, hd_files = [], set(), {}
         for m in HEREDOC.finditer(cmd):
             line_start = cmd.rfind("\n", 0, m.start()) + 1
             head = cmd[line_start:m.start()]
+            # `cat > FILE <<'EOF' ... EOF` then `python3 FILE`: the body is known text (quoted delimiter = no expansion), so it is judged as inline code
+            # below instead of denied as an unjudgeable "file this command wrote"
+            if m.group(1) and re.match(r"^\s*(?:cat|tee)\b", head):
+                tm = re.search(r"(?:>\s*|\btee\s+)([^\s;&|<>]+)", head + " " + m.group(3))
+                if tm:
+                    hd_files[tm.group(1)] = m.group(4)
             for w in re.findall(r"[A-Za-z0-9_./-]+", head):
                 b = w.rsplit("/", 1)[-1]
                 if b in SHELLS or b in INTERP:
@@ -236,6 +245,10 @@ def main():
                 yield from simple_commands(" ".join(seg), dict(env), depth + 1)
                 continue
             prog = seg[0].rsplit("/", 1)[-1]
+            if prog in INTERP and len(seg) > 1 and seg[1] in hd_files and cmd.count(seg[1]) == 2:
+                # the file appears only where the quoted heredoc wrote it and here where it runs: judge its text as inline code of this interpreter
+                yield (prog, "-c " + hd_files[seg[1]], [prog, "-c", hd_files[seg[1]]])
+                continue
             if prog in created or seg[0] in created or (prog in SHELLS | INTERP and any(t in created or t.rsplit("/", 1)[-1] in created for t in seg[1:])):
                 yield ("$dyn", "runs a file this same command wrote, copied or linked", seg)
                 continue

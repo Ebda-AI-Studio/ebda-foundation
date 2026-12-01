@@ -28,7 +28,13 @@
     "yarn",
     "zsh"
   ],
-  "http_progs": ["curl", "wget", "http", "https", "xh"],
+  "http_progs": [
+    "curl",
+    "wget",
+    "http",
+    "https",
+    "xh"
+  ],
   "http_write_re": "(?i)(-X\\s*(POST|PUT|PATCH|DELETE)|--request[=\\s]\\s*(POST|PUT|PATCH|DELETE)|(^|\\s)-d(\\s|=|\\S)|--data|--json|(^|\\s)-F\\s|--form|(^|\\s)-T\\s|--upload-file|--post-data|--post-file|--body-data|--body-file|--method[=\\s]\\s*(POST|PUT|PATCH|DELETE)|^(POST|PUT|PATCH|DELETE)\\s)",
   "classes": {
     "money-out": {
@@ -71,7 +77,11 @@
     {
       "id": "merge-gate",
       "bash": {
-        "prog": ["merge-gate.sh", "merge-train.sh", "drain.sh"],
+        "prog": [
+          "merge-gate.sh",
+          "merge-train.sh",
+          "drain.sh"
+        ],
         "argv_re": ""
       },
       "why": "the scripted merge gate is the allowed path"
@@ -79,7 +89,11 @@
     {
       "id": "notify-ahmad",
       "bash": {
-        "prog": ["brain-send", "brain-send.sh", "notify.sh"],
+        "prog": [
+          "brain-send",
+          "brain-send.sh",
+          "notify.sh"
+        ],
         "argv_re": ""
       },
       "why": "informational: a message to Ahmad himself"
@@ -87,7 +101,13 @@
     {
       "id": "test-runners",
       "bash": {
-        "prog": ["npx", "npm", "pnpm", "yarn", "bun"],
+        "prog": [
+          "npx",
+          "npm",
+          "pnpm",
+          "yarn",
+          "bun"
+        ],
         "argv_re": "^((run\\s+)?(test|lint|typecheck|vitest|jest|playwright)\\b)"
       },
       "why": "tests and linters (anchored at the start of the arguments, so `node refund.mjs test` does not match)"
@@ -105,7 +125,9 @@
       "id": "stripe-money-out",
       "class": "money-out",
       "bash": {
-        "prog": ["stripe"],
+        "prog": [
+          "stripe"
+        ],
         "argv_re": "\\b(payouts?|transfers?|topups?|payment_intents?|charges?|invoices?)\\s+(create|capture|confirm|pay|finalize|send)\\b|(^|\\s)(post|delete)\\s+/"
       }
     },
@@ -113,7 +135,9 @@
       "id": "stripe-refund",
       "class": "refund",
       "bash": {
-        "prog": ["stripe"],
+        "prog": [
+          "stripe"
+        ],
         "argv_re": "\\brefunds?\\s+(create|update|cancel)\\b"
       }
     },
@@ -121,7 +145,9 @@
       "id": "stripe-dispute",
       "class": "dispute",
       "bash": {
-        "prog": ["stripe"],
+        "prog": [
+          "stripe"
+        ],
         "argv_re": "\\bdisputes?\\s+(update|close)\\b"
       }
     },
@@ -137,10 +163,42 @@
       }
     },
     {
+      "id": "api-refund-post",
+      "class": "refund",
+      "bash": {
+        "prog": "$http_progs",
+        "argv_all": [
+          "(?i)/[\\w.-]*(refund|reimburse)[\\w.-]*(?:[/?#\\\"'\\s]|$)",
+          "$http_write_re"
+        ]
+      },
+      "why": "API-level refund (POST /admin/billing/events/<id>/refund, manual-refund): a write to a refund path, also when piped; a GET (list) is not matched"
+    },
+    {
+      "id": "api-payout-post",
+      "class": "money-out",
+      "bash": {
+        "prog": "$http_progs",
+        "argv_all": [
+          "(?i)/[\\w.-]*(payouts?|transfers?|withdraw(als?)?|disburse(ments?)?|settle(ments?)?|topups?)[\\w.-]*(?:[/?#\\\"'\\s]|$)",
+          "$http_write_re"
+        ]
+      },
+      "why": "API-level payout / transfer / withdrawal write to any host"
+    },
+    {
       "id": "d1-money-write",
       "class": "money-out",
       "bash": {
-        "prog": ["wrangler", "npx", "pnpm", "yarn", "bunx", "bun", "npm"],
+        "prog": [
+          "wrangler",
+          "npx",
+          "pnpm",
+          "yarn",
+          "bunx",
+          "bun",
+          "npm"
+        ],
         "argv_all": [
           "\\bd1\\s+execute\\b",
           "--remote",
@@ -195,7 +253,13 @@
       "id": "mail-send",
       "class": "irreversible-send",
       "bash": {
-        "prog": ["sendmail", "mail", "mutt", "msmtp", "swaks"],
+        "prog": [
+          "sendmail",
+          "mail",
+          "mutt",
+          "msmtp",
+          "swaks"
+        ],
         "argv_re": ""
       }
     },
@@ -238,7 +302,9 @@
       "id": "merge-around-gate",
       "class": "merge-bypass",
       "bash": {
-        "prog": ["gh"],
+        "prog": [
+          "gh"
+        ],
         "argv_all": [
           "^(api|pr)\\b",
           "(/pulls/[0-9]+/merge|/merges\\b|mergePullRequest|enablePullRequestAutoMerge|--admin|--auto\\b|auto_merge|enable_auto_merge|merge_method)"
@@ -268,7 +334,14 @@
       "id": "raw-socket-to-api",
       "class": "money-out",
       "bash": {
-        "prog": ["nc", "ncat", "netcat", "socat", "telnet", "openssl"],
+        "prog": [
+          "nc",
+          "ncat",
+          "netcat",
+          "socat",
+          "telnet",
+          "openssl"
+        ],
         "argv_re": "(?i)(api\\.stripe\\.com|stripe\\.com|paymob|kashier|fawry|instapay|graph\\.facebook\\.com|api\\.whatsapp|whatsapp\\.net|api\\.paypal)"
       }
     },
@@ -281,8 +354,12 @@
           "(^|\\s)(-c|-e|-p|-r|--eval|--print)(\\s|=)",
           "[\"'`]\\s*\\+|\\+\\s*[\"'`]",
           "(?i)(fetch|http|urllib|request|socket|axios|XMLHttp|curl|wget|__import__|getattr|require\\(|child_process|subprocess|os\\.system)"
+        ],
+        "argv_unless": [
+          "(?s)^(?!.*(?:from\\s+subprocess|__import__|getattr|require\\(|child_process|urllib|\\brequests\\b|https?:|http\\.client|socket|axios|XMLHttp|fetch|curl|wget|os\\.(?:system|popen|exec|spawn)|\\bsubprocess\\.\\w+\\((?!\\s*\\[\\s*['\"]git['\"]\\s*,\\s*['\"](?:show|diff|log|cat-file|rev-parse|ls-files|ls-tree|status|blame|merge-base)['\"]))).*\\bsubprocess\\.\\w+\\(\\s*\\[\\s*['\"]git['\"]\\s*,\\s*['\"](?:show|diff|log|cat-file|rev-parse|ls-files|ls-tree|status|blame|merge-base)['\"]"
         ]
-      }
+      },
+      "why": "a read-only git show/diff/log run through subprocess (list form, nothing else shelled out, no network word) is a local read, not a money call (approval 9c62568dab68)"
     },
     {
       "id": "whatsapp-cli-send",
@@ -303,7 +380,9 @@
       "id": "gh-api-graphql-unreadable",
       "class": "unresolved-command",
       "bash": {
-        "prog": ["gh"],
+        "prog": [
+          "gh"
+        ],
         "argv_all": [
           "^api\\b",
           "\\bgraphql\\b",

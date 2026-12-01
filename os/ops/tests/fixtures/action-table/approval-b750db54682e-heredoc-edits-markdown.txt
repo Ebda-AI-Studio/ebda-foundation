@@ -1,0 +1,7 @@
+cat > /private/tmp/claude-501/x/c19-addrows1.py <<'PYEOF'
+p='/Users/a/register.md'
+s=open(p).read()
+s=s.replace('| old |','| new |')
+open(p,'w').write(s)
+PYEOF
+python3 /private/tmp/claude-501/x/c19-addrows1.py
