@@ -326,6 +326,11 @@ ok "heredoc script that calls the Stripe API is still judged (DENY)" "$(bash_rc 
 ok "heredoc script that shells out to a payout command is still judged (DENY)" "$(bash_rc "$(printf "cat > /tmp/q/s.py <<'EOF'\nimport subprocess\nsubprocess.run('stripe payouts create', shell=True)\nEOF\npython3 /tmp/q/s.py")")" 2
 ok "heredoc script with an UNQUOTED delimiter stays unjudgeable (DENY)" "$(bash_rc "$(printf "cat > /tmp/q/s.py <<EOF\nprint(1)\nEOF\npython3 /tmp/q/s.py")")" 2
 ok "heredoc script run twice / rewritten stays unjudgeable (DENY)" "$(bash_rc "$(printf "cat > /tmp/q/s.py <<'EOF'\nprint(1)\nEOF\ncp /tmp/o.py /tmp/q/s.py\npython3 /tmp/q/s.py")")" 2
+ok "approval b16549daaa23 (python3 script.py with a bare ' - ' inside its text args): allow" "$(file_rc "$FX/approval-b16549daaa23-script-arg-dash.txt")" 0
+ok "python3 - (code from stdin) stays DENY"            "$(bash_rc 'python3 - arg')" 2
+ok "python3 -W ignore - (stdin after an option) stays DENY" "$(bash_rc 'python3 -W ignore -')" 2
+ok "echo code piped into python3 stays DENY"           "$(bash_rc 'echo "print(1)" | python3')" 2
+ok "python3 script.py /dev/stdin is the script's own arg: allow" "$(bash_rc 'python3 tools/x.py /dev/stdin')" 0
 ok "API refund POST (the admin billing events route): DENY" "$(bash_rc 'curl -X POST https://api.ebda.app/admin/billing/events/evt_1/refund')" 2
 ok "API refund POST with a body: DENY"                      "$(bash_rc 'curl -s -X POST https://api.ebda.app/admin/billing/events/evt_1/refund -d {}')" 2
 ok "API refund POST piped to jq: DENY"                      "$(bash_rc 'curl -s -X POST https://api.ebda.app/admin/billing/events/evt_1/refund -H "x: y" | jq .')" 2

@@ -275,7 +275,13 @@ def main():
                 yield ("$dyn", "command word contains a glob or brace expansion", seg)
                 continue
             opts_args = [t for t in seg[1:] if not t.startswith("-")]
-            stdin_flag = any(t in ("-", "-s") or t.startswith("/dev/") for t in seg[1:])
+            scan = seg[1:]
+            if prog in INTERP:
+                # a bare dash AFTER the script file is an argument of that script (a status text like "a - b"), not "read code from stdin". NB: no apostrophes here, this block sits inside a single-quoted python -c
+                cut = next((i for i, t in enumerate(scan) if re.search(r"(^|/)[\w.-]+\.(py|js|mjs|cjs|ts|rb|pl|php|lua|awk)$", t)), None)
+                if cut is not None:
+                    scan = scan[:cut + 1]
+            stdin_flag = any(t in ("-", "-s") or t.startswith("/dev/") for t in scan)
             if prog in ("source", ".") and (not seg[1:] or any(t.startswith("/dev/") for t in seg[1:])):
                 yield ("$dyn", "source from stdin or process substitution", seg)
                 continue
