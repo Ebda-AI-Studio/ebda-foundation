@@ -488,10 +488,10 @@ describe('N-3b (final review): no process of an unprivileged uid outlives its jo
   const cont = { sandboxUser: 'node', testUser: 'tester', sandboxHome: '/nonexistent/n', testHome: '/nonexistent/t', sandboxed: true };
   it('both uids are killed by uid (never by name pattern) before and after the job, and verified', async () => {
     const { calls } = await run(job('docs'), {}, cont);
-    const kills = calls.filter((c) => c.cmd === 'pkill');
+    const kills = calls.filter((c) => c.cmd === '/usr/bin/pkill');
     expect(kills.map((c) => c.args)).toEqual([['-KILL', '-u', 'node'], ['-KILL', '-u', 'tester'], ['-KILL', '-u', 'node'], ['-KILL', '-u', 'tester']]);
     expect(calls.filter((c) => c.cmd === 'pgrep')).toHaveLength(4);
-    const firstKill = calls.findIndex((c) => c.cmd === 'pkill');
+    const firstKill = calls.findIndex((c) => c.cmd === '/usr/bin/pkill');
     expect(firstKill).toBeLessThan(calls.findIndex((c) => c.cmd === 'setpriv'));
   });
   it('a survivor that will not die fails the job before Claude starts', async () => {
@@ -501,7 +501,7 @@ describe('N-3b (final review): no process of an unprivileged uid outlives its jo
   });
   it('outside the container nothing is killed (the Mac user is Ahmad)', async () => {
     const { calls } = await run(job('docs'));
-    expect(calls.some((c) => c.cmd === 'pkill')).toBe(false);
+    expect(calls.some((c) => c.cmd === '/usr/bin/pkill')).toBe(false);
   });
 });
 
@@ -519,12 +519,12 @@ describe('N-3b pin (final review 5): the end-of-job kill is by uid, bounded, ver
   it('a clean kill: one pkill + one pgrep per uid, both by -u, nothing else', async () => {
     const { calls, reason } = await run(false);
     expect(reason).toBeNull();
-    expect(calls).toEqual([['pkill', '-KILL', '-u', 'node'], ['pgrep', '-u', 'node'], ['pkill', '-KILL', '-u', 'tester'], ['pgrep', '-u', 'tester']]);
+    expect(calls).toEqual([['/usr/bin/pkill', '-KILL', '-u', 'node'], ['pgrep', '-u', 'node'], ['/usr/bin/pkill', '-KILL', '-u', 'tester'], ['pgrep', '-u', 'tester']]);
   });
   it('a survivor is retried exactly 5 times, then the job fails with the uid named', async () => {
     const { calls, reason } = await run(true);
     expect(reason).toMatch(/processes of node survived/);
-    expect(calls.filter((c) => c[0] === 'pkill')).toHaveLength(5);
+    expect(calls.filter((c) => c[0] === '/usr/bin/pkill')).toHaveLength(5);
     expect(calls.every((c) => c.includes('-u'))).toBe(true);
   });
   it('no process kill anywhere in the hands is by name pattern (never -f, never killall)', async () => {

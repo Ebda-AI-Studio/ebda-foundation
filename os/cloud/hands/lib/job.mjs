@@ -75,7 +75,7 @@ export async function killUntrustedProcesses(cfg, exec) {
   if (!cfg.sandboxUser) return null;
   for (const u of [...new Set([cfg.sandboxUser, cfg.testUser].filter(Boolean))]) {
     for (let i = 0; i < 5; i++) {
-      await exec('pkill', ['-KILL', '-u', u], { timeoutMs: 10_000 });
+      await exec('/usr/bin/pkill', ['-KILL', '-u', u], { timeoutMs: 10_000 });
       const left = await exec('pgrep', ['-u', u], { timeoutMs: 10_000 });
       if (left.code === 1) break; // pgrep: 1 = no process matched
       if (i === 4) return `processes of ${u} survived the end-of-job kill`;

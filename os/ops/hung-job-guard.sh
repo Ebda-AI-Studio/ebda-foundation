@@ -118,11 +118,11 @@ for p in "$HOME"/Library/LaunchAgents/${OS_LAUNCHD_PREFIX}.*.plist; do
   # TERM the whole process group first: these jobs fork children (ssh, gh,
   # curl) and killing only the parent orphans the child that is actually
   # blocked, which is what leaves the schedule wedged.
-  pkill -TERM -P "$pid" 2>/dev/null
+  /usr/bin/pkill -TERM -P "$pid" 2>/dev/null   # PID-scoped (children of one job): full path past the ~/bin pattern-kill wrapper
   kill -TERM "$pid" 2>/dev/null
   sleep 3
   if kill -0 "$pid" 2>/dev/null; then
-    pkill -KILL -P "$pid" 2>/dev/null
+    /usr/bin/pkill -KILL -P "$pid" 2>/dev/null
     kill -KILL "$pid" 2>/dev/null
   fi
   killed+=("$lbl — was stuck ${et} (ceiling ${ceiling}s); killed so the schedule can resume")
