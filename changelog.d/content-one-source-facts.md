@@ -1,1 +1,0 @@
-- CONTENT-ONE-SOURCE-1 (packages/foundation/src/facts.ts, facts.test.ts, package.json, README.md): new `facts` module, the one source of hosts (chat.ebda.app people / wa.ebda.app API), contact, support promise, trial, products and blurbs, services (core vs company lines), company identity, glossary, and `renderFacts` for {{fact:...}} tokens; additive, no consumer change
