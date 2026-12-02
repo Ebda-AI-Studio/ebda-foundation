@@ -63,8 +63,8 @@ export const FACTS = {
     url: 'https://ebdaaistudio.com',
   },
   /**
-   * Products. `live` ones are sold today; `soon` ones are named only where `announce` is true (public-copy rule: a product never announced
-   * stays out of every public surface and every llms file). ONE blurb per product per locale.
+   * Products. `live` ones are sold today; `soon` ones are named only where `announce` is true (a product not announced stays out of every public
+   * surface and every llms file). ONE blurb per product per locale.
    */
   products: [
     {
@@ -105,11 +105,34 @@ export const FACTS = {
       blurbAr: 'المخزون والمشتريات والحسابات والفروع',
       announce: true,
     },
-    // Named by Ahmad as upcoming (controller #21). `announce: false` until a Ruling confirms each name and one-liner: the Store guard
-    // `public-copy-no-coming-soon-extras` (same date, 2026-11-11) forbids announcing them, so flipping this is a deliberate Ruling.
-    { id: 'invites', status: 'soon', nameEn: 'Ebda Invites', nameAr: 'ابدأ إنفايتس', blurbEn: '', blurbAr: '', announce: false },
-    { id: 'ads', status: 'soon', nameEn: 'Ebda Ads', nameAr: 'ابدأ أدز', blurbEn: '', blurbAr: '', announce: false },
-    { id: 'quote-studio', status: 'soon', nameEn: 'Ebda Quote Studio', nameAr: 'ابدأ كوت ستوديو', blurbEn: '', blurbAr: '', announce: false },
+    // The five coming-soon products (Ahmad 2026-11-11, register COMING-SOON-2; CLAUDE.md "Public copy"; DRAIN-NO-FEATURES-1: named, not built).
+    {
+      id: 'invites',
+      status: 'soon',
+      nameEn: 'Ebda Invites',
+      nameAr: 'ابدأ إنفايتس',
+      blurbEn: 'Digital invitations, sent and tracked in one place',
+      blurbAr: 'دعوات رقمية بتبعتها وتتابعها من مكان واحد',
+      announce: true,
+    },
+    {
+      id: 'ads',
+      status: 'soon',
+      nameEn: 'Ebda Ads',
+      nameAr: 'ابدأ أدز',
+      blurbEn: 'Ad campaigns for merchants',
+      blurbAr: 'حملات إعلانية للتجار',
+      announce: true,
+    },
+    {
+      id: 'quote-studio',
+      status: 'soon',
+      nameEn: 'Ebda Quote Studio',
+      nameAr: 'ابدأ كوت ستوديو',
+      blurbEn: 'Quotes and proposals, ready to send',
+      blurbAr: 'عروض أسعار ومقترحات جاهزة للإرسال',
+      announce: true,
+    },
   ],
   /**
    * What the studio does, two tiers (decision D1). `core`: said everywhere (ebda.app, About, the company site). `lines`: the company site only
