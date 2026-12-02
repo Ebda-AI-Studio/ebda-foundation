@@ -47,11 +47,22 @@ cat > "$T/bin/lastmerge" <<EOF
 #!/usr/bin/env bash
 echo "#7 2026-12-01T00:00:00Z"
 EOF
+# stub for the brain's POST /hands/halt: records the requested halt (true = hold, false = release), answers per $T/halt.mode (ok | still | refuse | down)
+cat > "$T/bin/halt" <<EOF
+#!/usr/bin/env bash
+echo "\$1" >> "$T/halt.calls"
+case "\$(cat "$T/halt.mode" 2>/dev/null || echo ok)" in
+  ok) if [ "\$1" = true ]; then echo '{"ok":true,"halted":"HANDS_HALT is set on the Worker"}'; else echo "{\"ok\":true,\"halted\":null,\"until\":\$(( \$(date +%s) * 1000 + 21600000 ))}"; fi ;;
+  still) echo '{"ok":true,"halted":"halted: cost stop"}' ;;
+  refuse) echo '{"error":"unauthorized"}' ;;
+  down) exit 7 ;;
+esac
+EOF
 chmod +x "$T"/bin/*
 echo '{"leases":[]}' > "$T/leases.json"
 FB() { env HOME="$T/home" PATH="$T/bin:$PATH" EBDA_OS_LOCAL_ENV="$T/none.env" OS_SERVICES_ENV="$T/svc.env" OS_STATE_DIR="$T/state" OS_LOCK_DIR="$T/state/locks" OS_PROJECTS_DIR="$T/proj" \
   FALLBACK_REPOS_FILE="$T/repos.json" FALLBACK_DRAIN="$T/bin/drain.sh" FALLBACK_LEASES_CMD="$T/bin/leases" FALLBACK_LEASE_CMD="$T/bin/lease" FALLBACK_INBOX_CMD="$T/bin/inbox" \
-  FALLBACK_SEND_CMD="$T/bin/send" FALLBACK_LAST_MERGE_CMD="$T/bin/lastmerge" FALLBACK_GLOBAL_STOP="$T/home/.claude/handoff/drain.stop" FALLBACK_NO_GRACE=1 "$@"; }
+  FALLBACK_SEND_CMD="$T/bin/send" FALLBACK_LAST_MERGE_CMD="$T/bin/lastmerge" FALLBACK_HALT_CMD="$T/bin/halt" FALLBACK_GLOBAL_STOP="$T/home/.claude/handoff/drain.stop" FALLBACK_NO_GRACE=1 "$@"; }
 
 # --- 1. on: store + fdn start with their OWN canon gate and --hold-risky; wa is refused (gate missing), never the default gate
 FB bash "$OPS/fallback.sh" on > "$T/on.out" 2>&1; rc=$?
@@ -155,14 +166,46 @@ FB env FALLBACK_KEYCHAIN_CHECK_CMD=false bash "$OPS/fallback.sh" on --hands > "$
 { grep -q 'no Keychain item' "$T/h1c.out" && [ ! -f "$T/state/fallback/hands.armed" ]; } && pass "hands: no Keychain item -> not armed" || fail "hands keychain"
 FB bash "$OPS/fallback.sh" off >/dev/null 2>&1
 FB env FALLBACK_KEYCHAIN_CHECK_CMD=true bash "$OPS/fallback.sh" on --hands > "$T/h2.out" 2>&1
-{ [ -f "$T/state/fallback/hands.armed" ] && grep -q 'HANDS_HALT Worker var is NOT changed' "$T/h2.out" && grep -q 'NO dollar cap' "$T/h2.out"; } && pass "hands: armed with the key alone (no daily budget, no limit marker), says there is no dollar cap and the brain halt is untouched" || { fail "hands arm"; cat "$T/h2.out"; }
+{ [ -f "$T/state/fallback/hands.armed" ] && grep -q 'brain halt: lifted for the Mac' "$T/h2.out" && grep -q 'NO dollar cap' "$T/h2.out" && [ "$(tail -1 "$T/halt.calls")" = false ]; } && pass "hands: armed with the key alone (no daily budget, no limit marker), says there is no dollar cap, and asks the brain to lift its halt for the Mac" || { fail "hands arm"; cat "$T/h2.out"; }
 # status reports the spend ledger (per job and per day), never a cap
 mkdir -p "$T/state/fallback/hands-spend"; printf '1.2500\n0.7500\n' > "$T/state/fallback/hands-spend/$(date -u +%Y-%m-%d).usd"
 FB bash "$OPS/fallback.sh" status > "$T/hs.out" 2>&1
 { grep -q 'spend today (UTC): \$2.00 over 2 job(s), last job \$0.75' "$T/hs.out" && ! grep -q 'daily cap' "$T/hs.out"; } && pass "status reports the hands spend per day and last job, and names no daily cap" || { fail "status spend"; grep hands "$T/hs.out"; }
 rm -rf "$T/state/fallback/hands-spend"
 FB bash "$OPS/fallback.sh" off > "$T/h3.out" 2>&1
-{ [ ! -f "$T/state/fallback/hands.armed" ] && grep -q 'hands: disarmed' "$T/h3.out"; } && pass "off disarms the hands" || fail "disarm"
+{ [ ! -f "$T/state/fallback/hands.armed" ] && grep -q 'hands: disarmed; brain halt: restored' "$T/h3.out" && [ "$(tail -1 "$T/halt.calls")" = true ]; } && pass "off disarms the hands and asks the brain to put its halt back" || { fail "disarm"; cat "$T/h3.out"; }
+# the brain's halt lift must be loud when it does not happen (gap #7: a reply that said "armed" while the brain still handed out nothing)
+for mode in refuse down still; do
+  echo "$mode" > "$T/halt.mode"
+  FB env FALLBACK_KEYCHAIN_CHECK_CMD=true bash "$OPS/fallback.sh" on --hands > "$T/h6-$mode.out" 2>&1
+  { grep -q 'brain halt: NOT lifted' "$T/h6-$mode.out" && grep -q 'the hands cannot run' "$T/h6-$mode.out"; } && pass "hands: brain answer '$mode' -> reply says the halt was NOT lifted and the hands cannot run" || { fail "halt not lifted ($mode) not loud"; cat "$T/h6-$mode.out"; }
+  FB bash "$OPS/fallback.sh" off > "$T/h7-$mode.out" 2>&1
+done
+echo down > "$T/halt.mode"; FB env FALLBACK_KEYCHAIN_CHECK_CMD=true bash "$OPS/fallback.sh" on --hands >/dev/null 2>&1
+FB bash "$OPS/fallback.sh" off > "$T/h8.out" 2>&1
+{ grep -q 'brain halt: NOT restored' "$T/h8.out" && grep -q 'lapses by itself' "$T/h8.out"; } && pass "off: a brain that does not answer is reported (NOT restored, says it lapses by itself)" || { fail "off with brain down"; cat "$T/h8.out"; }
+echo ok > "$T/halt.mode"; : > "$T/halt.calls"
+FB bash "$OPS/fallback.sh" on > /dev/null 2>&1; FB bash "$OPS/fallback.sh" off > /dev/null 2>&1
+[ ! -s "$T/halt.calls" ] && pass "without --hands the brain's halt is never touched (no call on 'on' or 'off')" || fail "halt touched without --hands"
+# keepalive: while mode=on and the hands are armed, EVERY poll cycle renews the brain's release (it lapses only if this Mac or its poll dies); off never renews
+echo '{"items":[]}' > "$T/inbox.json"; : > "$T/halt.calls"; : > "$T/sent"; rm -f "$T/state/fallback/hands.keepalive-error"
+FB env FALLBACK_KEYCHAIN_CHECK_CMD=true bash "$OPS/fallback.sh" on --hands > /dev/null 2>&1
+U1="$(cat "$T/state/fallback/hands.release-until")"; sleep 1
+FB bash "$OPS/fallback.sh" poll > /dev/null 2>&1; U2="$(cat "$T/state/fallback/hands.release-until")"; sleep 1
+FB bash "$OPS/fallback.sh" poll > /dev/null 2>&1; U3="$(cat "$T/state/fallback/hands.release-until")"
+{ [ "$U2" -gt "$U1" ] && [ "$U3" -gt "$U2" ] && [ "$(grep -c false "$T/halt.calls")" = 3 ]; } && pass "keepalive: each poll cycle while on --hands renews the release (expiry moved forward twice, one renewal per cycle)" || { fail "keepalive renewals"; echo "$U1 $U2 $U3"; cat "$T/halt.calls"; }
+FB bash "$OPS/fallback.sh" status > "$T/ks.out" 2>&1
+grep -q 'brain release expires 20[0-9-]* [0-9:]* UTC (in [0-9]* min) (renewed every poll cycle)' "$T/ks.out" && pass "status shows the release expiry" || { fail "status expiry"; grep hands "$T/ks.out"; }
+FB bash "$OPS/fallback.sh" off > /dev/null 2>&1; n0="$(wc -l < "$T/halt.calls" | tr -d ' ')"
+FB bash "$OPS/fallback.sh" poll > /dev/null 2>&1; FB bash "$OPS/fallback.sh" poll > /dev/null 2>&1
+{ [ "$(wc -l < "$T/halt.calls" | tr -d ' ')" = "$n0" ] && [ "$(tail -1 "$T/halt.calls")" = true ] && [ ! -f "$T/state/fallback/hands.release-until" ]; } && pass "mode off: the brain halt is restored at once and no poll renews it afterwards" || { fail "renewal after off"; cat "$T/halt.calls"; }
+# a failing renewal is said ONCE and cleared by the next success
+FB env FALLBACK_KEYCHAIN_CHECK_CMD=true bash "$OPS/fallback.sh" on --hands > /dev/null 2>&1; : > "$T/sent"; echo down > "$T/halt.mode"
+FB bash "$OPS/fallback.sh" poll > /dev/null 2>&1; FB bash "$OPS/fallback.sh" poll > /dev/null 2>&1
+{ [ "$(grep -c 'hands keepalive FAILED' "$T/sent")" = 1 ] && grep -q 'lapses at' "$T/sent" && [ -f "$T/state/fallback/hands.keepalive-error" ]; } && pass "a failing renewal is reported once (with when the halt returns), not every minute" || { fail "keepalive failure report"; cat "$T/sent"; }
+echo ok > "$T/halt.mode"; FB bash "$OPS/fallback.sh" poll > /dev/null 2>&1
+[ ! -f "$T/state/fallback/hands.keepalive-error" ] && pass "the next successful renewal clears the failure" || fail "keepalive error not cleared"
+FB bash "$OPS/fallback.sh" off > /dev/null 2>&1
 # lease read: the Mac bearer comes from the Keychain (service ebda-os-brain-HANDS_MAC_TOKEN) when the services env has none; curl and security are stubs
 # (security records ONLY its arguments and returns a fake token; curl records the header it was handed on stdin, never to a log of real values)
 cat > "$T/bin/security" <<EOF2
