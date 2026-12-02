@@ -129,6 +129,37 @@ FB bash "$OPS/fallback.sh" on --force > "$T/on6f.out" 2>&1; sleep 1
 { [ ! -f "$T/home/.claude/handoff/drain.stop" ] && compgen -G "$T/home/.claude/handoff/drain.stop.parked-*" >/dev/null && grep -q 'global stop file parked as' "$T/on6f.out" && grep -q 't-store: drain started' "$T/on6f.out"; } && pass "--force parks the global drain.stop (renamed, not deleted) and starts" || { fail "global stop force"; cat "$T/on6f.out"; }
 FB bash "$OPS/fallback.sh" off >/dev/null 2>&1; rm -f "$T/home/.claude/handoff/"drain.stop*
 
+# --- 6b. the loop must be ALIVE after `on`, and must outlive the process that started it (2026-12-01 rehearsal 3: all three loops died within a second
+# because they were children of the launchd-run poll job; launchd kills a job's leftover process group when the job exits)
+cat > "$T/bin/dying-drain.sh" <<EOF
+#!/usr/bin/env bash
+echo "boom: lib/args.sh not found" >&2
+exit 2
+EOF
+chmod +x "$T/bin/dying-drain.sh"; : > "$T/drain.args"
+FB env FALLBACK_DRAIN="$T/bin/dying-drain.sh" FALLBACK_ALIVE_WAIT=1 bash "$OPS/fallback.sh" on > "$T/on6b.out" 2>&1; rc6b=$?
+{ [ "$rc6b" != 0 ] && grep -q 't-store: NOT RUNNING: the drain loop (pid [0-9]*) was gone 1s after it started' "$T/on6b.out" && grep -q 'boom: lib/args.sh not found' "$T/on6b.out" && ! grep -q 'drain started' "$T/on6b.out" && [ "$(cat "$T/state/fallback/mode")" = off ] && [ ! -f "$T/state/fallback/t-store.pid" ] && [ ! -f "$T/state/drain/t-store.enabled" ]; } && pass "a loop that dies right after starting is reported loudly (NOT RUNNING + its last log line), not counted as started, and leaves no pid/enabled file" || { fail "dead loop reported as started"; cat "$T/on6b.out"; }
+FB bash "$OPS/fallback.sh" off >/dev/null 2>&1; rm -f "$T/state/drain/"*.stop
+# launchd's behaviour, simulated: the job (this `on`) runs in its own process group; when its main process exits the whole group is killed
+cat > "$T/run-on.sh" <<EOF
+#!/usr/bin/env bash
+exec env HOME="$T/home" PATH="$T/bin:$PATH" EBDA_OS_LOCAL_ENV="$T/none.env" OS_SERVICES_ENV="$T/svc.env" OS_STATE_DIR="$T/state" OS_LOCK_DIR="$T/state/locks" OS_PROJECTS_DIR="$T/proj" \
+  FALLBACK_REPOS_FILE="$T/repos.json" FALLBACK_DRAIN="$T/bin/drain.sh" FALLBACK_LEASES_CMD="$T/bin/leases" FALLBACK_LEASE_CMD="$T/bin/lease" FALLBACK_INBOX_CMD="$T/bin/inbox" \
+  FALLBACK_SEND_CMD="$T/bin/send" FALLBACK_LAST_MERGE_CMD="$T/bin/lastmerge" FALLBACK_GLOBAL_STOP="$T/home/.claude/handoff/drain.stop" FALLBACK_NO_GRACE=1 FALLBACK_ALIVE_WAIT=1 \
+  bash "$OPS/fallback.sh" on
+EOF
+chmod +x "$T/run-on.sh"
+python3 -I -c '
+import os,signal,subprocess,sys
+p=subprocess.Popen(["bash",sys.argv[1]],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
+p.wait()
+try: os.killpg(p.pid,signal.SIGKILL)
+except ProcessLookupError: pass' "$T/run-on.sh"
+sleep 1
+sp="$(head -1 "$T/state/fallback/t-store.pid" 2>/dev/null)"
+{ [ -n "$sp" ] && alive "$sp"; } && pass "a loop started by 'on' survives the death of the process group that started it (launchd's kill)" || fail "loop did not survive its parent's process group being killed"
+FB bash "$OPS/fallback.sh" off >/dev/null 2>&1; rm -f "$T/state/drain/"*.stop
+
 # --- 7. hands arming: needs only the Keychain item; NO dollar cap and no Console limit marker is required (OS-FALLBACK-2)
 : > "$T/svc.env"
 FB env FALLBACK_KEYCHAIN_CHECK_CMD=false bash "$OPS/fallback.sh" on --hands > "$T/h1c.out" 2>&1
