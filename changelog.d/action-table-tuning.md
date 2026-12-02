@@ -1,1 +1,0 @@
-- ACTION-TABLE-1 (os/config/action-table.json, os/ops/hooks/action-table.sh, os/ops/tests/action-table.test.sh): read-only git over subprocess and a quoted-heredoc script no longer queue as money-out/dynamic-code; API-level refund, payout and transfer POSTs now queue
