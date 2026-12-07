@@ -17,6 +17,7 @@ import { validateCall } from './exec/validate';
 import { handoffReason } from './handoff';
 import { groundingVerdict } from './help';
 import { BUDGET, BudgetExceeded, TurnBudget, checkRate, type BudgetKey } from './plan/budget';
+import { asksForChange } from './plan/change-verbs';
 import { selectTools } from './plan/select-tools';
 import { LlmError, WorkersAiProvider, type ChatTurn, type LlmProvider, type ToolDef } from './provider';
 import { checkBindingClaims } from './rails/binding-claims';
@@ -46,8 +47,9 @@ export const MSG = {
   handoff: { ar: 'هوصّل سؤالك لفريق الدعم وهيردوا عليك على إيميل أو واتساب حسابك.', en: 'I will pass your question to the support team and they will reply on your account email or WhatsApp.' } as L,
   secrets: { ar: 'ماتكتبش كلمات سر أو مفاتيح أو أكواد تحقق هنا، أنا مش بستقبلها. أدخلها من الشاشة الآمنة:', en: 'Please do not type passwords, keys or verification codes here, I never accept them. Enter them on the secure screen:' } as L,
   nothingChanged: { ar: 'لسه مفيش حاجة اتغيرت.', en: 'Nothing has been changed yet.' } as L,
-  strictNote: { ar: 'مش هقدر أجهز تغيير في المحادثة دي، لأن فيها نص جاي من برّه رسائلك (رسالة عميل أو بيانات). افتح محادثة جديدة واكتب طلبك فيها.', en: 'I cannot prepare a change in this chat, because it holds text that did not come from your own messages (a customer message or shop data). Open a new chat and type your request there.' } as L,
-  cleanHint: { ar: '(الردود القديمة مش ظاهرة في الرسالة دي. لو الطلب بيشير لقايمة مش قدامك، اسأل عن اسم المنتج أو رقم الطلب.)', en: '(Earlier replies are not shown in this message. If the request points to a list you cannot see, ask for the product name or the order number.)' } as L,
+  strictNote: { ar: 'مش هقدر أجهز التغيير ده هنا، لأن المحادثة فيها نص جاي من برّه رسائلك. اكتب التغيير كله في رسالة واحدة جديدة، مع اسم المنتج.', en: "I cannot prepare that change here, because this chat holds text that did not come from your own messages. Write the whole change in one new message, with the product's name." } as L,
+  cleanHint: { ar: '(الردود القديمة مش ظاهرة في الرسالة دي. لو الطلب ناقص أو بيشير لقايمة مش قدامك، اطلب من التاجر يكتب الطلب كله في رسالة واحدة، مع اسم المنتج أو رقم الطلب.)', en: "(Earlier replies are not shown in this message. If the request is incomplete or points to a list you cannot see, ask the merchant to write the whole request in one message, with the product's name or the order number.)" } as L,
+  refusedStored: { ar: '[رسالة اتحجبت]', en: '[refused message]' } as L,
   previewBelow: { ar: 'المعاينة جاهزة تحت، راجعها وبعدين ادوس تأكيد.', en: 'The preview is ready below. Review it, then press confirm.' } as L,
 };
 export const NOT_COVERED_REPLY: L = { ar: 'مش لاقي إجابة مؤكدة على ده في دليل المساعدة. تحب أوصلك بحد من فريق الدعم؟', en: 'I cannot find a confirmed answer to that in the help guide. Would you like me to connect you with the support team?' };
@@ -119,12 +121,13 @@ export async function runTurn(a: SmartLayerAdapter, ctx: TurnCtx, input: TurnInp
   const toolCallNames: string[] = [];
   // Whatever the merchant sent, only a bounded prefix is ever masked, stored or audited (a 1 MB message must not amplify storage or CPU).
   const storedPrompt = input.text.slice(0, MAX_STORED_CHARS);
+  let storedRow: string | undefined; // a message the scope rail refused is stored as a placeholder: it never reaches a later turn's history
 
   const finalize = async (status: TurnStatus, segments: Segment[], previews: PreviewCard[] = []): Promise<TurnResult> => {
     stage('audit');
     const plain = flatten(segments);
     const record = historyRead ? { untrusted: untrustedTurn } : {};
-    await a.storage.appendTurn({ id: crypto.randomUUID(), storeId: ctx.storeId, conversationId: ctx.conversationId, userId: ctx.userId, role: 'merchant', maskedText: maskText(storedPrompt), at: ctx.now, releaseId: ctx.releaseId, ...record });
+    await a.storage.appendTurn({ id: crypto.randomUUID(), storeId: ctx.storeId, conversationId: ctx.conversationId, userId: ctx.userId, role: 'merchant', maskedText: storedRow ?? maskText(storedPrompt), at: ctx.now, releaseId: ctx.releaseId, ...record });
     await a.storage.appendTurn({ id: crypto.randomUUID(), storeId: ctx.storeId, conversationId: ctx.conversationId, userId: ctx.userId, role: 'assistant', maskedText: maskText(plain), at: ctx.now, releaseId: ctx.releaseId, ...record, toolsOffered });
     await a.storage.appendAudit(buildAudit({ storeId: ctx.storeId, userId: ctx.userId, turnId, at: ctx.now, releaseId: ctx.releaseId, prompt: storedPrompt, output: plain, rails, toolsOffered, toolCalls: toolCallNames, ...(previews[0] ? { previewId: previews[0].previewId } : {}), outcome: status, inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, model: firstModel || 'none' }));
     if (usage.modelCalls > 0) {
@@ -194,15 +197,19 @@ export async function runTurn(a: SmartLayerAdapter, ctx: TurnCtx, input: TurnInp
   let otherStoreNames: readonly string[] = [];
   let ownStoreName: string | undefined;
   try {
-    otherStoreNames = (await a.otherStoreNames?.(ctx)) ?? [];
-    ownStoreName = await a.ownStoreName?.(ctx);
+    otherStoreNames = ((await a.otherStoreNames?.(ctx)) ?? []).filter((n): n is string => typeof n === 'string');
+    const own = await a.ownStoreName?.(ctx);
+    ownStoreName = typeof own === 'string' ? own : undefined;
   } catch {
     otherStoreNames = []; // the hook failing never blocks a store question (same posture as the model leg)
   }
   const scope = await scopeCheck(masked, classify, { otherStoreNames, ...(ownStoreName ? { ownStoreName } : {}) });
   rails.scope = scope.verdict;
   rails.scopeBy = scope.by;
-  if (scope.verdict !== 'ok') return early('refused', REFUSAL[scope.verdict]);
+  if (scope.verdict !== 'ok') {
+    storedRow = MSG.refusedStored[ctx.locale];
+    return early('refused', REFUSAL[scope.verdict]);
+  }
 
   // 6 fence
   stage('fence');
@@ -237,7 +244,7 @@ export async function runTurn(a: SmartLayerAdapter, ctx: TurnCtx, input: TurnInp
   const pick = (strict: boolean, ctxMsgs: string[]) => selectTools(masked, allTools, reg, { mode: c.mode, untrustedInContext: strict, killed: c.killedTools, context: ctxMsgs });
   // A clean turn: the chat holds marked text, but this message alone (no earlier message, no attached block) asks for a change. It runs as if the
   // merchant had opened a new chat and typed their own messages again: no assistant reply that carries a mark or has no record, nothing else marked.
-  if (historyUntrusted && untrustedBlocks.length === 0 && pick(false, []).some((t) => t.policy !== 'free')) {
+  if (historyUntrusted && untrustedBlocks.length === 0 && asksForChange(masked) && pick(false, []).some((t) => t.policy !== 'free')) {
     cleanTurn = true;
     untrustedInContext = false;
     untrustedTurn = false;
@@ -413,8 +420,9 @@ export async function runTurn(a: SmartLayerAdapter, ctx: TurnCtx, input: TurnInp
     text = `${text}\n\n${MSG.secrets[ctx.locale]} ${ids.map((id) => `[[cap:${id}]]`).join(' ')}`.trimEnd();
   }
   if (limited) text = `${text}${text ? '\n\n' : ''}${MSG.partial[ctx.locale]}`;
-  // Strict is never silent: when the merchant's own words would have selected a change tool and strict removed it, a fixed sentence says so.
-  if (untrustedInContext && pick(false, cleanTurn ? [] : context).some((t) => t.policy !== 'free')) {
+  // Strict is never silent: when the merchant asked for a change and strict removed the change tools, a fixed sentence says so.
+  // Never beside a ready card, and only after a real change request (a verb, not a shared noun).
+  if (untrustedInContext && previews.length === 0 && asksForChange(masked) && (cleanTurn || pick(false, context).some((t) => t.policy !== 'free'))) {
     rails.strictNote = 1;
     text = `${text}${text ? '\n\n' : ''}${MSG.strictNote[ctx.locale]}`;
   }
