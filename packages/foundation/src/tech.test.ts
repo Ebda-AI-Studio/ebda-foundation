@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { TECH } from './tech';
+// @ts-expect-error plain .mjs library of the repo, no types
+import { vendoredSet } from '../../../lib/foundation.mjs';
 import { cssIssues, fontFamilyIssues, orangeIssues, targetSizeIssues, arabicSpacingIssues } from './design-guards';
 
 const css = readFileSync(new URL('./tech.css', import.meta.url), 'utf8');
@@ -25,21 +27,69 @@ describe('tech language (HERO-OK-1)', () => {
     expect(ratio(TECH.lift, TECH.canvas)).toBeGreaterThanOrEqual(8.5);
     expect(ratio(TECH.muted, TECH.panel)).toBeGreaterThanOrEqual(4.5);
     expect(ratio(TECH.lift, TECH.panel)).toBeGreaterThanOrEqual(4.5);
-    expect(ratio(TECH.lineStrong, TECH.canvas)).toBeGreaterThanOrEqual(3); // chip borders are UI components (1.4.11)
+    expect(ratio(TECH.lineStrong, TECH.canvas)).toBeGreaterThanOrEqual(3); // notification and rule lines are UI components (1.4.11)
   });
-  it('motion tokens equal TECH.motion and the brass light equals TECH.light', () => {
+  it('day side tokens equal TECH.day (cream and tint bands)', () => {
+    expect(token('ink')).toBe(TECH.day.ink);
+    expect(token('ink-muted')).toBe(TECH.day.inkMuted);
+    expect(token('hair')).toBe(TECH.day.hair);
+    expect(token('tint')).toBe(TECH.day.tint);
+    expect(token('soft')).toBe(TECH.soft);
+    expect(ratio(TECH.day.inkMuted, TECH.day.tint)).toBeGreaterThanOrEqual(4.5);
+    expect(ratio(TECH.soft, TECH.canvas)).toBeGreaterThanOrEqual(12);
+  });
+  it('motion tokens equal TECH.motion and the brass light equals TECH.light (.12 / .04)', () => {
     expect(token('step')).toBe(`${TECH.motion.step}s`);
-    expect(token('line-dur')).toBe(`${TECH.motion.lineDur}s`);
     expect(token('delay')).toBe(`${TECH.motion.delay}s`);
     expect(token('stagger')).toBe(`${TECH.motion.stagger}s`);
     expect(token('snap')).toBe(`${TECH.motion.snapPx}px`);
+    expect(token('ease')).toBe(TECH.motion.ease);
+    expect(token('ease-calm')).toBe(TECH.motion.easeCalm);
     const [a, b] = TECH.light.alpha;
     expect(css).toContain(`radial-gradient(closest-side, rgb(${TECH.light.rgb} / ${a}), rgb(${TECH.light.rgb} / ${b}) ${TECH.light.stops[1]}%, transparent ${TECH.light.stops[2]}%)`);
     expect(css.match(/radial-gradient\(/g)).toHaveLength(1); // one brass light per page, nothing else glows
   });
-  it('event chips: 152px, 14px gap, three of four on phones', () => {
+  it('notifications: three, 206px, 18px from the product, tops 16 / 44 / 70, dark card', () => {
     expect(css).toContain(`inline-size: ${TECH.events.widthPx}px; --ebda-gap: ${TECH.events.gapPx}px`);
-    expect(css).toContain('.ebda-events li[data-ev="last"] { display: none; }');
+    expect(css).toContain(`calc(50% - var(--ebda-pw) / 2 - var(--ebda-gap) - ${TECH.events.widthPx}px)`);
+    TECH.events.tops.forEach((t, i) => expect(css).toContain(`.ebda-events li:nth-child(${i + 1}) { top: ${t}%; }`));
+    expect(css).not.toContain('.ebda-events li:nth-child(4)');
+    expect(css).toContain(`background: ${TECH.events.bg}`);
+  });
+  it('what the approved pages removed is gone: silver ring, connector lines and dots, AI console, the 4th chip', () => {
+    expect(css).not.toMatch(/ebda-hero-visual::after|ebda-console|ebda-ev-line|data-ev|ebda-events li::after|ebda-events b::before|169 177 175/);
+  });
+  it('the product screen is a light surface on night (TECH.screen) and carries no shadow or glow', () => {
+    const t = (n: string) => new RegExp(`--ebda-screen-${n}:\\s*([^;]+);`).exec(css)?.[1]?.trim();
+    expect(t('ink')).toBe(TECH.screen.ink);
+    expect(t('muted')).toBe(TECH.screen.muted);
+    expect(t('line')).toBe(TECH.screen.line);
+    expect(t('soft')).toBe(TECH.screen.soft);
+    expect(css).toContain(`border-radius: ${TECH.screen.radiusPx}px; background: #FFF`);
+    expect(ratio(TECH.screen.ink, '#FFFFFF')).toBeGreaterThanOrEqual(15);
+    expect(ratio(TECH.screen.muted, '#FFFFFF')).toBeGreaterThanOrEqual(4.5);
+    const screen = css.slice(css.indexOf('.ebda-screen {'), css.indexOf('/* ---------- header night state'));
+    expect(screen).not.toMatch(/box-shadow|gradient|filter/);
+  });
+  it('headline sizes equal TECH.type (home hero, very large type hero, section headings)', () => {
+    expect(css).toContain(`font-size: ${TECH.type.hero}; line-height: 1.12`);
+    expect(css).toContain(`font-size: ${TECH.type.heroType}; line-height: 1.04`);
+    expect(css).toContain(`font-size: ${TECH.type.heroTypeAr}; line-height: 1.14`);
+    expect(css).toContain(`font-size: ${TECH.type.section}; font-weight: 600`);
+    expect(css).toContain(`font-size: ${TECH.type.sectionLarge}; line-height: 1.35`);
+  });
+  it('ruled list: 5fr / 7fr rows, rule above, hairline below, result 56ch, example muted, one column on phones', () => {
+    expect(css).toContain('grid-template-columns: minmax(0, 5fr) minmax(0, 7fr)');
+    expect(css).toContain('border-block-start: 1px solid currentColor');
+    expect(css).toContain('.ebda-rules > li .ebda-rules-ex { margin-block-start: 4px; color: var(--ebda-tech-ink-muted); }');
+    expect(css).toContain('max-inline-size: 56ch');
+    expect(css).toContain('@media (max-width: 800px) { .ebda-rules > li { grid-template-columns: minmax(0, 1fr); } }');
+  });
+  it('the sync step vendors tech.css and tech.ts into a product (and not the test)', () => {
+    const rels = (vendoredSet() as [string, string][]).map(([rel]) => rel);
+    expect(rels).toContain('tech.css');
+    expect(rels).toContain('tech.ts');
+    expect(rels).not.toContain('tech.test.ts');
   });
   it('every animation and transition sits under prefers-reduced-motion: no-preference (reduced motion = finished state)', () => {
     const outside = css.replace(/@media \(prefers-reduced-motion: no-preference\) \{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}/g, '');
@@ -49,7 +99,7 @@ describe('tech language (HERO-OK-1)', () => {
   it('motion is transform and opacity only (no layout properties in keyframes)', () => {
     for (const k of css.match(/@keyframes[^{]+\{(?:[^{}]|\{[^{}]*\})*\}/g) ?? []) expect(k).not.toMatch(/\b(?:width|height|top|left|right|margin|padding|inline-size|block-size)\s*:/);
   });
-  it('RTL: sides are logical except the chip positions (left/right are the screen sides of the product, mirrored by data-side in markup)', () => {
+  it('RTL: sides are logical except the notification positions (left/right are the screen sides of the product, mirrored by data-side in markup)', () => {
     expect(css).not.toMatch(/text-align:\s*(?:left|right)/);
     expect(css).toContain('border-block-end: 1px solid var(--ebda-tech-line)');
   });
