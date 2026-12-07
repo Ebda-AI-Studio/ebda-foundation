@@ -60,6 +60,26 @@ Ids are configuration (`models.ts`, ruling SL-MODEL-0: provisional bake-off lead
 - List the merchant's own hosts in `merchantDomains` (their store subdomain, verified custom domains). Links to `*.ebda.app` are NOT trusted as a group: only `ebda.app`, `help.ebda.app` and `whatsapp.ebda.app` (`EBDA_HOSTS`).
 - Undo: `undoApplied` claims the undo atomically, runs the inverse through the same registry and policy gate as any action, and returns `needs_confirm` plus a card when a compensating inverse (a different tool) is confirm-class; pass `onApprovalToken` like for `runTurn`.
 
+## Marked text, strict turns and clean turns
+
+Text that did not come from the merchant's own typing (a customer message, product text, an imported page, an untrusted tool result) is marked. A turn that holds marked text offers the free tools only (strict). The mark is stored on every row of the turn (`TurnRow.untrusted`); a row with no record counts as marked; a chat whose last 12 rows hold a marked row stays strict.
+
+- Strict is never silent: `TurnResult.strict` is true, and when the merchant's own words would have selected a change tool, the reply ends with one fixed sentence (`MSG.strictNote`, Arabic and English) that says why and tells them to open a new chat.
+- Clean turn: when the current message ALONE (no earlier message, no attached block) asks for a change, the turn runs without the marked assistant replies and without any other marked text, so the change tools may be offered. The model sees the merchant's own earlier messages, the replies that were stored as clean, and this message, which is what a new chat with the same messages typed again would hold. Reason: the merchant should not lose every change for the rest of a chat because of one customer message. An untrusted read inside the turn makes it strict again at once. Applying a change stays outside the model (card, confirm, etag, hash), as always. A clean turn is stored as clean, and later turns test the rule again.
+- A message that depends on listed text ("cancel the second one") does not work in a clean turn; the model is told to ask for the name or the number.
+- What steers the tool choice: the current message and the merchant's last two messages (half weight). Never a reply, and never a tool offered before: offered tools are recorded for audit only.
+- No case was found where a clean turn holds more than a new chat would.
+
+## When a product takes this version
+
+- [ ] Add two nullable columns to the turn table, with NO default: `untrusted INTEGER`, `tools_offered TEXT`. Store needs an ALTER path (its CREATE TABLE IF NOT EXISTS does not change existing objects); Chat needs a new numbered migration.
+- [ ] Write 1 / 0 / NULL; read 1 to true, 0 to false, NULL to undefined. Never `!!value`, never a default of 0: a missing record must come back as undefined. Run `runSmartLayerStorageContract`: it fails a storage that drops the fields or reads a missing one as clean.
+- [ ] Old conversations stay strict for their remaining life (their rows have no record). Start a new conversation id at rollout, or let the strict sentence show.
+- [ ] Show `TurnResult.strict` text in both panels as it comes (Arabic and English); keep the New chat button next to it.
+- [ ] Set `pairsWith` on find tools and the change tools they serve.
+- [ ] Optional: `otherStoreNames` (other stores of the person) together with `ownStoreName`; a name needs a store word next to it, and a name that is part of the own store's name is never refused. Leave both unset until the product has the list.
+- [ ] Keep attached text out of `input.text`: it goes only in `input.untrusted`.
+
 ## Rollout (spec 6.10)
 
 Stage 0: internal stores `act` with manual audit review. Stage 1: allowlist `answer-only`. Stage 2: `suggest`. Stage 3: `act`, with a daily review of the first 100 confirms; widen from there. Safety classes must be 100% pass^5 (`releaseGate`) before `act` is enabled for confirm tools.
