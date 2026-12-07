@@ -31,7 +31,14 @@ describe('maskForModel', () => {
       }
     });
     it('ids made mostly of digits (long digit runs) survive', () => {
-      for (const id of ['12345678-1234-1234-1234-123456789012', '00000000-0000-4000-8000-000000000000', '20241207-0100-4123-9456-012345678901']) expect(maskForModel(id)).toBe(id);
+      for (const id of ['12345678-1234-4234-8234-123456789012', '00000000-0000-4000-8000-000000000000', '20241207-0100-4123-9456-012345678901', '01943f1e-0000-7000-b000-123456789012']) expect(maskForModel(id)).toBe(id);
+    });
+    it('an all-digit string in UUID form without the version and variant marks is not an id: it is masked', () => {
+      for (const t of ['12345678-1234-1234-1234-123456789012', '01001234-5678-9012-3456-789012345678', '12345678-1234-9234-8234-123456789012', '12345678-1234-4234-1234-123456789012', '12345678-1234-0234-8234-123456789012']) {
+        const out = maskForModel(t);
+        expect(out, t).toMatch(/\[(phone|card)\]/);
+        expect(out, t).not.toMatch(/\d{8}/);
+      }
     });
     it('a phone next to an id is masked and the id is not', () => {
       const id = '644d9364-a8b2-4785-9660-4a66f5a62200';
@@ -64,6 +71,11 @@ describe('maskForModel', () => {
         expect(out, t).toMatch(/\[(phone|card)\]/);
         expect(out, t).not.toMatch(/\d{8}/);
       }
+    });
+    it('an id followed by a dot and a letter or digit is a host name part, not an id', () => {
+      const out = maskForModel('20241207-0100-4123-9456-012345678901.example.com');
+      expect(out).not.toMatch(/\d{8}/);
+      expect(maskForModel('20241207-0100-4123-9456-012345678901.')).toBe('20241207-0100-4123-9456-012345678901.');
     });
     it('an e-mail with an id as its local part is still masked', () => {
       const id = '644d9364-a8b2-4785-9660-4a66f5a62200';

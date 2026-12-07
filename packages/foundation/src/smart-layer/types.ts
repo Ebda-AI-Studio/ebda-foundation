@@ -104,12 +104,14 @@ export interface TurnResult {
   previews: PreviewCard[];
   usage: { inputTokens: number; outputTokens: number; modelCalls: number };
   turnId: string;
+  /** True when this turn ran with the free tools only because marked text (customer text, product text, an untrusted read) was in its context. A panel may offer "new chat" next to it. */
+  strict: boolean;
 }
 
 export interface TurnRow { id: string; storeId: string; conversationId: string; userId: string; role: 'merchant' | 'assistant'; maskedText: string; at: number; releaseId: string;
   /** Whether untrusted content (an attached block or an untrusted tool result) was in this turn. A turn without this record (stored before it existed) counts as untrusted. */
   untrusted?: boolean;
-  /** The tool names the engine really offered in this turn (set on the assistant row); the next turn may carry them over, never the words of the reply. */
+  /** The tool names the engine really offered in this turn (set on the assistant row). Recorded for audit and review only; they never steer a later turn. */
   toolsOffered?: string[] }
 export interface AuditRow {
   id: string; storeId: string; userId: string; turnId: string; at: number; releaseId: string;
@@ -174,6 +176,8 @@ export interface SmartLayerAdapter {
   /** Capability id of the secure screen where the merchant enters a secret of this kind (a deep link, never typed in chat). */
   /** Names of OTHER stores the person may know (their other stores). A request for such a store's data by name is refused like "another store". The engine holds no store list; the product decides what to pass. */
   otherStoreNames?(ctx: TurnCtx): Promise<readonly string[]>;
+  /** The name of the store this turn runs in. A name that is part of it is never taken for another store (a chain: "Dahab" and "Dahab Kids"). */
+  ownStoreName?(ctx: TurnCtx): Promise<string | undefined>;
   secureScreen?(kind: 'meta_token' | 'cf_token' | 'api_key' | 'password' | 'jwt' | 'card' | 'private_key'): string | null;
   ai: AiBinding;
   models: ModelRouting;

@@ -86,11 +86,9 @@ describe('selectTools', () => {
         expect(named(reply, { context: ask })).toContain('bulk_price');
       });
     }
-    it('recorded tool names of the previous turn carry over, still under every filter', () => {
-      expect(named('الاول', { carry: ['bulk_price'] })).toContain('bulk_price');
-      expect(named('الاول', { carry: ['bulk_price'], killed: new Set(['bulk_price']) })).not.toContain('bulk_price');
-      expect(named('الاول', { carry: ['bulk_price'], untrustedInContext: true })).not.toContain('bulk_price');
-      expect(named('الاول', { carry: ['bulk_price'], mode: 'answer-only' })).not.toContain('bulk_price');
+    it('without earlier merchant messages a short reply gets no change tool: nothing offered before is renewed', () => {
+      expect(named('الاول')).not.toContain('bulk_price');
+      expect(named('الاول', { context: [] })).not.toContain('bulk_price');
     });
     it('the current message outranks the earlier ones', () => {
       const out = named('خصم كوبون', { context: ['عايز اغير سعر كل المنتجات'] }).filter((n) => !['help_search', 'show_me_where'].includes(n));
@@ -120,12 +118,23 @@ describe('selectTools', () => {
       expect(selectTools('فين طلباتي', pair(), view(base), { ...o, killed: new Set(['change_price']) }).map((t) => t.name)).not.toContain('change_price');
       expect(selectTools('فين طلباتي', pair(), view(base), { ...o, untrustedInContext: true }).map((t) => t.name)).not.toContain('change_price');
     });
-    it('paired groups keep the cap: never more than max, a group that does not fit whole is skipped', () => {
+    it('a group that does not fit whole is cut down to the matched tool while a slot is free, never dropped', () => {
+      const names = ['a0', 'a1', 'a2', 'b0', 'b1', 'b2', 'c0'];
+      const caps = names.map((n) => cap(`h.${n}`, `منتج ${n}`, `Product ${n}`, ['خصم منتج']));
+      const pairs: Record<string, string[]> = { a0: ['a1', 'a2'], b0: ['b1', 'b2'] };
+      const set: ToolSpec[] = names.map((n, i) => ({ ...tool(n, caps[i]!.id, 'product discount'), ...(pairs[n] ? { pairsWith: pairs[n] } : {}) }));
+      const out = selectTools('خصم منتج', set, view(caps), { ...o, max: 4, always: [] }).map((t) => t.name);
+      expect(out).toHaveLength(4);
+      expect(out).toContain('b0'); // its group of three does not fit after the first group, so it comes alone
+      expect(out).not.toContain('c0');
+    });
+    it('paired groups keep the cap: never more than max, and a pair that fits travels together', () => {
       const caps = Array.from({ length: 20 }, (_, i) => cap(`g.c${i}`, `منتج ${i}`, `Product ${i}`, ['خصم منتج']));
       const many = caps.map((c, i) => ({ ...tool(`t${i}`, c.id, 'product discount'), ...(i % 2 === 0 ? { pairsWith: [`t${i + 1}`] } : {}) }));
       const out = selectTools('خصم منتج', many, view(caps), o).map((t) => t.name);
       expect(out.length).toBeLessThanOrEqual(15);
-      for (const n of out) { const i = Number(n.slice(1)); expect(out.includes(`t${i % 2 ? i - 1 : i + 1}`)).toBe(true); }
+      const alone = out.filter((n) => { const i = Number(n.slice(1)); return !out.includes(`t${i % 2 ? i - 1 : i + 1}`); });
+      expect(alone.length).toBeLessThanOrEqual(1); // only the last free slot may take a tool without its partner
     });
   });
 });

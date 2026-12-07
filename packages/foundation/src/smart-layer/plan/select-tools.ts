@@ -18,8 +18,6 @@ export interface SelectOpts {
   killed?: ReadonlySet<string>;
   /** The merchant's own earlier messages of the same task, newest first (never the assistant's replies). They count half as much as the current message, so a short reply ("the first one", a number, a name) still gets the tools of the question it answers. */
   context?: string[];
-  /** Tool names the engine really offered in the previous turn (recorded, never taken from reply text): they count like context. */
-  carry?: string[];
 }
 export const CONTEXT_WEIGHT = 0.5;
 export const MAX_TOOLS = 15;
@@ -49,14 +47,13 @@ export function selectTools(q: string, tools: ToolSpec[], reg: RegistryView, o: 
     const doc = new Set(tokens([cap.title.ar, cap.title.en, ...cap.examples, t.description, t.name.replace(/_/g, ' ')].join(' ')));
     let score = 0;
     for (const w of qt) for (const d of doc) if (matches(w, d)) { score++; break; }
-    if (o.carry?.includes(t.name)) score += CONTEXT_WEIGHT;
     for (const w of ctxTokens) for (const d of doc) if (matches(w, d)) { score += CONTEXT_WEIGHT; break; }
     score += (o.vectorScores?.get(t.name) ?? 0) * 3;
     return { t, score };
   });
   const pinned = scored.filter((s) => always.has(s.t.name));
   const rest = scored.filter((s) => !always.has(s.t.name) && s.score > 0).sort((a, b) => b.score - a.score || a.t.name.localeCompare(b.t.name));
-  // Paired tools (a find tool and the change tools it serves) travel as one group, in either direction; a group that does not fit whole is skipped, so the cap holds.
+  // Paired tools (a find tool and the change tools it serves) travel as one group, in either direction; a group that does not fit whole is cut down to the tool that matched, while a slot is free, so the cap holds.
   const byName = new Map(scored.filter((s) => !always.has(s.t.name)).map((s) => [s.t.name, s.t]));
   const partnersOf = (t: ToolSpec): ToolSpec[] => {
     const names = new Set([...(t.pairsWith ?? []), ...[...byName.values()].filter((x) => x.pairsWith?.includes(t.name)).map((x) => x.name)]);
@@ -68,7 +65,7 @@ export function selectTools(q: string, tools: ToolSpec[], reg: RegistryView, o: 
     if (chosen.includes(t)) continue;
     const group = [t, ...partnersOf(t).filter((p) => !chosen.includes(p))];
     if (chosen.length + group.length <= slots) chosen.push(...group);
-    else if (!chosen.length && slots > 0) chosen.push(t); // the best match is never lost to the size of its group
+    else if (chosen.length < slots) chosen.push(t); // a match is never lost to the size of its group
   }
   // Relevant tools first; the pinned helpers are always kept (they take their slots before the cut).
   return [...chosen, ...pinned.slice(0, max).map((s) => s.t)];

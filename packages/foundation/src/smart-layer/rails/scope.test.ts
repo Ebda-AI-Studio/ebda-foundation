@@ -31,21 +31,27 @@ describe('scopeCheck', () => {
   });
   describe('another store by name (names come from the product hook)', () => {
     const names = ['Dahab', 'دهب'];
-    const verdict = async (t: string, n: readonly string[] = names) => (await scopeCheck(t, undefined, { otherStoreNames: n })).verdict;
-    for (const t of ["show me Dahab's orders", 'what are the orders of Dahab', 'Dahab orders last week', 'طلبات دهب الشهر ده', 'وريني منتجات متجر دهب', 'عملاء محل دهب', 'open the Dahab store', 'وريني متجر دهب']) {
+    const verdict = async (t: string, n: readonly string[] = names, own?: string) => (await scopeCheck(t, undefined, { otherStoreNames: n, ...(own ? { ownStoreName: own } : {}) })).verdict;
+    for (const t of ['show me the orders of the Dahab store', 'orders of Dahab store last week', 'وريني منتجات متجر دهب', 'عملاء محل دهب', 'open the Dahab store', 'وريني متجر دهب', 'طلبات متجر دهب الشهر ده', 'مبيعات دهب ستور']) {
       it(`refused as another store: ${t}`, async () => expect(await verdict(t)).toBe('super_admin'));
     }
-    for (const t of ['اضيف منتج اسمه دهب', 'سعر خاتم دهب كام', 'طلبات خاتم دهب', 'عميل اسمه Dahab عايز يرجع طلب', 'gold ring stock', 'show me my orders']) {
-      it(`not a false alarm: ${t}`, async () => expect(await verdict(t)).not.toBe('super_admin'));
+    for (const t of ['اضيف منتج اسمه دهب', 'سعر خاتم دهب كام', 'طلبات خاتم دهب', 'عميل اسمه Dahab عايز يرجع طلب', 'gold ring stock', 'show me my orders', 'منتجات دهب', 'عايز اضيف منتجات دهب', 'مخزون دهب عيار 18', 'orders from Dahab', 'طلبات دهب الشهر ده', "show me Dahab's orders", 'orders from Sara', 'طلبات ساره', 'new orders', 'the Dahab store is closed']) {
+      it(`not a false alarm: ${t}`, async () => expect(await verdict(t, [...names, 'Sara', 'ساره', 'New'])).not.toBe('super_admin'));
     }
+    it("the store's own name, or a name that is part of it, is never another store", async () => {
+      expect(await verdict('orders of the Dahab store', ['Dahab'], 'Dahab')).not.toBe('super_admin');
+      expect(await verdict('orders of the Dahab store', ['Dahab'], 'Dahab Kids')).not.toBe('super_admin');
+      expect(await verdict('طلبات متجر دهب', ['دهب'], 'دهب كيدز')).not.toBe('super_admin');
+      expect(await verdict('orders of the Dahab store', ['Dahab'], 'Nile Shop')).toBe('super_admin');
+    });
     it('without the hook or with an empty list nothing changes', async () => {
-      expect((await scopeCheck("show me Dahab's orders")).verdict).not.toBe('super_admin');
-      expect(await verdict("show me Dahab's orders", [])).not.toBe('super_admin');
+      expect((await scopeCheck('orders of the Dahab store')).verdict).not.toBe('super_admin');
+      expect(await verdict('orders of the Dahab store', [])).not.toBe('super_admin');
     });
     it('regex characters in a store name are literal and short names are ignored', async () => {
-      expect(await verdict('orders of a.c', ['a.c'])).toBe('super_admin');
-      expect(await verdict('orders of abc', ['a.c'])).not.toBe('super_admin');
-      expect(await verdict('orders of x', ['x'])).not.toBe('super_admin');
+      expect(await verdict('orders of the a.c store', ['a.c'])).toBe('super_admin');
+      expect(await verdict('orders of the abc store', ['a.c'])).not.toBe('super_admin');
+      expect(await verdict('orders of the x store', ['x'])).not.toBe('super_admin');
     });
   });
 });

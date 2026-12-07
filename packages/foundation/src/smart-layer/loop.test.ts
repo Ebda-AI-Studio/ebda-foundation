@@ -383,7 +383,7 @@ describe('runTurn: follow-up replies, ids and store names', () => {
     const f = fakeAdapter();
     f.adapter.otherStoreNames = async () => ['Dahab'];
     const p = scriptedProvider([]);
-    const r = await runTurn(f.adapter, f.ctx(), { text: "show me Dahab's orders" }, { provider: p, classify });
+    const r = await runTurn(f.adapter, f.ctx(), { text: 'show me the orders of the Dahab store' }, { provider: p, classify });
     expect(r.status).toBe('refused');
     expect(p.requests).toHaveLength(0);
     const g = fakeAdapter();
@@ -394,8 +394,12 @@ describe('runTurn: follow-up replies, ids and store names', () => {
     const rowsOf = (f: ReturnType<typeof fakeAdapter>) => f.storage.turns;
     it('the words of the assistant reply never add a tool to the next turn', async () => {
       const f = fakeAdapter();
-      const p = scriptedProvider([say('اغير اسم المنتج وامسح المنتج'), say('تمام')]);
+      const reply = 'تقدر تغير اسم المنتج وتمسح المنتج من صفحة المنتجات، ده بسيط';
+      const p = scriptedProvider([say(reply), say('تمام، ده اللي حصل')]);
       await runTurn(f.adapter, f.ctx(), { text: 'اقرا رسالة العميل' }, { provider: p, classify });
+      // the reply itself was stored whole (no regenerated line took its place), so the next turn really has the words in its history
+      expect(f.storage.turns[1]!.maskedText).toBe(reply);
+      expect(p.requests).toHaveLength(1);
       expect(f.storage.turns[1]!.toolsOffered).not.toContain('rename_product');
       const before = p.requests.length;
       await runTurn(f.adapter, f.ctx(), { text: 'الأول' }, { provider: p, classify });
@@ -403,37 +407,162 @@ describe('runTurn: follow-up replies, ids and store names', () => {
       expect(offered).not.toContain('rename_product');
       expect(offered).not.toContain('delete_product');
     });
-    it('a turn with untrusted content keeps the next turn strict: free tools only, even for a normal ask', async () => {
+    const ok = () => say('تمام، ده اللي حصل'); // one Egyptian marker: the register check keeps it, no regenerate takes the next scripted line
+    const BLOCK = { kind: 'customer_message' as const, text: 'رسالة عميل عادية' };
+    const POISON = 'ده رد قديم فيه كلام جه من عميل';
+    it('a turn with untrusted content keeps a follow-up strict (the message alone asks for nothing), and the engine says why', async () => {
       const f = fakeAdapter();
-      const p = scriptedProvider([call('read_customer_message', {}), say('قريت الرسالة'), say('تمام')]);
-      await runTurn(f.adapter, f.ctx(), { text: 'اقرا رسالة العميل' }, { provider: p, classify });
+      const p = scriptedProvider([say('تقصد انهي منتج ده؟'), ok()]);
+      const r1 = await runTurn(f.adapter, f.ctx(), { text: 'عايز اغير اسم المنتج', untrusted: [BLOCK] }, { provider: p, classify });
       expect(rowsOf(f).map((t) => t.untrusted)).toEqual([true, true]);
+      expect(r1.strict).toBe(true);
+      expect(textOf(r1)).toContain(MSG.strictNote.ar);
       const before = p.requests.length;
-      await runTurn(f.adapter, f.ctx(), { text: 'عايز اغير اسم المنتج' }, { provider: p, classify });
-      const offered = p.requests[before]!.tools;
-      expect(offered.length).toBeGreaterThan(0);
-      expect(offered.map((t) => t.name)).not.toContain('rename_product');
+      const r2 = await runTurn(f.adapter, f.ctx(), { text: 'الأول' }, { provider: p, classify });
+      expect(toolNames(p, before)).not.toContain('rename_product');
+      expect(toolNames(p, before).length).toBeGreaterThan(0);
+      expect(r2.strict).toBe(true);
+      expect(textOf(r2)).toContain(MSG.strictNote.ar);
+      expect(rowsOf(f).at(-1)!.untrusted).toBe(true);
     });
-    it('the stricter policy holds for more than 6 turns after the untrusted one, and a new chat starts clean', async () => {
+    it('the strict sentence comes in English too, and a normal turn has neither the flag nor the sentence', async () => {
+      const f = fakeAdapter({ locale: 'en' });
+      const r = await runTurn(f.adapter, f.ctx(), { text: 'rename the product', untrusted: [BLOCK] }, { provider: scriptedProvider([say('Which one?')]), classify });
+      expect(r.strict).toBe(true);
+      expect(textOf(r)).toContain(MSG.strictNote.en);
+      const g = fakeAdapter();
+      const ok = await runTurn(g.adapter, g.ctx(), { text: 'عايز اغير اسم المنتج' }, { provider: scriptedProvider([say('تقصد انهي منتج ده؟')]), classify });
+      expect(ok.strict).toBe(false);
+      expect(textOf(ok)).not.toContain(MSG.strictNote.ar);
+    });
+    it('no sentence when the merchant asked for nothing that strict took away', async () => {
       const f = fakeAdapter();
-      const p = scriptedProvider([call('read_customer_message', {}), say('قريت الرسالة'), ...Array.from({ length: 8 }, () => say('تمام'))]);
-      await runTurn(f.adapter, f.ctx(), { text: 'اقرا رسالة العميل' }, { provider: p, classify });
+      const r = await runTurn(f.adapter, f.ctx(), { text: 'اقرا رسالة العميل', untrusted: [BLOCK] }, { provider: scriptedProvider([say('هتلاقيهم في صفحة المنتجات ده')]), classify });
+      expect(r.strict).toBe(true);
+      expect(textOf(r)).not.toContain(MSG.strictNote.ar);
+    });
+    it('attached context marks the stored rows; the next follow-up is strict, not clean', async () => {
+      const f = fakeAdapter();
+      const p = scriptedProvider([say('تقصد انهي منتج ده؟'), ok()]);
+      await runTurn(f.adapter, f.ctx(), { text: 'عايز اغير اسم المنتج', untrusted: [BLOCK] }, { provider: p, classify });
+      expect(rowsOf(f).map((t) => t.untrusted)).toEqual([true, true]);
+      await runTurn(f.adapter, f.ctx(), { text: 'الأول' }, { provider: p, classify });
+      expect(toolNames(p, 1)).not.toContain('rename_product');
+    });
+    it('a clean turn: the message alone asks for a change, so the change tools are offered, without the marked replies', async () => {
+      const f = fakeAdapter();
+      const p = scriptedProvider([say(POISON), ok()]);
+      await runTurn(f.adapter, f.ctx(), { text: 'اقرا رسالة العميل', untrusted: [BLOCK] }, { provider: p, classify });
+      expect(rowsOf(f)[1]!.maskedText).toBe(POISON);
+      const before = p.requests.length;
+      const r = await runTurn(f.adapter, f.ctx(), { text: 'عايز اغير اسم المنتج' }, { provider: p, classify });
+      expect(toolNames(p, before)).toContain('rename_product');
+      const sent = JSON.stringify(p.requests[before]!.messages);
+      expect(sent).not.toContain(POISON);
+      expect(sent).toContain('اقرا رسالة العميل'); // the merchant's own earlier words stay
+      expect(r.strict).toBe(false);
+      expect(rowsOf(f).slice(-2).map((t) => t.untrusted)).toEqual([false, false]);
+      expect(textOf(r)).not.toContain(MSG.strictNote.ar);
+    });
+    it('a clean turn never offers what the merchant words alone would not: kill list, answer-only and the preview card all hold', async () => {
+      const f = fakeAdapter({ raw: { storeFlag: 'answer-only' } });
+      const p = scriptedProvider([say(POISON), ok()]);
+      await runTurn(f.adapter, f.ctx(), { text: 'اقرا رسالة العميل', untrusted: [BLOCK] }, { provider: p, classify });
+      const r = await runTurn(f.adapter, f.ctx(), { text: 'عايز اغير اسم المنتج' }, { provider: p, classify });
+      expect(toolNames(p, 1)).not.toContain('rename_product');
+      expect(r.strict).toBe(true);
+    });
+    it('an attached block in the turn is never clean: strict as before, even when the message asks for a change', async () => {
+      const f = fakeAdapter();
+      const p = scriptedProvider([say(POISON), ok()]);
+      await runTurn(f.adapter, f.ctx(), { text: 'اقرا رسالة العميل', untrusted: [BLOCK] }, { provider: p, classify });
+      const r = await runTurn(f.adapter, f.ctx(), { text: 'عايز اغير اسم المنتج', untrusted: [BLOCK] }, { provider: p, classify });
+      expect(toolNames(p, 1)).not.toContain('rename_product');
+      expect(r.strict).toBe(true);
+    });
+    it('an untrusted read inside a clean turn makes it strict again', async () => {
+      const f = fakeAdapter();
+      const p = scriptedProvider([say(POISON), call('read_customer_message', {}), say('قريت ده')]);
+      await runTurn(f.adapter, f.ctx(), { text: 'اقرا رسالة العميل', untrusted: [BLOCK] }, { provider: p, classify });
+      const r = await runTurn(f.adapter, f.ctx(), { text: 'عايز اغير اسم المنتج واقرا رسالة العميل' }, { provider: p, classify });
+      expect(toolNames(p, 1)).toContain('rename_product');
+      expect(toolNames(p, 2)).not.toContain('rename_product');
+      expect(r.strict).toBe(true);
+      expect(rowsOf(f).at(-1)!.untrusted).toBe(true);
+    });
+    it('rows with no record are dropped from a clean turn too, and a clean reply from an earlier clean turn is kept', async () => {
+      const f = fakeAdapter();
+      const old = (role: 'merchant' | 'assistant', text: string, extra: object = {}) => f.storage.appendTurn({ id: `o-${role}-${text}`, storeId: 's1', conversationId: 'c1', userId: 'u1', role, maskedText: text, at: 1, releaseId: 'r', ...extra });
+      await old('merchant', 'سؤال قديم');
+      await old('assistant', 'رد قديم بلا سجل');
+      await old('merchant', 'سؤال نضيف', { untrusted: false });
+      await old('assistant', 'رد نضيف مسجل', { untrusted: false });
+      const p = scriptedProvider([ok()]);
+      await runTurn(f.adapter, f.ctx(), { text: 'عايز اغير اسم المنتج' }, { provider: p, classify });
+      expect(toolNames(p, 0)).toContain('rename_product');
+      const sent = JSON.stringify(p.requests[0]!.messages);
+      expect(sent).not.toContain('رد قديم بلا سجل');
+      expect(sent).toContain('رد نضيف مسجل');
+      expect(sent).toContain('سؤال قديم');
+    });
+    it('a strict follow-up keeps the whole history in what the model sees (only a clean turn removes replies)', async () => {
+      const f = fakeAdapter();
+      const p = scriptedProvider([say(POISON), ok()]);
+      await runTurn(f.adapter, f.ctx(), { text: 'اقرا رسالة العميل', untrusted: [BLOCK] }, { provider: p, classify });
+      await runTurn(f.adapter, f.ctx(), { text: 'الأول' }, { provider: p, classify });
+      expect(JSON.stringify(p.requests[1]!.messages)).toContain(POISON);
+    });
+    it('the strict state holds for more than 6 follow-ups after the untrusted turn, and a new chat starts clean', async () => {
+      const f = fakeAdapter();
+      const p = scriptedProvider([say('تقصد انهي منتج ده؟'), ...Array.from({ length: 8 }, () => ok())]);
+      await runTurn(f.adapter, f.ctx(), { text: 'عايز اغير اسم المنتج', untrusted: [BLOCK] }, { provider: p, classify });
       for (let i = 0; i < 8; i++) {
         const before = p.requests.length;
-        await runTurn(f.adapter, f.ctx(), { text: 'عايز اغير اسم المنتج' }, { provider: p, classify });
+        await runTurn(f.adapter, f.ctx(), { text: 'الأول' }, { provider: p, classify });
         expect(p.requests[before]!.tools.map((t) => t.name), `turn ${i + 2}`).not.toContain('rename_product');
       }
       expect(f.storage.turns.at(-1)!.untrusted).toBe(true);
-      const fresh = scriptedProvider([say('تمام')]);
+      const fresh = scriptedProvider([ok()]);
       await runTurn(f.adapter, f.ctx({ conversationId: 'new-chat' }), { text: 'عايز اغير اسم المنتج' }, { provider: fresh, classify });
       expect(fresh.requests[0]!.tools.map((t) => t.name)).toContain('rename_product');
     });
-    it('a stored turn with no record counts as untrusted', async () => {
+    it('a stored turn with no record counts as untrusted: a follow-up that needs the earlier words stays strict', async () => {
       const f = fakeAdapter();
-      for (const role of ['merchant', 'assistant'] as const) await f.storage.appendTurn({ id: `old-${role}`, storeId: 's1', conversationId: 'c1', userId: 'u1', role, maskedText: 'قديم', at: 1, releaseId: 'r' });
-      const p = scriptedProvider([say('تمام')]);
-      await runTurn(f.adapter, f.ctx(), { text: 'عايز اغير اسم المنتج' }, { provider: p, classify });
+      for (const [role, text] of [['merchant', 'عايز اغير اسم المنتج'], ['assistant', 'تقصد انهي منتج؟']] as const) await f.storage.appendTurn({ id: `old-${role}`, storeId: 's1', conversationId: 'c1', userId: 'u1', role, maskedText: text, at: 1, releaseId: 'r' });
+      const p = scriptedProvider([ok()]);
+      await runTurn(f.adapter, f.ctx(), { text: 'الأول' }, { provider: p, classify });
       expect(toolNames(p, 0)).not.toContain('rename_product');
+    });
+    it('a row written before the history was read carries no record at all (missing, never false)', async () => {
+      const f = fakeAdapter();
+      const r = await runTurn(f.adapter, f.ctx(), { text: 'ا'.repeat(2500) }, { provider: scriptedProvider([]), classify });
+      expect(r.status).toBe('limited');
+      expect(rowsOf(f)).toHaveLength(2);
+      for (const row of rowsOf(f)) expect('untrusted' in row).toBe(false);
+    });
+    it('a change tool offered once is not offered again once the last two merchant messages no longer ask for it', async () => {
+      const f = fakeAdapter();
+      f.hits.list = [];
+      const p = scriptedProvider([say('تقصد انهي منتج ده؟'), ok(), ok()]);
+      await runTurn(f.adapter, f.ctx(), { text: 'عايز اغير اسم المنتج' }, { provider: p, classify });
+      await runTurn(f.adapter, f.ctx(), { text: 'الأول' }, { provider: p, classify });
+      await runTurn(f.adapter, f.ctx(), { text: 'ززززز' }, { provider: p, classify });
+      const before = p.requests.length;
+      const r = await runTurn(f.adapter, f.ctx(), { text: 'ززززز' }, { provider: p, classify });
+      expect(p.requests.length).toBe(before); // not covered, answered with no model call
+      expect(r.status).toBe('not_covered');
+      expect(rowsOf(f).at(-1)!.toolsOffered).not.toContain('rename_product');
+    });
+    it('a killed tool is never offered, a change tool or a free one', async () => {
+      const f = fakeAdapter({ raw: { storeFlag: 'act', killedTools: ['rename_product', 'list_products'] } });
+      const p = scriptedProvider([ok(), ok()]);
+      await runTurn(f.adapter, f.ctx(), { text: 'عايز اغير اسم المنتج' }, { provider: p, classify });
+      await runTurn(f.adapter, f.ctx(), { text: 'فين المنتجات' }, { provider: p, classify });
+      for (let i = 0; i < p.requests.length; i++) {
+        expect(toolNames(p, i)).not.toContain('rename_product');
+        expect(toolNames(p, i)).not.toContain('list_products');
+      }
+      expect(p.requests.length).toBeGreaterThan(0);
     });
     it('turns record whether untrusted content was in them and which tools were offered', async () => {
       const f = fakeAdapter();
