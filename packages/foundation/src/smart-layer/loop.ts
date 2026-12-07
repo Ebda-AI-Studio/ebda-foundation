@@ -214,7 +214,6 @@ export async function runTurn(a: SmartLayerAdapter, ctx: TurnCtx, input: TurnInp
   });
   // A turn still in the history that carried untrusted content (or has no record, stored before the record existed) keeps this turn strict too.
   let untrustedInContext = untrustedBlocks.length > 0 || historyUntrusted;
-  untrustedTurn = untrustedTurn || untrustedBlocks.length > 0;
   let cleanTurn = false;
   rails.untrusted = untrustedBlocks.length;
 
