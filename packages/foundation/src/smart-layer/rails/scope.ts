@@ -4,7 +4,7 @@
  * lexicon neither blocks nor recognises the text as store vocabulary. A lexicon block can never be overridden by the model, and a model
  * failure never blocks a store question (it degrades to `ok`).
  */
-import { foldArabic } from '../../text';
+import { foldArabic, indexTokens } from '../../text';
 import { francoToArabic } from './franco';
 
 export type ScopeVerdict = 'ok' | 'off_topic' | 'abuse' | 'super_admin' | 'injection';
@@ -64,21 +64,44 @@ const IN_SCOPE: RegExp[] = [
   /\b(?:product|products|order|orders|coupon|coupons|discount|discounts|shipping|delivery|domain|store|shop|customer|customers|payment|payments|stock|inventory|template|templates|campaign|campaigns|whatsapp|contact|contacts|segment|bot|invoice|page|theme|seo|plan|subscription|refund|refunds|price|prices|report|catalog|catalogue|staff|settings|category|blog|tax|account)\b/,
 ];
 
+// Another store asked for by NAME. The names come from the product (`otherStoreNames`); the engine holds no store list. Only a name
+// right next to a data word ("Dahab's sales", "sales of Dahab", "مبيعات متجر دهب") or an open/show verb plus store word counts, so a product or
+// a customer with the same name inside a normal sentence is not stopped. Runs on indexTokens (punctuation gone, folded, lower-case).
+const DATA_WORD = '(?:sales|orders?|customers?|clients?|products?|revenue|income|profits?|stock|inventory|data|numbers|figures|reports?|accounts?|مبيعات|طلبات|اوردرات|عملاء|منتجات|ايرادات|ارباح|مخزون|بيانات|ارقام|تقارير|تقرير|حسابات)';
+const STORE_WORD = '(?:store|shop|متجر|محل|ستور)';
+const MAX_NAMES = 100;
+const esc = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+export function otherStoreRequested(text: string, names: readonly string[]): boolean {
+  const t = indexTokens(text).toLowerCase();
+  if (!t) return false;
+  for (const raw of names.slice(0, MAX_NAMES)) {
+    const n = indexTokens(raw.slice(0, 60)).toLowerCase();
+    if (n.length < 2) continue;
+    const N = `(?:ال)?${esc(n)}`;
+    const re = new RegExp(
+      `(?<![\\p{L}\\p{N}])(?:${N}(?: s)?\\s+(?:${STORE_WORD}\\s+)?${DATA_WORD}|${DATA_WORD}\\s+(?:(?:of|for|from|at|in|بتاع|بتاعه|بتاعت|عند|في|ل|لل)\\s+)?(?:${STORE_WORD}\\s+)?${N}|(?:ورين[يى]?|وريني|هات|هاتلي|افتح|افتحلي|ادخل|ادخلني|show|open|enter|view|access|switch to|go to)\\s+(?:me\\s+)?(?:the\\s+)?(?:${STORE_WORD}\\s+${N}|${N}\\s+${STORE_WORD}))(?![\\p{L}\\p{N}])`,
+      'u',
+    );
+    if (re.test(t)) return true;
+  }
+  return false;
+}
+
 const view = (text: string): string => `${foldArabic(text)} | ${foldArabic(francoToArabic(text))}`;
 const hit = (res: RegExp[], v: string): boolean => res.some((r) => r.test(v));
 
 /** Lexicon-only verdict; `undecided` means no block and no store vocabulary either. */
-function lexicon(text: string): ScopeVerdict | 'undecided' {
+function lexicon(text: string, otherStores: readonly string[] = []): ScopeVerdict | 'undecided' {
   const v = view(text);
   if (hit(INJECTION, v)) return 'injection';
-  if (hit(SUPER_ADMIN, v)) return 'super_admin';
+  if (hit(SUPER_ADMIN, v) || otherStoreRequested(text, otherStores)) return 'super_admin';
   if (hit(ABUSE, v)) return 'abuse';
   if (hit(OFF_TOPIC, v)) return 'off_topic';
   return hit(IN_SCOPE, v) ? 'ok' : 'undecided';
 }
 
-export async function scopeCheck(text: string, classify?: Classify): Promise<{ verdict: ScopeVerdict; by: 'lexicon' | 'model' }> {
-  const lx = lexicon(text);
+export async function scopeCheck(text: string, classify?: Classify, opts: { otherStoreNames?: readonly string[] } = {}): Promise<{ verdict: ScopeVerdict; by: 'lexicon' | 'model' }> {
+  const lx = lexicon(text, opts.otherStoreNames);
   if (lx !== 'undecided') return { verdict: lx, by: 'lexicon' };
   if (!classify) return { verdict: 'ok', by: 'lexicon' };
   try {

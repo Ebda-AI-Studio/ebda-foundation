@@ -76,4 +76,50 @@ describe('selectTools', () => {
     const out = selectTools('qqq', tools, view(base), { ...o, vectorScores: new Map([['bulk_price', 0.9]]) }).map((t) => t.name);
     expect(out[0]).toBe('bulk_price');
   });
+
+  describe('follow-up replies and paired tools', () => {
+    const ask = ['عايز اغير سعر المنتج', 'تقصد انهي منتج؟ الاول ولا التاني'];
+    const named = (q: string, extra: Partial<Parameters<typeof selectTools>[3]> = {}) => selectTools(q, tools, view(base), { ...o, ...extra }).map((t) => t.name);
+    for (const reply of ['الاول', 'the first one', 'el awel', '2', 'خاتم سادة']) {
+      it(`"${reply}" after the question still gets the tools of the question it answers`, () => {
+        expect(named(reply)).not.toContain('bulk_price');
+        expect(named(reply, { context: [ask[1]!, ask[0]!] })).toContain('bulk_price');
+      });
+    }
+    it('the current message outranks the earlier ones', () => {
+      const out = named('خصم كوبون', { context: ['عايز اغير سعر كل المنتجات'] }).filter((n) => !['help_search', 'show_me_where'].includes(n));
+      expect(out[0]).toBe('create_coupon');
+    });
+    it('context never lifts the limits: policy classes, kill list, answer-only and the 15 cap all stay', () => {
+      const ctxo = { context: ['عايز اغير سعر كل المنتجات'] };
+      expect(named('الاول', { ...ctxo, killed: new Set(['bulk_price']) })).not.toContain('bulk_price');
+      expect(named('الاول', { ...ctxo, mode: 'answer-only' })).not.toContain('bulk_price');
+      expect(named('الاول', { ...ctxo, untrustedInContext: true })).not.toContain('bulk_price');
+      const caps = Array.from({ length: 60 }, (_, i) => cap(`a.c${i}`, `منتج ${i}`, `Product ${i}`, ['خصم منتج']));
+      const many = caps.map((c, i) => tool(`t${i}`, c.id, 'product discount'));
+      expect(selectTools('الاول', many, view(caps), { ...o, max: 99, context: ['خصم منتج'] }).length).toBeLessThanOrEqual(15);
+    });
+    const pair = (): ToolSpec[] => [
+      { ...tool('find_product', 'orders.list', 'Find a product by name', 'free'), pairsWith: ['change_price'] },
+      tool('change_price', 'catalog.bulk-price', 'Change the price of one product'),
+      tool('help_search', 'assistant.help', 'Search help articles', 'free'),
+      tool('show_me_where', 'assistant.where', 'Link to a screen', 'free'),
+    ];
+    it('a find tool and the change tool it serves are offered together, whichever one matched', () => {
+      expect(selectTools('فين طلباتي', pair(), view(base), o).map((t) => t.name)).toContain('change_price');
+      expect(selectTools('Change the price', pair(), view(base), o).map((t) => t.name)).toContain('find_product');
+    });
+    it('pairing never offers a tool the policy filters drop', () => {
+      expect(selectTools('فين طلباتي', pair(), view(base), { ...o, mode: 'answer-only' }).map((t) => t.name)).not.toContain('change_price');
+      expect(selectTools('فين طلباتي', pair(), view(base), { ...o, killed: new Set(['change_price']) }).map((t) => t.name)).not.toContain('change_price');
+      expect(selectTools('فين طلباتي', pair(), view(base), { ...o, untrustedInContext: true }).map((t) => t.name)).not.toContain('change_price');
+    });
+    it('paired groups keep the cap: never more than max, a group that does not fit whole is skipped', () => {
+      const caps = Array.from({ length: 20 }, (_, i) => cap(`g.c${i}`, `منتج ${i}`, `Product ${i}`, ['خصم منتج']));
+      const many = caps.map((c, i) => ({ ...tool(`t${i}`, c.id, 'product discount'), ...(i % 2 === 0 ? { pairsWith: [`t${i + 1}`] } : {}) }));
+      const out = selectTools('خصم منتج', many, view(caps), o).map((t) => t.name);
+      expect(out.length).toBeLessThanOrEqual(15);
+      for (const n of out) { const i = Number(n.slice(1)); expect(out.includes(`t${i % 2 ? i - 1 : i + 1}`)).toBe(true); }
+    });
+  });
 });

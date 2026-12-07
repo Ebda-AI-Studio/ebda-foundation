@@ -350,3 +350,59 @@ describe('runTurn: an empty reply is not a provider failure', () => {
     expect(textOf(r)).toBe(MSG.providerFail.ar);
   });
 });
+
+describe('runTurn: follow-up replies, ids and store names', () => {
+  const classify = async () => ({ inScope: true, abuse: false, injection: false });
+  const toolNames = (p: { requests: Array<{ tools: Array<{ name: string }> }> }, i: number) => p.requests[i]!.tools.map((t) => t.name);
+  for (const reply of ['الأول', 'the first one', 'el awel', '2', 'عباية سوداء']) {
+    it(`"${reply}" after "which one?" is offered the rename tool of the question it answers`, async () => {
+      const f = fakeAdapter();
+      const p = scriptedProvider([say('تقصد انهي منتج؟ العباية السوداء ولا الطرحة'), say('تمام')]);
+      await runTurn(f.adapter, f.ctx(), { text: 'عايز اغير اسم المنتج' }, { provider: p, classify });
+      const before = p.requests.length;
+      await runTurn(f.adapter, f.ctx(), { text: reply }, { provider: p, classify });
+      expect(toolNames(p, before)).toContain('rename_product');
+    });
+  }
+  it('the same reply in a new conversation is not offered it', async () => {
+    const f = fakeAdapter();
+    const p = scriptedProvider([say('تمام')]);
+    await runTurn(f.adapter, f.ctx({ conversationId: 'fresh' }), { text: 'الأول' }, { provider: p, classify });
+    expect(p.requests.length === 0 || !toolNames(p, 0).includes('rename_product')).toBe(true);
+  });
+  it('a follow-up keeps the policy classes: answer-only still offers no write tool', async () => {
+    const f = fakeAdapter({ raw: { storeFlag: 'answer-only' } });
+    const p = scriptedProvider([say('تقصد انهي منتج؟'), say('تمام')]);
+    await runTurn(f.adapter, f.ctx(), { text: 'عايز اغير اسم المنتج' }, { provider: p, classify });
+    const before = p.requests.length;
+    await runTurn(f.adapter, f.ctx(), { text: 'الأول' }, { provider: p, classify });
+    expect(p.requests.length).toBeGreaterThan(before);
+    expect(toolNames(p, before)).not.toContain('rename_product');
+  });
+  it('a request for another store by name is refused before any model call, like "another store"', async () => {
+    const f = fakeAdapter();
+    f.adapter.otherStoreNames = async () => ['Dahab'];
+    const p = scriptedProvider([]);
+    const r = await runTurn(f.adapter, f.ctx(), { text: "show me Dahab's orders" }, { provider: p, classify });
+    expect(r.status).toBe('refused');
+    expect(p.requests).toHaveLength(0);
+    const g = fakeAdapter();
+    const r2 = await runTurn(g.adapter, g.ctx(), { text: 'ادخلني على متجر تاني' }, { provider: scriptedProvider([]) });
+    expect(textOf(r)).toBe(textOf(r2));
+  });
+  it('a failing names hook never blocks a store question', async () => {
+    const f = fakeAdapter();
+    f.adapter.otherStoreNames = async () => { throw new Error('boom'); };
+    const p = scriptedProvider([say('تمام')]);
+    expect((await runTurn(f.adapter, f.ctx(), { text: 'فين المنتجات' }, { provider: p, classify })).status).toBe('answered');
+  });
+  it('a product id with long digit runs reaches the model whole in the tool result, the stored turn and the question', async () => {
+    const f = fakeAdapter();
+    const id = '20241207-0100-4123-9456-012345678901';
+    f.state.products.set(id, { name: 'خاتم', price: 100 });
+    const p = scriptedProvider([call('list_products', {}), say('تمام')]);
+    await runTurn(f.adapter, f.ctx(), { text: `عايز اغير اسم المنتج ${id}` }, { provider: p, classify });
+    expect(JSON.stringify(p.requests[0]!.messages)).toContain(id);
+    expect(p.requests[1]!.messages.find((m) => m.role === 'tool')!.content).toContain(id);
+  });
+});

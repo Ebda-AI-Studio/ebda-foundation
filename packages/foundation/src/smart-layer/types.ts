@@ -49,6 +49,8 @@ export interface ToolSpec<A = unknown> {
   deletes?: boolean;
   messagesCustomers?: boolean;
   resultTrust: 'typed-source' | 'store-data' | 'untrusted';
+  /** Names of tools that belong together (a find tool and the change tools that use its result): offering one offers the others too. Policy, status and kill filters still apply to each. */
+  pairsWith?: string[];
   refs?(args: A): RefCheck[];
   read?(ctx: TurnCtx, args: A): Promise<unknown>;
   preview?(ctx: TurnCtx, args: A): Promise<PreviewDraft>;
@@ -166,6 +168,8 @@ export interface SmartLayerAdapter {
   checkRefs(ctx: TurnCtx, refs: RefCheck[]): Promise<{ missing: RefCheck[] }>;
   handoff(ctx: TurnCtx, p: HandoffPacket): Promise<void>;
   /** Capability id of the secure screen where the merchant enters a secret of this kind (a deep link, never typed in chat). */
+  /** Names of OTHER stores the person may know (their other stores). A request for such a store's data by name is refused like "another store". The engine holds no store list; the product decides what to pass. */
+  otherStoreNames?(ctx: TurnCtx): Promise<readonly string[]>;
   secureScreen?(kind: 'meta_token' | 'cf_token' | 'api_key' | 'password' | 'jwt' | 'card' | 'private_key'): string | null;
   ai: AiBinding;
   models: ModelRouting;

@@ -20,4 +20,9 @@ describe('detectSecrets', () => {
   it('a Luhn-invalid 16 digit run is not a card', () => {
     expect(detectSecrets('1234567812345678').found).toEqual([]);
   });
+  it('a record id whose first digits pass the Luhn check is not a card; a real card next to it still is', () => {
+    const id = '41111111-1111-1111-a111-111111111111';
+    expect(detectSecrets(id)).toEqual({ text: id, found: [] });
+    expect(detectSecrets(`${id} 4111 1111 1111 1111`)).toEqual({ text: `${id} [secret]`, found: ['card'] });
+  });
 });
