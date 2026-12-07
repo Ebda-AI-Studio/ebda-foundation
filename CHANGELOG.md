@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+## v0.4.11
+- TECH-LANG-1 (packages/foundation/src/tech.css, tech.ts, tech.test.ts, design/DESIGN.md): the approved ebda.app home and company site look as foundation pieces: night ground, hero with one soft brass light, very large type hero, notifications, the product's own screen, ruled list, night / cream bands, header night state, strip of logos, section rhythm, motion language with reduced motion (HERO-OK-1, SITES-TECH-ROLLOUT-1)
+
 ## v0.4.10
 - ACTION-TABLE-1 (os/config/action-table.json, os/ops/hooks/action-table.sh, os/ops/tests/action-table.test.sh): read-only git over subprocess and a quoted-heredoc script no longer queue as money-out/dynamic-code; API-level refund, payout and transfer POSTs now queue
 - OPS-BRAIN-DEPLOY-2 (.github/workflows/cf-brain-deploy.yml): reword a comment so the no-force-strings guard is green on main again
