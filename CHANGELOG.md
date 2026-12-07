@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+## v0.4.13
+- SMART-FOLLOWUP-1 (packages/foundation/src/smart-layer): a complete UUID (with the version and variant digits a real id has) is never cut by the phone, card or secret masks; a short reply after "which one?" still gets the tools of the question it answers (the merchant's last two messages count half, never the words of a reply, and a tool offered before never renews itself); TurnRow gains optional `untrusted` and `toolsOffered` (a row with no record counts as marked, a chat with marked text stays strict, and the turn result carries `strict` plus a fixed sentence in Arabic and English that says what to do); a message that alone asks for a change runs as a clean turn without the marked replies; a find tool and its change tools travel together via ToolSpec.pairsWith; another store by name is refused only with a store word next to the name (SmartLayerAdapter.otherStoreNames, ownStoreName); the storage contract now covers the stored fields
+
 ## v0.4.12
 - COMPANY-PHOTOS-1 (design/DESIGN.md, packages/foundation/src/design-guards.ts): product photos inside an HTML-built store are allowed on company pages by exact file name when the band is labelled demo and AI-generated; guard `storePhotoIssues`
 - TECH-FOLLOWUP-1 (packages/foundation/src/tech.css, tech.ts, design/DESIGN.md): Arabic very large headline leading 1.14 to 1.24 (measured in a browser: two lines never touch from 801 to 1920 px, 1.20 does); the night tokens also sit on .ebda-hero-night and .ebda-strip; the header easing comes from --ebda-tech-header-ease (.ebda-header-calm for the calm easing)
