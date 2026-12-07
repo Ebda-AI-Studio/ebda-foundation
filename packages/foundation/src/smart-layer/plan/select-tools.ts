@@ -16,8 +16,10 @@ export interface SelectOpts {
   untrustedInContext: boolean;
   vectorScores?: Map<string, number>;
   killed?: ReadonlySet<string>;
-  /** Earlier messages of the same task, newest first (the merchant's earlier asks and the assistant's last question). They count half as much as the current message, so a short reply ("the first one", a number, a name) still gets the tools of the question it answers. */
+  /** The merchant's own earlier messages of the same task, newest first (never the assistant's replies). They count half as much as the current message, so a short reply ("the first one", a number, a name) still gets the tools of the question it answers. */
   context?: string[];
+  /** Tool names the engine really offered in the previous turn (recorded, never taken from reply text): they count like context. */
+  carry?: string[];
 }
 export const CONTEXT_WEIGHT = 0.5;
 export const MAX_TOOLS = 15;
@@ -47,6 +49,7 @@ export function selectTools(q: string, tools: ToolSpec[], reg: RegistryView, o: 
     const doc = new Set(tokens([cap.title.ar, cap.title.en, ...cap.examples, t.description, t.name.replace(/_/g, ' ')].join(' ')));
     let score = 0;
     for (const w of qt) for (const d of doc) if (matches(w, d)) { score++; break; }
+    if (o.carry?.includes(t.name)) score += CONTEXT_WEIGHT;
     for (const w of ctxTokens) for (const d of doc) if (matches(w, d)) { score += CONTEXT_WEIGHT; break; }
     score += (o.vectorScores?.get(t.name) ?? 0) * 3;
     return { t, score };

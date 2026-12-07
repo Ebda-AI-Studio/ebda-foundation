@@ -78,14 +78,20 @@ describe('selectTools', () => {
   });
 
   describe('follow-up replies and paired tools', () => {
-    const ask = ['عايز اغير سعر المنتج', 'تقصد انهي منتج؟ الاول ولا التاني'];
+    const ask = ['عايز اغير سعر المنتج'];
     const named = (q: string, extra: Partial<Parameters<typeof selectTools>[3]> = {}) => selectTools(q, tools, view(base), { ...o, ...extra }).map((t) => t.name);
     for (const reply of ['الاول', 'the first one', 'el awel', '2', 'خاتم سادة']) {
       it(`"${reply}" after the question still gets the tools of the question it answers`, () => {
         expect(named(reply)).not.toContain('bulk_price');
-        expect(named(reply, { context: [ask[1]!, ask[0]!] })).toContain('bulk_price');
+        expect(named(reply, { context: ask })).toContain('bulk_price');
       });
     }
+    it('recorded tool names of the previous turn carry over, still under every filter', () => {
+      expect(named('الاول', { carry: ['bulk_price'] })).toContain('bulk_price');
+      expect(named('الاول', { carry: ['bulk_price'], killed: new Set(['bulk_price']) })).not.toContain('bulk_price');
+      expect(named('الاول', { carry: ['bulk_price'], untrustedInContext: true })).not.toContain('bulk_price');
+      expect(named('الاول', { carry: ['bulk_price'], mode: 'answer-only' })).not.toContain('bulk_price');
+    });
     it('the current message outranks the earlier ones', () => {
       const out = named('خصم كوبون', { context: ['عايز اغير سعر كل المنتجات'] }).filter((n) => !['help_search', 'show_me_where'].includes(n));
       expect(out[0]).toBe('create_coupon');

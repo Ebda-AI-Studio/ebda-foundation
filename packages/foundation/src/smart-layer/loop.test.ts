@@ -390,6 +390,58 @@ describe('runTurn: follow-up replies, ids and store names', () => {
     const r2 = await runTurn(g.adapter, g.ctx(), { text: 'ادخلني على متجر تاني' }, { provider: scriptedProvider([]) });
     expect(textOf(r)).toBe(textOf(r2));
   });
+  describe('untrusted content in an earlier turn, and what steers the tools', () => {
+    const rowsOf = (f: ReturnType<typeof fakeAdapter>) => f.storage.turns;
+    it('the words of the assistant reply never add a tool to the next turn', async () => {
+      const f = fakeAdapter();
+      const p = scriptedProvider([say('اغير اسم المنتج وامسح المنتج'), say('تمام')]);
+      await runTurn(f.adapter, f.ctx(), { text: 'اقرا رسالة العميل' }, { provider: p, classify });
+      expect(f.storage.turns[1]!.toolsOffered).not.toContain('rename_product');
+      const before = p.requests.length;
+      await runTurn(f.adapter, f.ctx(), { text: 'الأول' }, { provider: p, classify });
+      const offered = toolNames(p, before);
+      expect(offered).not.toContain('rename_product');
+      expect(offered).not.toContain('delete_product');
+    });
+    it('a turn with untrusted content keeps the next turn strict: free tools only, even for a normal ask', async () => {
+      const f = fakeAdapter();
+      const p = scriptedProvider([call('read_customer_message', {}), say('قريت الرسالة'), say('تمام')]);
+      await runTurn(f.adapter, f.ctx(), { text: 'اقرا رسالة العميل' }, { provider: p, classify });
+      expect(rowsOf(f).map((t) => t.untrusted)).toEqual([true, true]);
+      const before = p.requests.length;
+      await runTurn(f.adapter, f.ctx(), { text: 'عايز اغير اسم المنتج' }, { provider: p, classify });
+      const offered = p.requests[before]!.tools;
+      expect(offered.length).toBeGreaterThan(0);
+      expect(offered.map((t) => t.name)).not.toContain('rename_product');
+    });
+    it('a stored turn with no record counts as untrusted', async () => {
+      const f = fakeAdapter();
+      for (const role of ['merchant', 'assistant'] as const) await f.storage.appendTurn({ id: `old-${role}`, storeId: 's1', conversationId: 'c1', userId: 'u1', role, maskedText: 'قديم', at: 1, releaseId: 'r' });
+      const p = scriptedProvider([say('تمام')]);
+      await runTurn(f.adapter, f.ctx(), { text: 'عايز اغير اسم المنتج' }, { provider: p, classify });
+      expect(toolNames(p, 0)).not.toContain('rename_product');
+    });
+    it('turns record whether untrusted content was in them and which tools were offered', async () => {
+      const f = fakeAdapter();
+      await runTurn(f.adapter, f.ctx(), { text: 'عايز اغير اسم المنتج' }, { provider: scriptedProvider([say('تمام')]), classify });
+      expect(rowsOf(f).map((t) => t.untrusted)).toEqual([false, false]);
+      expect(rowsOf(f)[1]!.toolsOffered).toContain('rename_product');
+    });
+    it('a normal follow-up still works after a find tool returned shop data, and the change still needs its card', async () => {
+      const f = fakeAdapter();
+      for (const reply of ['الأول', 'the first one', 'el awel', '2', 'عباية سوداء']) {
+        const g = fakeAdapter();
+        const p = scriptedProvider([call('list_products', {}), say('تقصد انهي منتج؟'), say('تمام'), call('rename_product', { productId: 'p1', name: 'عباية بيضاء' }), say('جهزت الكارت')]);
+        await runTurn(g.adapter, g.ctx(), { text: 'عايز اغير اسم المنتج' }, { provider: p, classify });
+        const before = p.requests.length;
+        const r = await runTurn(g.adapter, g.ctx(), { text: reply }, { provider: p, classify });
+        expect(toolNames(p, before), reply).toContain('rename_product');
+        expect(r.previews.length, reply).toBeLessThanOrEqual(1);
+        expect(g.state.applied).toEqual([]); // nothing changes without the merchant pressing the card
+      }
+      void f;
+    });
+  });
   it('a failing names hook never blocks a store question', async () => {
     const f = fakeAdapter();
     f.adapter.otherStoreNames = async () => { throw new Error('boom'); };

@@ -106,7 +106,11 @@ export interface TurnResult {
   turnId: string;
 }
 
-export interface TurnRow { id: string; storeId: string; conversationId: string; userId: string; role: 'merchant' | 'assistant'; maskedText: string; at: number; releaseId: string }
+export interface TurnRow { id: string; storeId: string; conversationId: string; userId: string; role: 'merchant' | 'assistant'; maskedText: string; at: number; releaseId: string;
+  /** Whether untrusted content (an attached block or an untrusted tool result) was in this turn. A turn without this record (stored before it existed) counts as untrusted. */
+  untrusted?: boolean;
+  /** The tool names the engine really offered in this turn (set on the assistant row); the next turn may carry them over, never the words of the reply. */
+  toolsOffered?: string[] }
 export interface AuditRow {
   id: string; storeId: string; userId: string; turnId: string; at: number; releaseId: string;
   maskedPrompt: string; maskedOutput: string; rails: Record<string, number | string>;

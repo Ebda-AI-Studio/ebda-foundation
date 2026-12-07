@@ -112,6 +112,7 @@ export async function runTurn(a: SmartLayerAdapter, ctx: TurnCtx, input: TurnInp
   const rails: Record<string, number | string> = {};
   let firstModel = '';
   let toolsOffered: string[] = [];
+  let untrustedTurn = (input.untrusted?.length ?? 0) > 0; // recorded on the turn rows: later turns that still carry this one in history are stricter
   const toolCallNames: string[] = [];
   // Whatever the merchant sent, only a bounded prefix is ever masked, stored or audited (a 1 MB message must not amplify storage or CPU).
   const storedPrompt = input.text.slice(0, MAX_STORED_CHARS);
@@ -119,8 +120,8 @@ export async function runTurn(a: SmartLayerAdapter, ctx: TurnCtx, input: TurnInp
   const finalize = async (status: TurnStatus, segments: Segment[], previews: PreviewCard[] = []): Promise<TurnResult> => {
     stage('audit');
     const plain = flatten(segments);
-    await a.storage.appendTurn({ id: crypto.randomUUID(), storeId: ctx.storeId, conversationId: ctx.conversationId, userId: ctx.userId, role: 'merchant', maskedText: maskText(storedPrompt), at: ctx.now, releaseId: ctx.releaseId });
-    await a.storage.appendTurn({ id: crypto.randomUUID(), storeId: ctx.storeId, conversationId: ctx.conversationId, userId: ctx.userId, role: 'assistant', maskedText: maskText(plain), at: ctx.now, releaseId: ctx.releaseId });
+    await a.storage.appendTurn({ id: crypto.randomUUID(), storeId: ctx.storeId, conversationId: ctx.conversationId, userId: ctx.userId, role: 'merchant', maskedText: maskText(storedPrompt), at: ctx.now, releaseId: ctx.releaseId, untrusted: untrustedTurn });
+    await a.storage.appendTurn({ id: crypto.randomUUID(), storeId: ctx.storeId, conversationId: ctx.conversationId, userId: ctx.userId, role: 'assistant', maskedText: maskText(plain), at: ctx.now, releaseId: ctx.releaseId, untrusted: untrustedTurn, toolsOffered });
     await a.storage.appendAudit(buildAudit({ storeId: ctx.storeId, userId: ctx.userId, turnId, at: ctx.now, releaseId: ctx.releaseId, prompt: storedPrompt, output: plain, rails, toolsOffered, toolCalls: toolCallNames, ...(previews[0] ? { previewId: previews[0].previewId } : {}), outcome: status, inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, model: firstModel || 'none' }));
     if (usage.modelCalls > 0) {
       stage('quota');
@@ -201,7 +202,10 @@ export async function runTurn(a: SmartLayerAdapter, ctx: TurnCtx, input: TurnInp
     untrustedTexts.push(clean);
     return fence(u.kind, clean);
   });
-  let untrustedInContext = untrustedBlocks.length > 0;
+  // A turn still in the history that carried untrusted content (or has no record, stored before the record existed) keeps this turn strict too.
+  const historyUntrusted = history.some((t) => t.untrusted !== false);
+  let untrustedInContext = untrustedBlocks.length > 0 || historyUntrusted;
+  untrustedTurn = untrustedTurn || untrustedBlocks.length > 0;
   rails.untrusted = untrustedBlocks.length;
 
   // 7 help
@@ -219,8 +223,10 @@ export async function runTurn(a: SmartLayerAdapter, ctx: TurnCtx, input: TurnInp
   stage('select');
   const reg = a.registry();
   const allTools = a.tools();
-  const context = history.slice(-CONTEXT_TURNS).reverse().filter((t) => !(t.role === 'assistant' && t.maskedText.startsWith(NOT_COVERED_REPLY[ctx.locale]))).map((t) => t.maskedText);
-  const select = () => selectTools(masked, allTools, reg, { mode: c.mode, untrustedInContext, killed: c.killedTools, context });
+  // Only the merchant's own recent messages and the tool names the engine recorded for the last reply steer the choice; the words of a reply never do.
+  const context = history.slice(-CONTEXT_TURNS).reverse().filter((t) => t.role === 'merchant').map((t) => t.maskedText);
+  const carry = history.length && history[history.length - 1]!.role === 'assistant' ? history[history.length - 1]!.toolsOffered ?? [] : [];
+  const select = () => selectTools(masked, allTools, reg, { mode: c.mode, untrustedInContext, killed: c.killedTools, context, carry });
   let offered = select();
   toolsOffered = offered.map((t) => t.name);
   const relevant = offered.filter((t) => !ALWAYS.has(t.name)).length;
@@ -275,6 +281,7 @@ export async function runTurn(a: SmartLayerAdapter, ctx: TurnCtx, input: TurnInp
       if (tool.resultTrust === 'untrusted') {
         untrustedTexts.push(clean);
         untrustedInContext = true; // B4: from here on only free tools are offered
+        untrustedTurn = true;
       } else {
         toolFacts.push(clean);
         if (tool.resultTrust === 'typed-source') typedFacts.push(clean);
