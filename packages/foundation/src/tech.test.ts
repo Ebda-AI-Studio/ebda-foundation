@@ -74,7 +74,8 @@ describe('tech language (HERO-OK-1)', () => {
   it('headline sizes equal TECH.type (home hero, very large type hero, section headings)', () => {
     expect(css).toContain(`font-size: ${TECH.type.hero}; line-height: 1.12`);
     expect(css).toContain(`font-size: ${TECH.type.heroType}; line-height: 1.04`);
-    expect(css).toContain(`font-size: ${TECH.type.heroTypeAr}; line-height: 1.14`);
+    expect(css).toContain(`font-size: ${TECH.type.heroTypeAr}; line-height: ${TECH.type.heroTypeArLeading}`);
+    expect(TECH.type.heroTypeArLeading).toBe(1.24);
     expect(css).toContain(`font-size: ${TECH.type.section}; font-weight: 600`);
     expect(css).toContain(`font-size: ${TECH.type.sectionLarge}; line-height: 1.35`);
   });
@@ -102,6 +103,16 @@ describe('tech language (HERO-OK-1)', () => {
   it('RTL: sides are logical except the notification positions (left/right are the screen sides of the product, mirrored by data-side in markup)', () => {
     expect(css).not.toMatch(/text-align:\s*(?:left|right)/);
     expect(css).toContain('border-block-end: 1px solid var(--ebda-tech-line)');
+  });
+  it('the night tokens are defined on every piece that uses them, including the hero and the strip', () => {
+    const holders = css.slice(css.indexOf('/* ---------- tokens'), css.indexOf('--ebda-tech-canvas'));
+    for (const sel of ['.ebda-tech', '.ebda-header', '.ebda-hero-night', '.ebda-strip', '.ebda-sec', '.ebda-sec-large', '.ebda-rules', '.ebda-band-cream', '.ebda-band-tint']) expect(holders).toContain(`${sel},`.replace(/,$/, '')); // each selector sits in the one token rule
+    expect(holders).toMatch(/\.ebda-hero-night, \.ebda-strip,/);
+  });
+  it('the header takes its easing from a token: --ebda-tech-header-ease, home easing by default, calm on .ebda-header-calm', () => {
+    expect(css).toContain('.ebda-header { transition: background-color 0.25s var(--ebda-tech-header-ease, var(--ebda-tech-ease)), border-color 0.25s var(--ebda-tech-header-ease, var(--ebda-tech-ease)); }');
+    expect(css).toContain('.ebda-header.ebda-header-calm { --ebda-tech-header-ease: var(--ebda-tech-ease-calm); }');
+    expect(css).not.toMatch(/\.ebda-header\s*\{[^}]*cubic-bezier/);
   });
   it('the header night state exists and returns to the page header after the hero', () => {
     expect(css).toContain(':root:has(.ebda-hero-night):not([data-hero-over="false"]) .ebda-header');
