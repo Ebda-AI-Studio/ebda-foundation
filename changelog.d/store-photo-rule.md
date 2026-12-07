@@ -1,1 +1,0 @@
-- COMPANY-PHOTOS-1 (design/DESIGN.md, packages/foundation/src/design-guards.ts): product photos inside an HTML-built store are allowed on company pages by exact file name when the band is labelled demo and AI-generated; guard `storePhotoIssues`
