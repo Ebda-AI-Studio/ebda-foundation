@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v0.4.12
+- COMPANY-PHOTOS-1 (design/DESIGN.md, packages/foundation/src/design-guards.ts): product photos inside an HTML-built store are allowed on company pages by exact file name when the band is labelled demo and AI-generated; guard `storePhotoIssues`
+- TECH-FOLLOWUP-1 (packages/foundation/src/tech.css, tech.ts, design/DESIGN.md): Arabic very large headline leading 1.14 to 1.24 (measured in a browser: two lines never touch from 801 to 1920 px, 1.20 does); the night tokens also sit on .ebda-hero-night and .ebda-strip; the header easing comes from --ebda-tech-header-ease (.ebda-header-calm for the calm easing)
+
 ## v0.4.11
 - TECH-LANG-1 (packages/foundation/src/tech.css, tech.ts, tech.test.ts, design/DESIGN.md): the approved ebda.app home and company site look as foundation pieces: night ground, hero with one soft brass light, very large type hero, notifications, the product's own screen, ruled list, night / cream bands, header night state, strip of logos, section rhythm, motion language with reduced motion (HERO-OK-1, SITES-TECH-ROLLOUT-1)
 
