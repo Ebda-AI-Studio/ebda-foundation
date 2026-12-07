@@ -133,7 +133,7 @@ describe('marketing sections', () => {
   });
 });
 
-import { cookieBarIssues, demoRasterIssues } from './design-guards';
+import { cookieBarIssues, demoRasterIssues, storePhotoIssues } from './design-guards';
 describe('demo rasters + cookie bar geometry', () => {
   it('flags demo-store screenshots, passes logos and vectors', () => {
     expect(demoRasterIssues('<img src="/shots/souq-hero.webp">')).toHaveLength(1);
@@ -147,6 +147,24 @@ describe('demo rasters + cookie bar geometry', () => {
     expect(cookieBarIssues({ top: 800, bottom: 900, left: 0, right: 1440, height: 100 }, { width: 1440, height: 900 })).toHaveLength(1);
     expect(cookieBarIssues({ top: 400, bottom: 500, left: 400, right: 1000, height: 100 }, { width: 1440, height: 900 }).length).toBeGreaterThanOrEqual(3);
     expect(cookieBarIssues({ top: 760, bottom: 844, left: 0, right: 390, height: 84 }, { width: 390, height: 844 })).toEqual([]);
+  });
+});
+
+describe('product photos inside an HTML-built store', () => {
+  const allowed = new Set(['/storefront/ring-1024.webp', '/storefront/window.webp']);
+  const label = /AI-generated|مولّدة بالذكاء الاصطناعي/;
+  const band = (img: string, text = 'Demo shop. The photos are AI-generated.') => `<section id="products"><p>${text}</p>${img}</section>`;
+  it('passes allowed photos by exact name when the band is labelled, in both languages', () => {
+    expect(storePhotoIssues(band('<img src="/storefront/ring-1024.webp" srcset="/storefront/window.webp 2x">'), allowed, label)).toEqual([]);
+    expect(storePhotoIssues(band('<img src="/storefront/ring-1024.webp">', 'الصور مولّدة بالذكاء الاصطناعي.'), allowed, label)).toEqual([]);
+  });
+  it('fails a screenshot, a near-miss file name, and photos without the label', () => {
+    expect(storePhotoIssues(band('<img src="/storefront/shots/home.webp">'), allowed, label)).toHaveLength(1);
+    expect(storePhotoIssues(band('<img src="/storefront/ring-1024.webp?x=1">'), allowed, label)).toHaveLength(1);
+    expect(storePhotoIssues(band('<img src="/storefront/ring-1024.webp">', 'A demo shop.'), allowed, label)).toHaveLength(1);
+  });
+  it('a band with no photos has nothing to label', () => {
+    expect(storePhotoIssues(band('', 'Nothing here.'), allowed, label)).toEqual([]);
   });
 });
 

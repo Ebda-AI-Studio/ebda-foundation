@@ -1,0 +1,1 @@
+- TECH-FOLLOWUP-1 (packages/foundation/src/tech.css, tech.ts, design/DESIGN.md): Arabic very large headline leading 1.14 to 1.24 (measured in a browser: two lines never touch from 801 to 1920 px, 1.20 does); the night tokens also sit on .ebda-hero-night and .ebda-strip; the header easing comes from --ebda-tech-header-ease (.ebda-header-calm for the calm easing)
