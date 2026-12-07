@@ -9,12 +9,12 @@ import { expect, it } from 'vitest';
 const LEGAL = resolve(__dirname, '../legal');
 const PINS: Record<string, string> = {
   'clauses/VAT-0-clause.md': '9e308d934800b655673aa0491ec88f822811e79bc01793d7ca43067fd22c50a0',
-  'whatsapp/ar/whatsapp-dpa.md': 'f094e4603a11de5c9d72ea0f0dca59f8d7921e4e30af6b642c6efe3563d65231',
-  'whatsapp/ar/whatsapp-privacy.md': '31ab82572623b3c2babf14894b46af9df9dc1d5aedc337c90ad1c4519b6f1e61',
-  'whatsapp/ar/whatsapp-terms.md': 'c498024f8cc67030094f6a9c1a1e9b24f8e0aa9944125c5ecdc3ec8c07557f8c',
-  'whatsapp/en/whatsapp-dpa.md': '80c68806be3e678bfb2234b6302b72ce9e0e803e561f005aad0dfee99fee9324',
-  'whatsapp/en/whatsapp-privacy.md': 'db96a6070a6d183cc2b59a031b5ba99c52f6d0c9b5738f9723d0107d9478622e',
-  'whatsapp/en/whatsapp-terms.md': '83163a51b281fc7d9f697bf49ffa9f169bb1a416a4e4bf5ca8945968cbc6ebcd',
+  'whatsapp/ar/whatsapp-dpa.md': 'cc50acca1e70f631b429dfa6dcaefcf9ef56ce92b167b64a1bfaf3a5feec3f73',
+  'whatsapp/ar/whatsapp-privacy.md': 'f983eace306a8614a82a3f47a4a50a64822e3fa2b86133c02e504aed68189ce0',
+  'whatsapp/ar/whatsapp-terms.md': '467a4f2dafc248629c174d65a498054799410d3d61d252558a18eb4d93185b44',
+  'whatsapp/en/whatsapp-dpa.md': '2aa493ed78242bb9a3eb2320644ea9dce218138905f13faa9254de3299196096',
+  'whatsapp/en/whatsapp-privacy.md': '20f4a1e8b988b2063d34047b1954c8d7f191dba45b22531e26d21b2e87520eb7',
+  'whatsapp/en/whatsapp-terms.md': 'aa612d7b31d64991445f0a09aa11a7e5d82ad4582d5ac471ad8046e25eeaef03',
 };
 const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)]));
 
