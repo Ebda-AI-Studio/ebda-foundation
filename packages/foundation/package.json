@@ -43,6 +43,8 @@
     "./smart-layer-bypass": "./src/smart-layer-bypass.ts",
     "./social-icons": "./src/social-icons.ts",
     "./studio-pages": "./src/studio-pages.ts",
+    "./tech": "./src/tech.ts",
+    "./tech.css": "./src/tech.css",
     "./text": "./src/text.ts",
     "./tokens": "./src/tokens.ts",
     "./tokens.css": "./src/tokens.css",

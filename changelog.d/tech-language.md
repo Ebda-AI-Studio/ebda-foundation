@@ -1,0 +1,1 @@
+- TECH-LANG-1 (packages/foundation/src/tech.css, tech.ts, tech.test.ts, design/DESIGN.md): the approved ebda.app home look as foundation pieces: night ground, hero with brass light, event chips, AI console, header night state, strip of logos, section rhythm, motion language with reduced motion (HERO-OK-1, SITES-TECH-ROLLOUT-1)
