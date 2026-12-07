@@ -167,6 +167,9 @@ export async function runTurn(a: SmartLayerAdapter, ctx: TurnCtx, input: TurnInp
   // 4b handoff when the merchant asks for a person or is plainly frustrated
   stage('handoff');
   const history = await a.storage.loadTurns(ctx.storeId, ctx.conversationId, HISTORY_TURNS);
+  // A conversation that once had untrusted text stays strict: this turn's rows carry the mark too, so it does not run out while derived text is still in the history.
+  const historyUntrusted = history.some((t) => t.untrusted !== false);
+  untrustedTurn = untrustedTurn || historyUntrusted;
   const handoff = async (reason: HandoffPacket['reason']) => {
     rails.handoff = reason;
     const transcript = [...history.map((t) => `${t.role}: ${t.maskedText}`), `merchant: ${maskText(masked)}`].join('\n').slice(-4000);
@@ -203,7 +206,6 @@ export async function runTurn(a: SmartLayerAdapter, ctx: TurnCtx, input: TurnInp
     return fence(u.kind, clean);
   });
   // A turn still in the history that carried untrusted content (or has no record, stored before the record existed) keeps this turn strict too.
-  const historyUntrusted = history.some((t) => t.untrusted !== false);
   let untrustedInContext = untrustedBlocks.length > 0 || historyUntrusted;
   untrustedTurn = untrustedTurn || untrustedBlocks.length > 0;
   rails.untrusted = untrustedBlocks.length;

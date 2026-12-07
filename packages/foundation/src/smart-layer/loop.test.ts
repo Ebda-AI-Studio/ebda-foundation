@@ -414,6 +414,20 @@ describe('runTurn: follow-up replies, ids and store names', () => {
       expect(offered.length).toBeGreaterThan(0);
       expect(offered.map((t) => t.name)).not.toContain('rename_product');
     });
+    it('the stricter policy holds for more than 6 turns after the untrusted one, and a new chat starts clean', async () => {
+      const f = fakeAdapter();
+      const p = scriptedProvider([call('read_customer_message', {}), say('قريت الرسالة'), ...Array.from({ length: 8 }, () => say('تمام'))]);
+      await runTurn(f.adapter, f.ctx(), { text: 'اقرا رسالة العميل' }, { provider: p, classify });
+      for (let i = 0; i < 8; i++) {
+        const before = p.requests.length;
+        await runTurn(f.adapter, f.ctx(), { text: 'عايز اغير اسم المنتج' }, { provider: p, classify });
+        expect(p.requests[before]!.tools.map((t) => t.name), `turn ${i + 2}`).not.toContain('rename_product');
+      }
+      expect(f.storage.turns.at(-1)!.untrusted).toBe(true);
+      const fresh = scriptedProvider([say('تمام')]);
+      await runTurn(f.adapter, f.ctx({ conversationId: 'new-chat' }), { text: 'عايز اغير اسم المنتج' }, { provider: fresh, classify });
+      expect(fresh.requests[0]!.tools.map((t) => t.name)).toContain('rename_product');
+    });
     it('a stored turn with no record counts as untrusted', async () => {
       const f = fakeAdapter();
       for (const role of ['merchant', 'assistant'] as const) await f.storage.appendTurn({ id: `old-${role}`, storeId: 's1', conversationId: 'c1', userId: 'u1', role, maskedText: 'قديم', at: 1, releaseId: 'r' });
