@@ -163,6 +163,12 @@ describe('product photos inside an HTML-built store', () => {
     expect(storePhotoIssues(band('<img src="/storefront/ring-1024.webp?x=1">'), allowed, label)).toHaveLength(1);
     expect(storePhotoIssues(band('<img src="/storefront/ring-1024.webp">', 'A demo shop.'), allowed, label)).toHaveLength(1);
   });
+  it('stays linear on a band with 100,000 "<" (no polynomial pattern)', () => {
+    const t = Date.now();
+    storePhotoIssues(`<section><img src="/storefront/window.webp">${'<'.repeat(100000)}`, allowed, label);
+    storePhotoIssues(`<section>${'<img '.repeat(25000)}`, allowed, label);
+    expect(Date.now() - t).toBeLessThan(2000);
+  }, 30000);
   it('a band with no photos has nothing to label', () => {
     expect(storePhotoIssues(band('', 'Nothing here.'), allowed, label)).toEqual([]);
   });

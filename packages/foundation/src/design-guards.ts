@@ -187,14 +187,14 @@ export function storePhotoIssues(band: string, allowed: ReadonlySet<string>, lab
   const out: Issue[] = [];
   let used = 0;
   band.split('\n').forEach((l, i) => {
-    for (const tag of l.match(/<(?:img|picture|source|video)\b[^>]*>/gi) ?? [])
+    for (const tag of l.match(/<(?:img|picture|source|video)\b[^<>]*>/gi) ?? [])
       for (const m of tag.matchAll(/\b(?:src|srcset|poster)\s*=\s*["']([^"']+)["']/gi))
         for (const u of (m[1] ?? '').split(',').map((x) => x.trim().split(/\s+/)[0] ?? '')) {
           if (allowed.has(u)) used++;
           else out.push({ rule: 'store-photo', line: i + 1, text: `${u.slice(0, 100)} is not one of the demo store's product photos` });
         }
   });
-  if (used && !label.test(band.replace(/<[^>]+>/g, ' '))) out.push({ rule: 'store-photo', line: 0, text: 'product photos are used but the band does not say they are demo, AI-generated photos' });
+  if (used && !label.test(band.replace(/<[^<>]+>/g, ' '))) out.push({ rule: 'store-photo', line: 0, text: 'product photos are used but the band does not say they are demo, AI-generated photos' });
   return out;
 }
 
