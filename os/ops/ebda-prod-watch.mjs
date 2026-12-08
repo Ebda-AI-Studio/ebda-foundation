@@ -17,7 +17,7 @@
 // A missing REQUIRED secret never makes the run green: whatever can still run runs (probes first), the gap is written to the job summary
 // and the process exits 1, so the workflow goes red and GitHub's failed-run mail is the fallback channel.
 import { readFileSync, writeFileSync, existsSync, appendFileSync } from 'node:fs';
-import { evaluateLogAlerts, evaluateProbeAlerts, decide, digestText, DEFAULT_RULES, LOG_ALERT_PREFIXES, brainListing, brainKind, messageScope } from './lib/ebda-logs-core.mjs';
+import { evaluateLogAlerts, evaluateProbeAlerts, judgeProbe, decide, digestText, DEFAULT_RULES, LOG_ALERT_PREFIXES, brainListing, brainKind, messageScope } from './lib/ebda-logs-core.mjs';
 import { listKeys, fetchRecords } from './lib/ebda-logs-r2.mjs';
 
 const argv = process.argv.slice(2);
@@ -89,9 +89,7 @@ async function probe(p) {
     const r = await fetch(p.url, { redirect: 'manual', headers: { 'user-agent': 'ebda-prod-watch/1 (+github-actions)' }, signal: AbortSignal.timeout(cfg.timeoutMs || 10000) });
     const body = await r.text();
     const ms = Date.now() - t0;
-    let ok = r.status === (p.expect || 200);
-    let error = ok ? undefined : `HTTP ${r.status}`;
-    if (ok && p.contains && !new RegExp(p.contains).test(body)) { ok = false; error = 'body check failed'; }
+    const { ok, error } = judgeProbe(p, r.status, body, r.headers.get('location'));
     let commit;
     let json = null;
     if (p.commitRepo || p.fxMaxAgeHours) { try { json = JSON.parse(body); } catch { /* not json */ } }

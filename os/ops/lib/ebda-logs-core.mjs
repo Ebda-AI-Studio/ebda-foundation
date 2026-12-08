@@ -250,6 +250,23 @@ export function evaluateLogAlerts(windowRecords, silenceRecords, rules = DEFAULT
 }
 
 /**
+ * One probe response -> { ok, error }. Shared by os/ops/ebda-prod-watch.mjs and os/cloud/brain/src/prod-watch.ts so both read a probe
+ * the same way. p.expect = a status or a list of statuses (default 200; [301, 302] = a forward that may turn permanent). p.location = a
+ * regex the absolute Location header must match (a relative Location is resolved against p.url). p.contains = a body regex.
+ */
+export function judgeProbe(p, status, body, locationHeader) {
+  const want = [].concat(p.expect ?? 200);
+  if (!want.includes(status)) return { ok: false, error: `HTTP ${status}` };
+  if (p.location) {
+    let loc = '';
+    try { loc = locationHeader ? new URL(locationHeader, p.url).href : ''; } catch { /* bad Location reads as none */ }
+    if (!new RegExp(p.location).test(loc)) return { ok: false, error: `wrong redirect target: ${loc ? loc.slice(0, 120) : 'no Location header'}` };
+  }
+  if (p.contains && !new RegExp(p.contains).test(body)) return { ok: false, error: 'body check failed' };
+  return { ok: true };
+}
+
+/**
  * Probe results -> alerts. probes = [{name, url, ok, status, ms, error?, commit?}]. A probe alerts after `failBudget` consecutive fails
  * (streaks live in state.streaks). Every probe down at once = one 'probe:all' P1 instead of N messages.
  */

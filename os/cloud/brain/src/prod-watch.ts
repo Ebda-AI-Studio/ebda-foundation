@@ -4,7 +4,7 @@
 // SECONDARY heartbeat from outside Cloudflare: it still reads the R2 logs, sends the daily digest, and messages probe alerts
 // itself whenever the brain does not answer (a Cloudflare-wide failure takes the brain down with what it watches).
 import cfg from '../../../config/prod-watch.json';
-import { brainListing, decide, evaluateProbeAlerts, LOG_ALERT_PREFIXES, type ProbeResult, type WatchState } from '../../../ops/lib/ebda-logs-core.mjs';
+import { brainListing, decide, evaluateProbeAlerts, judgeProbe, LOG_ALERT_PREFIXES, type ProbeResult, type WatchState } from '../../../ops/lib/ebda-logs-core.mjs';
 import { boundFetch } from './bound-fetch';
 import type { Env } from './env';
 import type { Finding } from './findings';
@@ -14,7 +14,7 @@ export const PROD_WATCH_INTERVAL_MS = 10 * 60_000;
 const STATE_KEY = 'pw:state';
 const LAST_KEY = 'pw:last';
 
-interface ProbeCfg { name: string; url: string; expect?: number; contains?: string; fxMaxAgeHours?: number; fxNoDataUntil?: string }
+interface ProbeCfg { name: string; url: string; expect?: number | number[]; contains?: string; location?: string; fxMaxAgeHours?: number; fxNoDataUntil?: string }
 interface Sink {
   ingestMany(fs: Finding[], now: number): Promise<unknown>;
   reconcileSource(source: string, openKeys: string[], keepPrefixes: string[], now: number, seenAs?: string): Promise<number>;
@@ -25,12 +25,7 @@ export async function probeOne(p: ProbeCfg, timeoutMs: number, fetchImpl: typeof
   try {
     const r = await fetchImpl(p.url, { redirect: 'manual', headers: { 'user-agent': 'ebda-prod-watch/1 (+brain-cron)' }, signal: AbortSignal.timeout(timeoutMs) });
     const body = await r.text();
-    let ok = r.status === (p.expect ?? 200);
-    let error = ok ? undefined : `HTTP ${r.status}`;
-    if (ok && p.contains && !new RegExp(p.contains).test(body)) {
-      ok = false;
-      error = 'body check failed';
-    }
+    const { ok, error } = judgeProbe(p, r.status, body, r.headers.get('location'));
     let fx: { ageHours: number | null; maxHours: number; noDataUntil?: string } | undefined;
     if (p.fxMaxAgeHours) {
       let json: { fxAgeHours?: number | null } | null = null;

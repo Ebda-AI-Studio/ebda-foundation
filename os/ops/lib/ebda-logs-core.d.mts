@@ -9,5 +9,6 @@ export function evaluateProbeAlerts(probes: ProbeResult[], state: WatchState, fa
 export function decide(alerts: Alert[], state: WatchState, nowMs: number, opts?: { repeatMs?: number; dailyBudget?: number; unknownPrefixes?: string[]; unknownKeys?: string[]; keyRepeatMs?: Record<string, number> }): { messages: string[]; state: WatchState };
 export function brainListing(alerts: Alert[], opts: { logsRead: boolean }): { findings: Array<{ source: string; kind: string; key: string; title: string; severity?: 'P1' | 'P2' | 'P3'; detail?: Record<string, unknown> }>; reconcile: { source: string; keep?: string[] } };
 export function messageScope(alerts: Alert[], opts: { brainUp: boolean; logsRead: boolean }): { alerts: Alert[]; unknownPrefixes: string[] };
+export function judgeProbe(p: { url: string; expect?: number | number[]; location?: string; contains?: string }, status: number, body: string, locationHeader?: string | null): { ok: boolean; error?: string };
 export function fxStaleAlert(p: ProbeResult, nowMs: number): Alert | null;
 export const KEY_REPEAT_MS: Record<string, number>;
