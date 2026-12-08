@@ -10,13 +10,15 @@ Send these to the Ebda bot on Telegram. An answer comes within one to three minu
 |---|---|
 | `/fallback on` | Merging starts. The answer says how many PRs are ready, and which ones wait and why. |
 | `/fallback status` | Shows if it runs, the last merge, and the same list. |
-| `/fallback off` | Merging stops. A merge that is already in its last step finishes. PRs already in GitHub's merge queue still merge. |
+| `/fallback off` | Nothing new merges, also not a PR whose checks are still being waited for: that step reads the stop file once more right before it merges, and stops. Only a merge command that was already sent (a few seconds) can still finish. PRs already in GitHub's merge queue still merge. `off` works however old the message is. |
 | `/fallback on --force` | Use this when the answer to `on` says a session still holds a repo, and you know that session is over. |
 
 The same in Terminal: `~/.claude/scripts/fallback.sh on`, `off`, `status`.
 To see what would happen without starting anything: `~/.claude/scripts/fallback.sh on --dry-run`.
 
-A message older than 15 minutes is ignored, so an old "on" can never start it later. Send it again.
+An "on" older than 15 minutes is ignored, so an old "on" can never start it later. Send it again. An "on" sent before the last "off" is never run. A typo ("on --dryrun", any unknown word) switches nothing on and says so.
+
+Right before every merge the loop looks again at: the stop files and the switch, the PR (open, not a draft, into main, still the reviewed version, no `hold`, review labels still there), and the review. Anything unclear stops that merge. The loop also merges nothing while its own copy of the merge script is not exactly main's latest, and after 30 minutes of not being able to read GitHub or update that copy it raises one alert.
 
 ## What it does
 

@@ -57,7 +57,9 @@
 #   --reviewed-only  (Ruling FALLBACK-REVIEWED-1; what fallback.sh uses, implies --hold-risky; also on when $OS_STATE_DIR/drain/<name>.reviewed-only exists,
 #              whoever starts the loop) EVERY PR, whatever it touches, needs the commit status `controller/review` = success on its EXACT head, by an account in
 #              OS_MONEY_STATUS_CREATORS, with `session=<id>`. Missing, failed, unreadable = held and named. Read again in the merge step itself
-#              (lib/reviewed-merge.sh). The AI review of a risky-path PR may be the `AI review` commit status on the head: the Store's review runs on
+#              (lib/reviewed-merge.sh): stop files, the switch, and the PR (open, not draft, base, head, `hold`, review labels), then the review, then the
+#              repo's own gate once more does the merge. A checkout that is not exactly main's tip merges nothing; GitHub, the queue or the checkout
+#              unreadable for DRAIN_BLIND_MIN (30) minutes opens one `drain-blind` finding. The AI review of a risky-path PR may be the `AI review` commit status on the head: the Store's review runs on
 #              workflow_run, so its runs carry main's sha and no run is ever found by the PR head. Merge queue: a queued PR is left alone; one that fell
 #              out is queued again after 10 min, at most 3 times per head (DRAIN_QUEUE_CAP), then named. The checkout must be on main, and is fast-forwarded.
 #              Every gh call is cut off after DRAIN_GH_TIMEOUT s (120), so a dead connection cannot freeze the loop.
@@ -378,10 +380,12 @@ print(0 if q is None else 1, *["%d:%s" % (e["pullRequest"]["number"], e["pullReq
 }
 checkout_on_main() { [ "$(git -C "$DIR" rev-parse --abbrev-ref HEAD 2>/dev/null)" = main ]; }
 # The gate and the list of required checks come from the checkout, and nobody else pulls it while no session runs
-refresh_checkout() {
+refresh_checkout() { # rc 0 only when the checkout IS main's tip now: a gate older than main's (or ahead of it) merges nothing
   # shellcheck disable=SC2015
   git -C "$DIR" -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 fetch -q origin main </dev/null 2>/dev/null && git -C "$DIR" -c core.hooksPath=/dev/null merge -q --ff-only refs/remotes/origin/main >/dev/null 2>&1 \
-    || log "checkout $DIR not refreshed: going on with the gate at $(git -C "$DIR" rev-parse --short HEAD 2>/dev/null)"
+    && [ "$(git -C "$DIR" rev-parse HEAD 2>/dev/null)" = "$(git -C "$DIR" rev-parse refs/remotes/origin/main 2>/dev/null)" ] && return 0
+  log "gate not refreshed: checkout $DIR cannot be brought to main's tip (it is at $(git -C "$DIR" rev-parse --short HEAD 2>/dev/null)); merging nothing"
+  return 1
 }
 # stdin: list_ready rows. Prints the rows that may go to the gate; every other one is noted and logged (stderr, stdout is the list)
 reviewed_filter() {
@@ -519,13 +523,13 @@ cycle() {
   now="$(epoch)"
   local raw states nstates line
   if [ "$REVIEWED" = 1 ]; then
-    if ! checkout_on_main; then log "checkout $DIR is not on main: its merge gate is not main's, merging nothing"; : > "$NOTES"; MAIN_VERDICT=checkout; publish_report; return 3; fi
-    refresh_checkout
+    if ! checkout_on_main; then log "checkout $DIR is not on main: its merge gate is not main's, merging nothing"; : > "$NOTES"; MAIN_VERDICT=checkout; publish_report; BLIND_WHY="the checkout $DIR is not on main"; return 3; fi
+    if ! refresh_checkout; then : > "$NOTES"; MAIN_VERDICT=checkout; publish_report; BLIND_WHY="the checkout $DIR cannot be brought to main's tip (gate not refreshed)"; return 3; fi
   fi
   raw="$(list_raw)"; rc=$?; RAW="$raw"
   if [ "$rc" -eq 0 ]; then ready="$(printf '%s' "$raw" | list_ready)"; rc=$?; fi
   if [ "$rc" -eq 0 ]; then states="$(printf '%s' "$raw" | list_states)"; rc=$?; fi
-  if [ "$rc" -ne 0 ]; then log "cannot read PRs of $REPO; skipping this cycle (no progress claimed, no stall judged)"; return 3; fi
+  if [ "$rc" -ne 0 ]; then log "cannot read PRs of $REPO; skipping this cycle (no progress claimed, no stall judged)"; BLIND_WHY="GitHub cannot be read"; return 3; fi
   nstates="$(printf '%s' "$states" | grep -c .)"
   log "considering $nstates PRs"
   while IFS= read -r line; do [ -n "$line" ] && log "PR #${line%% *} ${line#* }"; done <<EOS
@@ -537,7 +541,7 @@ EOS
   FIRST_CYCLE=0
   oldest_held=0
   if [ "$REVIEWED" = 1 ]; then
-    read_queue || { log "cannot read the merge queue of $REPO; skipping this cycle"; return 3; }
+    read_queue || { log "cannot read the merge queue of $REPO; skipping this cycle"; BLIND_WHY="the merge queue cannot be read"; return 3; }
     reviewed_pass "$states" "$ready"; ready="$READY"
     held="$(cut -f1,2 "$NOTES" | grep -cE '^(review|rejected|ai|dropped)	')"
   fi
@@ -595,12 +599,14 @@ EOS
     if [ "$fail_at" -gt 0 ] && [ $((now - fail_at)) -lt 600 ]; then log "skip #$p ${sha:0:8}: gate failed $((now - fail_at))s ago"; note gate "$p" "$(cat "$fk.why" 2>/dev/null)"; [ "$REVIEWED" = 1 ] && publish_report; continue; fi
     gate_running "$p" && { log "skip #$p: a gate is already running"; continue; }
     si_acquire "drain-$NAME-pr$p" >/dev/null 2>&1 || { log "skip #$p: another drain holds it"; continue; }
+    # a stop file or a switch-off that came while earlier gates were polling: no further gate starts (reviewed-merge.sh reads them again right before the merge)
+    if halted || [ ! -f "$ENABLED" ]; then log "drain $NAME: stopped or switched off during the cycle; no further gate"; si_release "drain-$NAME-pr$p"; break; fi
     log "gate #$p ${sha:0:8}"
     # run from the TARGET checkout: the gate derives the required checks from <cwd toplevel>/.github/workflows (launchd's cwd is /)
     if [ "$REVIEWED" = 1 ]; then
-      export MERGE_GATE_MERGE_CMD
+      export MERGE_GATE_MERGE_CMD DRAIN_NAME="$NAME" DRAIN_STATE_DIR="$SD" DRAIN_GLOBAL_STOP="$GLOBAL_STOP" DRAIN_BASE=main
       # shellcheck disable=SC2016,SC2089  # $repo $pr $sha are the gate's own variables, expanded when it evals this
-      MERGE_GATE_MERGE_CMD="bash $(printf %q "$HERE/lib/reviewed-merge.sh")"' "$repo" "$pr" "$sha" '"$(printf %q "$MONEY_CREATORS") $HAS_QUEUE $(printf %q "$DIR")"
+      MERGE_GATE_MERGE_CMD="bash $(printf %q "$HERE/lib/reviewed-merge.sh")"' "$repo" "$pr" "$sha" '"$(printf %q "$MONEY_CREATORS") $(printf %q "$DIR") $(printf %q "$GATE")"
     fi
     if ( cd "$DIR" && "$GATE" "$p" "$sha" --repo "$REPO" --interval 30 --max-wait-min "$MAXWAIT" ) 2>&1 | tee "$TMPD/gate.out"; then
       if [ "$HAS_QUEUE" = 1 ]; then
@@ -659,13 +665,24 @@ PY
   if [ "$(read_int "$SD/$NAME.unknown-streak")" -ge 3 ]; then
     findings="$(python3 -I -c 'import json,sys; f=json.loads(sys.argv[1]); f.append({"source":"drain-"+sys.argv[3],"kind":"drain-main-unreadable","key":sys.argv[2]+"|main","repo":sys.argv[2],"severity":"P1","title":"drain for %s cannot read main workflow %s: nothing merges (wrong --main-workflow name?)" % (sys.argv[2], sys.argv[4]),"detail":{"streak":int(sys.argv[5]),"mainWorkflow":sys.argv[4]}}); print(json.dumps(f))' "$findings" "$REPO" "$NAME" "$MAIN_WF" "$(read_int "$SD/$NAME.unknown-streak")")"
   fi
+  # BLIND: nothing could be read (GitHub, the merge queue) or the checkout cannot reach main's tip, cycle after cycle. One finding, through the same
+  # brain path as the stall finding; the brain alerts once per finding and clears it when a later snapshot leaves it out.
+  local blind=0 blind_min=0
+  if [ -n "${BLIND_WHY:-}" ]; then
+    [ "$(read_int "$SD/$NAME.blind-since")" -gt 0 ] || echo "$now" > "$SD/$NAME.blind-since"
+    blind_min=$(( (now - $(read_int "$SD/$NAME.blind-since")) / 60 ))
+    [ "$blind_min" -ge "${DRAIN_BLIND_MIN:-30}" ] && blind=1
+  else rm -f "$SD/$NAME.blind-since"; fi
+  if [ "$blind" = 1 ]; then
+    findings="$(python3 -I -c 'import json,sys; f=json.loads(sys.argv[1]); f.append({"source":"drain-"+sys.argv[3],"kind":"drain-blind","key":sys.argv[2]+"|blind","repo":sys.argv[2],"severity":"P1","title":"drain for %s has merged nothing for %s min: %s" % (sys.argv[2], sys.argv[5], sys.argv[4]),"detail":{"minutes":int(sys.argv[5]),"why":sys.argv[4]}}); print(json.dumps(f))' "$findings" "$REPO" "$NAME" "$BLIND_WHY" "$blind_min")"
+  fi
   summary="eligible=${CYC_ELIGIBLE:-?} held=${CYC_HELD:-?} merged=${CYC_MERGED:-0} stalled=$stalled"
   printf '{"at":%s,"cycleRc":%s,"stalled":%s,"heldLong":%s,"minutesWithoutProgress":%s}\n' "$now" "$1" \
     "$([ "$stalled" = 1 ] && echo true || echo false)" "$([ "$heldlong" = 1 ] && echo true || echo false)" "$stall_age" > "$HB"
   if command -v write_status >/dev/null 2>&1; then
-    if [ "$stalled" = 1 ]; then write_status "drain-$NAME" false "$summary" '{}'; else write_status "drain-$NAME" true "$summary" '{}'; fi
+    if [ "$stalled" = 1 ] || [ "$blind" = 1 ]; then write_status "drain-$NAME" false "$summary" '{}'; else write_status "drain-$NAME" true "$summary" '{}'; fi
   fi
-  [ "$1" = 0 ] || [ "$(read_int "$SD/$NAME.unknown-streak")" -ge 3 ] || return 0
+  [ "$1" = 0 ] || [ "$blind" = 1 ] || [ "$(read_int "$SD/$NAME.unknown-streak")" -ge 3 ] || return 0
   last="$(read_int "$POSTED")"
   # post every 10 min, and at once when the finding set changed (opened or cleared)
   if [ $((now - last)) -ge 600 ] || [ "$findings" != "$(cat "$SD/$NAME.last-findings" 2>/dev/null)" ]; then
@@ -685,7 +702,7 @@ if [ "$REPORT" != 0 ]; then report; exit $?; fi
 while :; do
   halted && { log "drain $NAME: stop file; exiting"; exit 0; }
   [ -f "$ENABLED" ] || { log "drain $NAME: switched off; exiting"; exit 0; }
-  CYC_ELIGIBLE=0; CYC_HELD=0; CYC_MERGED=0; CYC_OLDEST_HELD=0
+  CYC_ELIGIBLE=0; CYC_HELD=0; CYC_MERGED=0; CYC_OLDEST_HELD=0; BLIND_WHY=""
   cycle; crc=$?
   heartbeat "$crc"
   [ "$ONCE" = 1 ] && exit 0

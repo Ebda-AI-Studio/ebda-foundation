@@ -314,8 +314,58 @@ FB env FALLBACK_NOW_MS=$NOW bash "$OPS/fallback.sh" poll > "$T/poll.out" 2>&1; s
 [ "$(grep -c -- '--name' "$T/drain.args")" = 2 ] && pass "poll: '/fallback on' acted on (loops started)" || { fail "poll on"; cat "$T/poll.out" "$T/drain.args"; }
 { grep -q 'i2' "$T/acks" && grep -q 'i6' "$T/acks" && grep -q 'i8' "$T/acks" && [ "$(grep -c 'not a valid command' "$T/sent")" = 5 ] && grep -q 'i9' "$T/acks"; } && pass "poll: injected / malformed / attachment commands are ignored and answered, not executed (incl. 'on; rm -rf')" || { fail "poll invalid"; cat "$T/sent" "$T/acks"; }
 grep -q 'i3' "$T/acks" && fail "i3 acked" || pass "poll: a text that is not a /fallback command is left unread for the controller"
-{ grep -q "'off' is 60 min old" "$T/sent" && [ -f "$T/state/drain/t-store.enabled" ]; } && pass "poll: a stale '/fallback off' is ignored (freshness limit)" || { fail "stale"; cat "$T/sent"; }
+{ grep -q "fallback off:" "$T/sent" && ! grep -q "'off' is 60 min old" "$T/sent" && [ "$(cat "$T/state/fallback/off-at")" = "$((NOW - 3600000))" ]; } && pass "poll: a '/fallback off' 60 minutes old is obeyed (only 'on' has a freshness limit)" || { fail "old off"; cat "$T/sent"; }
+{ [ -f "$T/state/drain/t-store.enabled" ] && [ "$(grep -c -- '--name' "$T/drain.args")" = 2 ]; } && pass "poll: the fresh 'on' sent AFTER that old off still starts the loops" || fail "fresh on after an old off ignored"
 grep -q 'fallback: on' "$T/sent" && pass "poll: status reply sent" || fail "status reply"
+FB bash "$OPS/fallback.sh" off >/dev/null 2>&1
+
+# --- 8b. a mistyped command switches nothing on; an `on` sent before a later `off` never runs (also when its ack failed); a restart never undoes an off
+rm -f "$T/state/fallback/off-at" "$T/state/drain/"*.stop; echo '{"items":[]}' > "$T/inbox.json"; : > "$T/drain.args"
+for typo in "--dryrun" "foo" "--hands --dry_run"; do
+  # shellcheck disable=SC2086
+  FB bash "$OPS/fallback.sh" on $typo > "$T/typo.out" 2>&1; rc=$?
+  { [ "$rc" != 0 ] && grep -q 'NOTHING was switched on' "$T/typo.out" && [ ! -s "$T/drain.args" ] && [ "$(cat "$T/state/fallback/mode")" != on ] && [ ! -f "$T/state/drain/t-store.enabled" ]; } && pass "terminal: 'on $typo' switches nothing on and says so" || { fail "typo '$typo'"; cat "$T/typo.out"; }
+done
+python3 -I -c '
+import json,sys
+now=int(sys.argv[1])
+print(json.dumps({"items":[{"id":"o1","text":"/fallback on","at":now-5*60000},{"id":"o2","text":"/fallback off","at":now-60000}]}))' "$NOW" > "$T/inbox.json"
+: > "$T/sent"; : > "$T/acks"; : > "$T/drain.args"
+FB env FALLBACK_NOW_MS=$NOW bash "$OPS/fallback.sh" poll > /dev/null 2>&1; sleep 1
+{ [ ! -s "$T/drain.args" ] && grep -q 'was sent before a later off' "$T/sent" && grep -q 'o1' "$T/acks" && grep -q 'o2' "$T/acks"; } && pass "poll: an 'on' older than a later 'off' in the same read is not run" || { fail "on before off"; cat "$T/sent" "$T/drain.args"; }
+python3 -I -c '
+import json,sys
+now=int(sys.argv[1])
+print(json.dumps({"items":[{"id":"o1","text":"/fallback on","at":now-5*60000}]}))' "$NOW" > "$T/inbox.json"
+: > "$T/sent"; FB env FALLBACK_NOW_MS=$NOW bash "$OPS/fallback.sh" poll > /dev/null 2>&1; sleep 1
+{ [ ! -s "$T/drain.args" ] && grep -q 'before a later off' "$T/sent"; } && pass "poll: that 'on', read again alone (its ack had failed), is still not run" || { fail "on replay"; cat "$T/sent" "$T/drain.args"; }
+python3 -I -c '
+import json,sys
+now=int(sys.argv[1])
+print(json.dumps({"items":[{"id":"o2","text":"/fallback off","at":now-60000}]}))' "$NOW" > "$T/inbox.json"
+: > "$T/sent"; FB env FALLBACK_NOW_MS=$NOW bash "$OPS/fallback.sh" poll > /dev/null 2>&1
+grep -q 'already carried out' "$T/sent" && pass "poll: an 'off' read again does nothing new" || { fail "off replay"; cat "$T/sent"; }
+python3 -I -c '
+import json,sys
+now=int(sys.argv[1])
+print(json.dumps({"items":[{"id":"o3","text":"/fallback on","at":now-20000}]}))' "$NOW" > "$T/inbox.json"
+FB env FALLBACK_NOW_MS=$NOW bash "$OPS/fallback.sh" poll > /dev/null 2>&1; sleep 1
+[ "$(grep -c -- '--name' "$T/drain.args")" = 2 ] && pass "poll: an 'on' sent after the 'off' starts the loops" || { fail "on after off"; cat "$T/drain.args"; }
+# a dead loop is started again by the poll only while nobody switched it off: the stop file or the removed switch that appears DURING the lease read wins
+echo '{"items":[]}' > "$T/inbox.json"; rm -f "$T/state/drain/"*.stop; : > "$T/sent"
+K="$(cat "$T/state/fallback/t-store.pid")"; kill "$K"; sleep 1; : > "$T/drain.args"
+printf '#!/usr/bin/env bash\ntouch "%s/state/drain/t-store.stop"\ncat "%s/leases.json"\n' "$T" "$T" > "$T/bin/leases-stop"; chmod +x "$T/bin/leases-stop"
+FB env FALLBACK_LEASES_CMD="$T/bin/leases-stop" bash "$OPS/fallback.sh" poll > /dev/null 2>&1; sleep 1
+{ [ ! -s "$T/drain.args" ] && [ -f "$T/state/drain/t-store.stop" ]; } && pass "restart: an off (stop file) that comes during the lease read is not undone" || { fail "restart undid the stop file"; cat "$T/drain.args"; }
+rm -f "$T/state/drain/t-store.stop"
+printf '#!/usr/bin/env bash\nrm -f "%s/state/drain/t-store.enabled"\ncat "%s/leases.json"\n' "$T" "$T" > "$T/bin/leases-off"; chmod +x "$T/bin/leases-off"
+FB env FALLBACK_LEASES_CMD="$T/bin/leases-off" bash "$OPS/fallback.sh" poll > /dev/null 2>&1; sleep 1
+{ [ ! -s "$T/drain.args" ] && [ ! -f "$T/state/drain/t-store.enabled" ]; } && pass "restart: the switch removed (rm <name>.enabled) during the lease read is not undone" || { fail "restart undid the switch"; cat "$T/drain.args"; }
+FB bash "$OPS/fallback.sh" off >/dev/null 2>&1
+# a start that fails leaves no marker behind (a later normal drain would hold every unreviewed PR)
+mkdir -p "$T/dies"; printf '#!/bin/sh\nexit 1\n' > "$T/dies/drain.sh"; chmod +x "$T/dies/drain.sh"; rm -f "$T/state/drain/t-store.reviewed-only"
+FB env FALLBACK_DRAIN="$T/dies/drain.sh" FALLBACK_ALIVE_WAIT=1 bash "$OPS/fallback.sh" on > "$T/dies.out" 2>&1
+{ grep -q 'NOT RUNNING' "$T/dies.out" && [ ! -f "$T/state/drain/t-store.reviewed-only" ] && [ ! -f "$T/state/drain/t-store.enabled" ]; } && pass "a loop that cannot start leaves neither the reviewed-only marker nor the switch behind" || { fail "failed start leftovers"; cat "$T/dies.out"; ls "$T/state/drain"; }
 FB bash "$OPS/fallback.sh" off >/dev/null 2>&1
 
 # --- 9. iPhone Smart Punctuation: an em dash, an en dash or a minus sign where "--" was typed must still parse (2026-12-01: "/fallback on —hands —force" was rejected)

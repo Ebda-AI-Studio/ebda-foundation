@@ -240,6 +240,29 @@ def review_verdict(data, creators):
     return "ok" if re.search(r"(^|\s)session=[^\s]", newest.get("description") or "") else "nosession"
 
 
+def premerge_verdict(pr, sha, base):
+    """The last look before a merge (reviewed-merge.sh). `pr` is `gh pr view --json state,isDraft,baseRefName,headRefOid,labels`. Returns "ok" or
+    "refuse: <why>". Anything that is not exactly the expected answer refuses: an empty, non-object or half-filled answer, a head that moved, another
+    base, a draft, a closed PR, the label `hold`, or a review label that is gone. Eligibility stays in this file: the same label rules as the list."""
+    if not isinstance(pr, dict) or not pr:
+        return "refuse: the PR could not be read"
+    lab = pr.get("labels")
+    if pr.get("state") != "OPEN" or not isinstance(pr.get("isDraft"), bool) or not isinstance(lab, list) or not isinstance(pr.get("headRefOid"), str) or not pr.get("baseRefName"):
+        return "refuse: the PR is not open or the answer is incomplete"
+    if pr["isDraft"]:
+        return "refuse: the PR is a draft"
+    if pr["baseRefName"] != base:
+        return "refuse: the PR no longer goes into %s" % base
+    if pr["headRefOid"] != sha:
+        return "refuse: the head moved on"
+    names = {l.get("name") for l in lab if isinstance(l, dict)}
+    if "hold" in names:
+        return "refuse: the PR is on hold"
+    if not money_ok(names) or not review_ok(names):
+        return "refuse: a review label is missing"
+    return "ok"
+
+
 def join_checks(prs, d):
     for p in prs:
         if p.get("mergeable") != "MERGEABLE":
@@ -286,7 +309,9 @@ def summary(lines, name, full=False):
     if main not in ("green", "off", ""):
         out.append({"red": "  main is RED: only a reviewed PR labelled fixes-main-red can merge.", "unknown": "  main's checks cannot be read: nothing merges until they can.",
                     "checkout": "  the local checkout is not on main: nothing merges until it is."}.get(main, "  main's own checks are still running: merging goes on when they are green."))
-    if "ready" not in codes and "queue" not in codes:
+    if "queue-unreviewed" in codes:
+        out.append("  A PR in the merge queue has no valid review: GitHub may still merge it. Take it out of the queue on GitHub to stop it.")
+    elif "ready" not in codes and "queue" not in codes:
         out.append("  Nothing can merge now, for the reasons above.")
     if full:
         out += ["  #%d %s%s" % (n, last[n][0], ": " + last[n][1] if last[n][1] else "") for n in sorted(last, reverse=True) if last[n][0] not in ("conflict", "draft", "hold")]
@@ -376,6 +401,13 @@ def main(argv):
         except (OSError, ValueError):
             data = None
         print(review_verdict(data, [c.strip() for c in argv[argv.index("--creators") + 1].split(",")]))
+        return
+    if mode == "premerge":
+        try:
+            pr = json.load(sys.stdin)
+        except ValueError:
+            pr = None
+        print(premerge_verdict(pr, argv[argv.index("--sha") + 1], argv[argv.index("--base") + 1]))
         return
     if mode == "summary":
         print(*summary(sys.stdin, argv[argv.index("--name") + 1], "--full" in argv), sep="\n")

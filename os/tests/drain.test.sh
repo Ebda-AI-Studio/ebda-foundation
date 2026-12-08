@@ -25,8 +25,12 @@ case "$*" in "pr list"*statusCheckRollup*) [ -n "${BIG_LIST_504:-}" ] && { echo 
 case "$1 $2" in
   "pr list") n="$(cat "$T/list-fails" 2>/dev/null || echo 0)"; [ "$n" -gt 0 ] && { echo $((n - 1)) > "$T/list-fails"; exit 1; } ;;
   "pr view") [ "${VIEW_FAIL:-}" = "$3" ] && exit 1
+    # the last look before a merge asks for state,isDraft,baseRefName,headRefOid,labels: PREMERGE_FAIL = API error, PREMERGE_BODY = a raw answer
+    case "$*" in *"--json state"*) [ -n "${PREMERGE_FAIL:-}" ] && exit 1; [ -n "${PREMERGE_BODY+x}" ] && { printf '%s\n' "$PREMERGE_BODY"; exit 0; } ;; esac
     exec python3 -I -c 'import json,sys
-print(json.dumps(next({k: p[k] for k in ("headRefOid", "statusCheckRollup")} for p in json.load(open(sys.argv[1])) if p["number"] == int(sys.argv[2]))))' "$PRS_FILE" "$3" ;;
+want = sys.argv[3].split(",")
+dflt = {"state": "OPEN", "baseRefName": "main"}
+print(json.dumps(next({k: p.get(k, dflt.get(k)) for k in want} for p in json.load(open(sys.argv[1])) if p["number"] == int(sys.argv[2]))))' "$PRS_FILE" "$3" "$(a=("$@"); for ((i=0;i<${#a[@]};i++)); do [ "${a[i]}" = --json ] && echo "${a[i+1]}"; done)" ;;
   "pr merge") echo "$*" >> "$T/merge.log"; exit 0 ;;
   "api graphql") [ -n "${QUEUE_FAIL:-}" ] && exit 1; cat "$T/queue.json" 2>/dev/null || echo '{"data":{"repository":{"mergeQueue":null}}}'; exit 0 ;;
 esac
@@ -68,12 +72,22 @@ exit 0
 STUB
 cat > "$T/gate.sh" <<'STUB'
 #!/bin/bash
-echo "$*" >> "$GATE_LOG"
+[ -z "${REVIEWED_MERGE_ACTIVE:-}" ] && echo "$*" >> "$GATE_LOG"   # the hand-over call of reviewed-merge.sh is not a second gate run
 # GATE_FLIP_MAIN=<main-runs file content>: the gate leaves main in that state (main turns red / pending while a gate runs)
 [ -n "${GATE_FLIP_MAIN:-}" ] && printf '%s' "$GATE_FLIP_MAIN" > "$MAIN_RUNS"
-# GATE_EVAL=1: run the merge step the way the real gate does; GATE_FLIP_STATUS: the statuses change while the gate polls
+# GATE_EVAL=1: run the merge step the way the real gate does; GATE_FLIP_STATUS / GATE_FLIP_PRS / GATE_TOUCH / GATE_RM: things change while the gate polls
 [ -n "${GATE_FLIP_STATUS:-}" ] && printf '%s' "$GATE_FLIP_STATUS" > "$T/status-$2.json"
-if [ -n "${GATE_EVAL:-}" ]; then pr="$1"; sha="$2"; repo="$4"; eval "$MERGE_GATE_MERGE_CMD"; exit $?; fi
+[ -n "${GATE_FLIP_PRS:-}" ] && printf '%s' "$GATE_FLIP_PRS" > "$PRS_FILE"
+[ -n "${GATE_TOUCH:-}" ] && touch "$GATE_TOUCH"
+[ -n "${GATE_RM:-}" ] && rm -f "$GATE_RM"
+if [ -n "${GATE_EVAL:-}" ]; then
+  pr="$1"; sha="$2"; repo="$4"
+  if [ -n "${MERGE_GATE_MERGE_CMD:-}" ]; then eval "$MERGE_GATE_MERGE_CMD"; exit $?; fi
+  # called again by reviewed-merge.sh without MERGE_GATE_MERGE_CMD: the repo's OWN final step (the Store's gate queues, the others merge pinned)
+  echo "handover $*" >> "$T/handover.log"
+  if [ -f scripts/ci/merge-queue-enqueue.sh ]; then bash scripts/ci/merge-queue-enqueue.sh "$repo" "$pr" "$sha"; exit $?; fi
+  gh pr merge "$pr" --repo "$repo" --squash --delete-branch --match-head-commit "$sha"; exit $?
+fi
 exit "${GATE_RC:-0}"
 STUB
 chmod +x "$T/bin/gh" "$T/bin/curl" "$T/gate.sh"
@@ -98,7 +112,7 @@ REPO_SLUG="drain-test-$$/r"
 run() { bash "$DRAIN" --repo "$REPO_SLUG" --dir "$T/checkout" --gate "$T/gate.sh" --name r --once "$@" 2>&1; }
 main_runs() { echo "$1" > "$MAIN_RUNS"; }   # newest first: id sha status conclusion attempt
 mr() { printf '{"databaseId":%s,"headSha":"%s","status":"%s","conclusion":"%s","attempt":%s}' "$1" "$2" "$3" "$4" "${5:-1}"; }
-reset() { rm -rf "$T/merge.log" "$T/queue.json" "$T/list-fails" "$T/net-down" "$SD" "$GATE_LOG" "$POST_LOG" "$RERUN_LOG" "$T/locks" "$HOME/.claude/handoff/drain.stop" "$T"/status-*.json "$T"/runs-*.json "$T/fixes-list.txt" "$T/fixes-branches.txt" "$T/pr-order.txt" "$T/queued.json" "$T/open-pairs.txt" "$T"/rs-* "$T"/mg-runs.json "$T"/mgjob-*.txt "$T"/tree-*.txt "$T"/njobs-*.json; : > "$GATE_LOG"; mkdir -p "$SD"; GATE_RC=0; unset GH_FAIL LIST60_FAIL MAIN_FAIL GHOST_IDS FLAKY_IDS REFUSE_RERUN STATUS_FAIL MG_FAIL TIP_FAIL TREE_FAIL TIP NJOBS_FAIL; AHEAD=0; export AHEAD
+reset() { rm -rf "$T/merge.log" "$T/handover.log""$T/queue.json" "$T/list-fails" "$T/net-down" "$SD" "$GATE_LOG" "$POST_LOG" "$RERUN_LOG" "$T/locks" "$HOME/.claude/handoff/drain.stop" "$T"/status-*.json "$T"/runs-*.json "$T/fixes-list.txt" "$T/fixes-branches.txt" "$T/pr-order.txt" "$T/queued.json" "$T/open-pairs.txt" "$T"/rs-* "$T"/mg-runs.json "$T"/mgjob-*.txt "$T"/tree-*.txt "$T"/njobs-*.json; : > "$GATE_LOG"; mkdir -p "$SD"; GATE_RC=0; unset GH_FAIL LIST60_FAIL MAIN_FAIL GHOST_IDS FLAKY_IDS REFUSE_RERUN STATUS_FAIL MG_FAIL TIP_FAIL TREE_FAIL TIP NJOBS_FAIL; AHEAD=0; export AHEAD
   main_runs "[$(mr 900 m000000aa completed success)]"; }
 on() { touch "$SD/r.enabled"; }
 # money fixtures (Ruling MONEY-SHA-1): the controller's commit status on a head sha. money_ok SHA [state] [created_at]
@@ -479,6 +493,8 @@ reset; on; prs "$(named "$(pr 1 a1 green)" FAILURE@2026-12-08T18:06:50Z SUCCESS@
 # ---- --reviewed-only (Ruling FALLBACK-REVIEWED-1)
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 git init -q -b main "$T/checkout"; git -C "$T/checkout" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m one
+# the checkout must be exactly main's tip (the gate is main's gate), so it needs an origin from the start
+git init -q --bare -b main "$T/origin.git"; git -C "$T/checkout" remote add origin "$T/origin.git"; git -C "$T/checkout" push -q origin main 2>/dev/null
 rrun() { run --reviewed-only; }
 st() { printf '{"context":"%s","state":"%s","created_at":"%s","creator":{"login":"%s"},"description":"%s"}' "${1}" "${2}" "${3:-2026-12-08T10:00:00Z}" "${4:-voidengineer-911}" "${5-session=abc reviewed}"; }
 sts() { local f="$T/status-$1.json"; shift; printf '[%s]' "$(IFS=,; echo "$*")" > "$f"; }
@@ -514,6 +530,36 @@ sts a1 "$(st $CR success)" "$(st 'AI review' success 2026-12-08T10:00:00Z 'githu
 reset; on; prs "$(pr 1 a1 green)"; sts a1 "$(st $CR success)"; GATE_EVAL=1 rrun >/dev/null; grep -q -- '^pr merge 1 .*--squash --delete-branch --match-head-commit a1' "$T/merge.log" 2>/dev/null && ok "no merge queue: the last step is the pinned squash merge" || no "merge step ($(cat "$T/merge.log" 2>/dev/null))"
 reset; on; prs "$(pr 1 a1 green)"; sts a1 "$(st $CR success)"; out="$(GATE_EVAL=1 GATE_FLIP_STATUS="[$(st $CR failure 2026-12-08T12:00:00Z)]" rrun)"
 { [ ! -f "$T/merge.log" ] && grep -q 'no valid review on a1 just before the merge (rejected)' <<<"$out"; } && ok "a 'no' posted while the gate polls stops the merge" || no "late rejection merged ($out)"
+# the last look: everything below changes WHILE the gate polls (the gate stub makes the change, then runs the merge step); nothing may merge
+pj() { python3 -I -c 'import json,sys;p=json.loads(sys.argv[1]);p[sys.argv[2]]=json.loads(sys.argv[3]);print(json.dumps(p))' "$@"; }
+late() { # <what> <text the refusal must name> <env assignments for the run>
+  reset; on; prs "$(pr 1 a1 green)"; sts a1 "$(st $CR success)"; out="$(eval "$3 GATE_EVAL=1 rrun")"
+  { [ ! -f "$T/merge.log" ] && grep -q "REFUSED PR 1: .*$2" <<<"$out"; } && ok "the last look refuses: $1" || no "merged although: $1 ($out)"; }
+late "hold put on the PR while the gate polls" "on hold" "GATE_FLIP_PRS='[$(pr 1 a1 green hold)]'"
+late "the PR turned into a draft" "a draft" "GATE_FLIP_PRS='[$(pr 1 a1 green "" MERGEABLE draft)]'"
+late "the PR was moved to another base" "no longer goes into main" "GATE_FLIP_PRS='[$(pj "$(pr 1 a1 green)" baseRefName '"dev"')]'"
+late "the PR was closed" "not open" "GATE_FLIP_PRS='[$(pj "$(pr 1 a1 green)" state '"CLOSED"')]'"
+late "the head moved on" "head moved" "GATE_FLIP_PRS='[$(pr 1 a9 green)]'"
+late "the stop file of the loop appeared" "stop file" "GATE_TOUCH='$SD/r.stop'"
+late "the global stop file appeared" "global stop file" "GATE_TOUCH='$HOME/.claude/handoff/drain.stop'"
+late "the loop was switched off (enabled file removed)" "switched off" "GATE_RM='$SD/r.enabled'"
+late "the PR could not be read (API error)" "could not be read" "PREMERGE_FAIL=1"
+late "the PR answer is an empty object" "could not be read" "PREMERGE_BODY='{}'"
+late "the PR answer is not JSON" "could not be read" "PREMERGE_BODY='not json'"
+late "the PR answer is empty" "could not be read" "PREMERGE_BODY=''"
+late "the PR answer lacks its labels" "incomplete" "PREMERGE_BODY='{\"state\":\"OPEN\",\"isDraft\":false,\"baseRefName\":\"main\",\"headRefOid\":\"a1\"}'"
+reset; on; prs "$(pr 1 a1 green)"; sts a1 "$(st $CR success)"; GATE_EVAL=1 rrun >/dev/null
+{ grep -q -- '^pr merge 1 .*--match-head-commit a1' "$T/merge.log" 2>/dev/null && grep -q -- '^handover 1 a1 --repo .* --polls 1 --interval 0 --max-wait-min 0$' "$T/handover.log"; } && ok "nothing changed: the repo's own gate is run once more (one poll, no replacement merge command) and does the pinned merge" || no "hand-over ($(cat "$T/handover.log" "$T/merge.log" 2>&1))"
+RM="$ROOT/os/ops/lib/reviewed-merge.sh"; rm -f "$T/merge.log"
+REVIEWED_MERGE_ACTIVE=1 DRAIN_NAME=r DRAIN_STATE_DIR="$SD" DRAIN_GLOBAL_STOP="$HOME/.claude/handoff/drain.stop" bash "$RM" o/r 1 a1 voidengineer-911 "$T/checkout" "$T/gate.sh" >/dev/null 2>&1; rc=$?
+{ [ "$rc" = 1 ] && [ ! -f "$T/merge.log" ]; } && ok "the hand-over cannot call itself again" || no "re-entry allowed (rc $rc)"
+env -u DRAIN_GLOBAL_STOP GATE_EVAL=1 DRAIN_NAME=r DRAIN_STATE_DIR="$SD" bash "$RM" o/r 1 a1 voidengineer-911 "$T/checkout" "$T/gate.sh" >/dev/null 2>&1; rc=$?
+{ [ "$rc" = 1 ] && [ ! -f "$T/merge.log" ]; } && ok "stop files not known (called outside the drain): refuses" || no "unknown stop files merged (rc $rc)"
+# a stop file or a switch-off that comes during a cycle: the next PR's gate is never started
+reset; on; prs "$(pr 1 a1 green)" "$(pr 2 a2 green)"; sts a1 "$(st $CR success)"; sts a2 "$(st $CR success)"; out="$(GATE_TOUCH="$SD/r.stop" rrun)"
+{ [ "$(calls)" = 1 ] && grep -q 'stopped or switched off during the cycle' <<<"$out"; } && ok "a stop file written while a gate runs: no second gate in that cycle" || no "second gate started after the stop file ($(cat "$GATE_LOG"))"
+reset; on; prs "$(pr 1 a1 green)" "$(pr 2 a2 green)"; sts a1 "$(st $CR success)"; sts a2 "$(st $CR success)"; GATE_RM="$SD/r.enabled" rrun >/dev/null
+[ "$(calls)" = 1 ] && ok "the switch removed while a gate runs: no second gate in that cycle" || no "second gate after the switch was removed"
 
 # merge queue
 queue() { printf '{"data":{"repository":{"mergeQueue":{"entries":{"nodes":[%s]}}}}}' "$1" > "$T/queue.json"; }
@@ -542,11 +588,31 @@ for i in $(seq 1 30); do grep -q 'cannot read PRs' "$T/loop.log" && break; sleep
 for i in $(seq 1 40); do [ -s "$GATE_LOG" ] && break; sleep 0.5; done
 { grep -q 'cannot read PRs' "$T/loop.log" && [ "$(calls)" -ge 1 ]; } && ok "the SAME loop goes on after the network was gone" || no "loop did not survive ($(tail -3 "$T/loop.log"))"
 touch "$SD/r.stop"; wait "$lp"
-git init -q --bare -b main "$T/origin.git"; git -C "$T/checkout" remote add origin "$T/origin.git"; git -C "$T/checkout" push -q origin main 2>/dev/null
 git clone -q "$T/origin.git" "$T/other" 2>/dev/null; git -C "$T/other" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m two; git -C "$T/other" push -q origin main 2>/dev/null
 reset; on; prs "$(pr 1 a1 red)"; rrun >/dev/null; [ "$(git -C "$T/checkout" log -1 --format=%s)" = two ] && ok "the checkout (the gate's own code) is fast-forwarded to main" || no "checkout not refreshed"
 git -C "$T/checkout" checkout -q -b side; reset; on; prs "$(pr 1 a1 green)"; sts a1 "$(st $CR success)"; out="$(rrun)"; { [ "$(calls)" = 0 ] && grep -q 'is not on main' <<<"$out"; } && ok "a checkout that is not on main merges nothing (its gate is not main's)" || no "side branch gate used"
 git -C "$T/checkout" checkout -q main
+# a gate older than main's, or one with local commits on top, merges nothing: the checkout must be exactly origin/main after the refresh
+git -C "$T/checkout" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m local
+reset; on; prs "$(pr 1 a1 green)"; sts a1 "$(st $CR success)"; out="$(rrun)"
+{ [ "$(calls)" = 0 ] && grep -q 'gate not refreshed' <<<"$out"; } && ok "a checkout with a local commit on top of main merges nothing and says: gate not refreshed" || no "ahead checkout merged ($out)"
+git -C "$T/checkout" reset -q --hard origin/main
+git -C "$T/checkout" remote set-url origin "$T/nowhere.git"
+reset; on; prs "$(pr 1 a1 green)"; sts a1 "$(st $CR success)"; out="$(rrun)"
+{ [ "$(calls)" = 0 ] && grep -q 'gate not refreshed' <<<"$out"; } && ok "main cannot be fetched (GitHub or network down): the old gate is not trusted, nothing merges" || no "stale gate merged ($out)"
+git -C "$T/checkout" remote set-url origin "$T/origin.git"
+reset; on; prs "$(pr 1 a1 green)"; sts a1 "$(st $CR success)"; rrun >/dev/null; [ "$(calls)" = 1 ] && ok "control: the checkout at main's tip merges again" || no "control after the checkout cases"
+# blind: GitHub or the checkout unreadable for DRAIN_BLIND_MIN minutes raises ONE finding through the same brain path as the stall finding
+reset; on; prs "$(pr 1 a1 green)"; sts a1 "$(st $CR success)"; touch "$T/net-down"; DRAIN_BLIND_MIN=0 rrun >/dev/null
+{ grep -q '"kind": "drain-blind"' "$POST_LOG" && grep -q 'GitHub cannot be read' "$POST_LOG"; } && ok "GitHub unreadable for the limit: a drain-blind finding is posted" || no "no blind finding ($(head -c 300 "$POST_LOG"))"
+reset; on; prs "$(pr 1 a1 green)"; sts a1 "$(st $CR success)"; touch "$T/net-down"; rrun >/dev/null
+! grep -q 'drain-blind' "$POST_LOG" 2>/dev/null && ok "one unreadable cycle (under the limit) raises no alert" || no "alert after one cycle"
+reset; on; prs "$(pr 1 a1 green)"; sts a1 "$(st $CR success)"; git -C "$T/checkout" remote set-url origin "$T/nowhere.git"; DRAIN_BLIND_MIN=0 rrun >/dev/null
+{ grep -q '"kind": "drain-blind"' "$POST_LOG" && grep -q 'gate not refreshed' "$POST_LOG"; } && ok "a checkout that cannot be updated for the limit: a drain-blind finding names it" || no "no blind finding for the checkout ($(head -c 300 "$POST_LOG"))"
+git -C "$T/checkout" remote set-url origin "$T/origin.git"
+reset; on; prs "$(pr 1 a1 green)"; queue "$(qe 1 a1)"; out="$(run --report --reviewed-only)"
+{ grep -q 'may still merge' <<<"$out" && ! grep -q 'Nothing can merge now' <<<"$out"; } && ok "a queued PR without a review: the status does not say 'nothing can merge'" || no "queued unreviewed PR hidden ($out)"
+rm -f "$T/queue.json"
 
 # report: read only, off or on, plain words
 reset; prs "$(pr 1 a1 green)" "$(pr 2 a2 green)" "$(pr 3 a3 red)" "$(pr 4 a4 green '' CONFLICTING)" "$(pr 5 a5 green '' MERGEABLE draft)" "$(pr 6 a6 green)" "$(pr 7 a7 green '' UNKNOWN)"
