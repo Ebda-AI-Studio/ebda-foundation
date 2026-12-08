@@ -1,0 +1,3 @@
+# AGENT-MERCHANT-RULE-1
+
+Ruling AGENT-MERCHANT-RULE-1 (Ahmad, 2026-12-07: "there is a undo buttion in ebda ?", then "i d o agree with you on the ai direction") - A merchant's own AI assistant reads instantly and makes reversible everyday changes instantly with a 24-hour undo. Large price drops, large coupons, delete, cancel and refund wait for the merchant's approval inside the product, never for a token returned to the same assistant. Skills make it smooth, the server enforces it. Extends SL-SCOPE-1. Standard: `docs/standard/ai-agents.md`. Cost if wrong: thresholds set too low slow the merchant; set too high, a wrong price sells before it is undone.

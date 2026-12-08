@@ -1,0 +1,1 @@
+- AGENT-CHECKOUT-LINK-1, AGENT-MERCHANT-RULE-1 (docs/standard/ai-agents.md): standard for AI agents and AI-native surfaces; a shopper's assistant prepares and the shopper confirms, a merchant's assistant acts fast with undo and risky changes wait for the merchant
