@@ -9,7 +9,7 @@ const FREE_MAIL = /[A-Za-z0-9._+-]+@(?:gmail|googlemail|outlook|hotmail|live|icl
 const MADE_UP_LOCALS = new Set(['jane', 'jane.doe', 'jane+tag', 'john', 'john.doe', 'bob', 'ahmad', 'user', 'name', 'someone', 'test']);
 
 export function personalMailboxes(text: string): string[] {
-  return (text.match(FREE_MAIL) ?? []).filter((a) => !MADE_UP_LOCALS.has(a.slice(0, a.indexOf('@')).toLowerCase().split('+')[0]));
+  return (text.match(FREE_MAIL) ?? []).filter((a) => !MADE_UP_LOCALS.has(a.slice(0, a.indexOf('@')).toLowerCase().split('+')[0] ?? ''));
 }
 
 const ROOT = resolve(__dirname, '..');
