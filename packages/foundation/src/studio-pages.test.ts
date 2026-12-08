@@ -30,7 +30,8 @@ describe('studio pages (shared 404 shell)', () => {
       expect(html).toContain('action="https://help.ebda.test/' + (lang === 'ar' ? '' : 'en/') + 'search/"');
       expect(html).toContain('<script src="https://help.ebda.test/assets/typeahead.js" defer></script>');
       expect(html).toContain('mailto:support@ebda.test');
-      expect(html).toContain('https://wa.me/201514191411');
+      expect(html).toContain('https://wa.me/201514191411?text=');
+      expect(html).toContain('nav.map li a{display:inline-flex;align-items:center;min-block-size:44px}');
     }
     expect(studio.renderStudioPage({ lang: 'en', kind: 'not-found' })).toContain('The page you&#39;re looking for can&#39;t be found.');
   });
