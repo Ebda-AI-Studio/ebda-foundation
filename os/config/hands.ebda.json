@@ -1,10 +1,13 @@
 {
-  "_comment": "The Ebda hands config (HANDS-COORD, 2026-11-10). Loaded as the brain var HANDS_CONFIG_JSON (deploy.sh renders it from this file; it holds no credential) and read by the ci-catchup watcher as the list of repos the OS watches. mergeGate is kept for the dormant merge path; the hands never run it while lib/policy.mjs HANDS_MAY_MERGE is false.",
+  "_comment": "The Ebda hands config (HANDS-COORD, 2026-11-10). Loaded as the brain var HANDS_CONFIG_JSON (deploy.sh renders it from this file; it holds no credential) and read by the ci-catchup watcher as the list of repos the OS watches. mergeGate is kept for the dormant merge path; the hands never run it while lib/policy.mjs HANDS_MAY_MERGE is false. approvalLogins: whose PRs the API-key hands repair and whose approval makes one worth it (HANDS-REPAIR-1). prTest: the tests a PR repair runs, only those the PR can affect; CI runs the rest.",
   "jobCapMin": 45,
   "runCapMin": 90,
   "claudeModel": "sonnet",
   "maxTurns": 80,
   "usageThresholdPct": 80,
+  "approvalLogins": [
+    "voidengineer-911"
+  ],
   "repos": {
     "Ebda-AI-Studio/ebda-store": {
       "defaultBranch": "main",
@@ -18,6 +21,13 @@
       "test": [
         "npm",
         "test"
+      ],
+      "prTest": [
+        "npx",
+        "vitest",
+        "run",
+        "--changed",
+        "origin/main"
       ],
       "mergeGate": [
         "bash",
@@ -49,6 +59,13 @@
         "npm",
         "test"
       ],
+      "prTest": [
+        "npx",
+        "vitest",
+        "run",
+        "--changed",
+        "origin/main"
+      ],
       "mergeGate": [
         "bash",
         "{os_home}/ops/merge-gate.sh",
@@ -77,6 +94,13 @@
       "test": [
         "npm",
         "test"
+      ],
+      "prTest": [
+        "npx",
+        "vitest",
+        "run",
+        "--changed",
+        "origin/main"
       ],
       "mergeGate": [
         "bash",

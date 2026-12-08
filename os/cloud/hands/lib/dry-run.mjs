@@ -25,6 +25,7 @@ export function dryRunExec({ batch, log = () => {}, usagePct = 12 }) {
         await writeFile(join(args.at(-1), '.github', 'workflows', 'ci.yml'), 'on: pull_request\n');
         return ok();
       }
+      if (verb === 'ls-files') return ok(['2', '3'].map((s) => `100644 ${'0'.repeat(40)} ${s}\tREADME.md\0`).join('')); // a PR repair: README.md is in conflict
       if (verb === 'status') return ok(''); // the fresh commit tree is clean after the commit
       if (verb === 'check-ignore') return { code: 1, stdout: '', stderr: '', timedOut: false };
       if (verb === 'rev-parse') return ok('0123456789abcdef0123456789abcdef01234567\n');
@@ -32,6 +33,10 @@ export function dryRunExec({ batch, log = () => {}, usagePct = 12 }) {
     }
     // HANDS-COORD: the open-PR listing (fixture knob openPrs: [{number, headRefName, files:[{path}]}], default none)
     if (cmd === 'gh' && args[0] === 'pr' && args[1] === 'list') return ok(JSON.stringify(k.openPrs ?? []));
+    // a PR repair on the API key (fixture knob pr: what `gh pr view` answers; statuses: the head's commit statuses; log: the failing job's log)
+    if (cmd === 'gh' && args[0] === 'pr' && args[1] === 'view') return k.pr ? ok(JSON.stringify(k.pr)) : { code: 1, stdout: '', stderr: 'no such PR in the fixture', timedOut: false };
+    if (cmd === 'gh' && args[0] === 'api') return ok(args[1] === 'graphql' ? String(k.inQueue ?? false) : JSON.stringify(k.statuses ?? []));
+    if (cmd === 'gh' && args[0] === 'run') return ok(k.log ?? '');
     if (cmd === 'gh') return ok(`https://github.com/${args[args.indexOf('--repo') + 1]}/pull/101\n`);
     if (args.includes('stream-json')) {
       // the Claude Code CLI: a rate_limit_event (measured shape) then a result event

@@ -4,6 +4,8 @@
 //   run-batch.mjs --run <runId>              the batch the brain started (container: HANDS_RUN_ID)
 //   run-batch.mjs --claim [--max N]          Mac fallback: claim queued nightly jobs (POST /hands/claim) and run them
 //   run-batch.mjs --dry-run --fixture <file> walk a fixture batch end to end with no network, Claude, git remote or gh
+//   run-batch.mjs --dry-run --open-prs       read the real open PRs (gh, reading only) and say which would become repairs, which not and why
+//   run-batch.mjs --status                   what the API-key hands spent, in total and per PR (local files only)
 //
 // Env: BRAIN_URL, HANDS_TOKEN (brain contract); GH_TOKEN (fine-grained, contents + pull requests write; handed ONLY to
 // git clone/push via askpass and to gh / the merge gate); CLAUDE_CODE_OAUTH_TOKEN (container; handed to Claude through
@@ -12,20 +14,21 @@
 // HANDS_OS_HOME (where ops/merge-gate.sh lives); HANDS_USAGE_THRESHOLD_PCT (1..100, else every job is refused);
 // HANDS_GITLEAKS (gitleaks binary, optional); USAGE_STATE / USAGE_SNAPSHOT (Mac usage sources).
 // Exit: 0 = ran (outcomes reported, whatever they were); 2 = could not start (config, brain unreachable); 64 = usage.
-import { appendFileSync, readdirSync, rmSync } from 'node:fs';
+import { appendFileSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { readFile, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { brainClient, recordingBrain } from './lib/brain-client.mjs';
-import { loadConfig, parseThreshold } from './lib/config.mjs';
+import { loadConfig, OS_DIR, parseThreshold } from './lib/config.mjs';
 import { dryRunExec } from './lib/dry-run.mjs';
 import { claudeAllowList, newRunKey, proxyEnv, startAnthropicForwarder, startProxy, startRegistryMirror, testsEnv } from './lib/egress.mjs';
 import { authModeOf, billableKeyTripwire } from './lib/auth.mjs';
 import { CLAUDE_ISOLATION } from './lib/job.mjs';
-import { exec as realExec } from './lib/exec.mjs';
+import { exec as realExec, killStarted } from './lib/exec.mjs';
 import { asSandbox, untrustedEnv } from './lib/git.mjs';
 import { runBatch } from './lib/run.mjs';
-import { WasteGuard } from './lib/waste-guard.mjs';
+import { rehearseOpenPrs } from './lib/rehearse.mjs';
+import { statusLines, WasteGuard } from './lib/waste-guard.mjs';
 import { BudgetOnlyGuard, SpendLedgerGuard, UsageGuard } from './lib/usage-guard.mjs';
 import { priceTable } from './lib/prices.mjs';
 
@@ -42,9 +45,13 @@ function parseArgs(argv) {
     else if (k === '--claim') a.claim = true;
     else if (k === '--max') a.max = Number.parseInt(argv[++i], 10);
     else if (k === '--provider') a.provider = argv[++i];
+    else if (k === '--open-prs') a.openPrs = true;
+    else if (k === '--status') a.status = true;
     else throw new Error(`unknown argument ${k}`);
   }
-  if (a.dryRun && !a.fixture) throw new Error('--dry-run needs --fixture <batch.json>');
+  if (a.status) return a;
+  if (a.openPrs && !a.dryRun) throw new Error('--open-prs only exists as a rehearsal: --dry-run --open-prs');
+  if (a.dryRun && !a.fixture && !a.openPrs) throw new Error('--dry-run needs --fixture <batch.json> or --open-prs');
   if (!a.dryRun && !a.run && !a.claim) a.run = process.env.HANDS_RUN_ID;
   if (!a.dryRun && !a.run && !a.claim) throw new Error('pass --run <runId>, --claim or --dry-run --fixture <file>');
   return a;
@@ -88,6 +95,20 @@ export function sweepWorkdir(workdir) {
   return n;
 }
 
+/** The spend ledger (SpendLedgerGuard: one file per UTC day, one number per job) as [[day, usd, jobs]]. */
+function spendDays(dir) {
+  let files = [];
+  try {
+    files = readdirSync(dir).filter((f) => /^\d{4}-\d\d-\d\d\.usd$/.test(f));
+  } catch {
+    /* nothing spent yet */
+  }
+  return files.map((f) => {
+    const n = readFileSync(join(dir, f), 'utf8').split('\n').filter(Boolean).map(Number).filter(Number.isFinite);
+    return [f.slice(0, 10), n.reduce((a, b) => a + b, 0), n.length];
+  });
+}
+
 export async function main(argv = process.argv.slice(2), env = process.env, out = (s) => console.log(s)) {
   let args;
   try {
@@ -97,6 +118,24 @@ export async function main(argv = process.argv.slice(2), env = process.env, out 
     return 64;
   }
   const log = (s) => out(`[hands ${new Date().toISOString()}] ${s}`);
+  const stateDir = join(env.OS_STATE_DIR || join(homedir(), '.whisky-os-state'), 'fallback');
+  const spendDir = env.HANDS_SPEND_LEDGER_DIR || join(stateDir, 'hands-spend');
+  const wasteDir = env.HANDS_WASTE_DIR || join(stateDir, 'hands-waste');
+  if (args.status) {
+    for (const l of statusLines(new WasteGuard({ dir: wasteDir }).load(), spendDays(spendDir))) out(l);
+    return 0;
+  }
+  if (args.openPrs) {
+    // reads GitHub with the gh login of whoever runs it; no brain, no key, no clone, no push, no Claude (lib/rehearse.mjs allows reading calls only)
+    try {
+      const cfg = await loadConfig({ ...env, HANDS_CONFIG_FILE: env.HANDS_CONFIG_FILE ?? join(OS_DIR, 'config', 'hands.ebda.json') });
+      for (const l of await rehearseOpenPrs({ cfg, exec: realExec, ledger: new WasteGuard({ dir: wasteDir }).load() })) out(l);
+      return 0;
+    } catch (e) {
+      out(`run-batch: cannot rehearse: ${e.message}`);
+      return 2;
+    }
+  }
   const sandboxed = env.HANDS_SANDBOXED === '1';
   const mode = authModeOf(env, sandboxed);
   // F-06: the billable-key tripwire runs before anything else. A stray key bills the API in -p mode, so it is refused, not ignored.
@@ -127,11 +166,13 @@ export async function main(argv = process.argv.slice(2), env = process.env, out 
   let cfg;
   let batch;
   let brain;
+  let dryWaste = false;
   let exec = realExec;
   try {
     if (args.dryRun) {
       const fx = JSON.parse(await readFile(args.fixture, 'utf8'));
       batch = fx.batch;
+      dryWaste = fx.wasteGuard === true;
       const dryEnv = { ...childEnv, HANDS_CONFIG_JSON: JSON.stringify(fx.config), HANDS_WORKDIR: env.HANDS_WORKDIR ?? join(process.env.TMPDIR ?? '/tmp', `ebda-os-hands-dry-${process.pid}`) };
       delete dryEnv.HANDS_CONFIG_FILE;
       cfg = await loadConfig(dryEnv);
@@ -156,7 +197,7 @@ export async function main(argv = process.argv.slice(2), env = process.env, out 
       const swept = sweepWorkdir(cfg.workdir);
       if (swept) log(`removed ${swept} job dir(s) left by an earlier crash`);
       if (args.claim) {
-        const r = await brain.claim(args.provider ?? 'mac-local', Number.isInteger(args.max) ? args.max : 5);
+        const r = await brain.claim(args.provider ?? 'mac-local', Number.isInteger(args.max) ? args.max : 5, mode === 'mac-api' ? 'api' : undefined);
         if (!r || r.refused) {
           log(`nothing claimed: ${r?.refused ?? 'no answer'}`);
           return 0;
@@ -173,6 +214,7 @@ export async function main(argv = process.argv.slice(2), env = process.env, out 
 
   // a crash (SIGTERM from the container cap, Ctrl-C, launchd stop) must not leave checkouts behind
   const onSignal = (sig) => {
+    killStarted(); // each child has its own process group: without this a stopped runner left Claude working (and spending) on its own
     sweepWorkdir(cfg.workdir);
     process.exit(sig === 'SIGINT' ? 130 : 143);
   };
@@ -229,8 +271,8 @@ export async function main(argv = process.argv.slice(2), env = process.env, out 
   const parsed = parseThreshold(env.HANDS_USAGE_THRESHOLD_PCT);
   const thresholdPct = parsed === undefined ? cfg.usageThresholdPct : parsed === null ? Number.NaN : parsed;
   if (Number.isNaN(thresholdPct)) log(`HANDS_USAGE_THRESHOLD_PCT=${JSON.stringify(env.HANDS_USAGE_THRESHOLD_PCT)} is not a number 1..100: refusing every job`);
-  // OS-FALLBACK-1: on a Mac API key there is no weekly window either; the guard is the DAILY dollar cap (ledger on disk, UTC day).
-  const usage = mode === 'mac-api' && !args.dryRun ? new SpendLedgerGuard({ ledgerDir: env.HANDS_SPEND_LEDGER_DIR || join(env.OS_STATE_DIR || join(homedir(), '.whisky-os-state'), 'fallback', 'hands-spend') }) : mode === 'api' && !args.dryRun ? new BudgetOnlyGuard() : new UsageGuard({
+  // OS-FALLBACK-2: on a Mac API key there is no weekly window and no dollar cap; the spend is written down (one file per UTC day).
+  const usage = mode === 'mac-api' && !args.dryRun ? new SpendLedgerGuard({ ledgerDir: spendDir }) : mode === 'api' && !args.dryRun ? new BudgetOnlyGuard() : new UsageGuard({
     thresholdPct,
     manualPath: cfg.usageState ? join(cfg.usageState, 'manual.json') : '',
     snapshotPath: cfg.usageSnapshot,
@@ -239,7 +281,8 @@ export async function main(argv = process.argv.slice(2), env = process.env, out 
   });
   log(`run ${batch.runId} (${batch.kind}): ${batch.jobs.length} job(s), per-job cap ${batch.perJobCapMin} min, usage threshold ${thresholdPct}% (brain ${batch.usageThresholdPct ?? 'n/a'}%)`);
   // OS-FALLBACK-2: the API-key Mac has no dollar cap; the waste guards (lib/waste-guard.mjs) are on exactly then
-  const waste = mode === 'mac-api' && !args.dryRun ? new WasteGuard({ dir: env.HANDS_WASTE_DIR || join(env.OS_STATE_DIR || join(homedir(), '.whisky-os-state'), 'fallback', 'hands-waste'), approvalLogins: String(env.HANDS_APPROVAL_LOGINS ?? env.MERGE_GATE_APPROVAL_LOGINS ?? env.OS_PERSONAL_OWNER ?? '').split(',').map((x) => x.trim()).filter(Boolean) }) : undefined;
+  // (a fixture with `"wasteGuard": true` rehearses them too, with an attempt ledger inside its own throwaway workdir)
+  const waste = args.dryRun ? (dryWaste ? new WasteGuard({ dir: join(cfg.workdir, 'waste'), approvalLogins: cfg.approvalLogins ?? [] }) : undefined) : mode === 'mac-api' ? new WasteGuard({ dir: wasteDir, approvalLogins: cfg.approvalLogins ?? String(env.MERGE_GATE_APPROVAL_LOGINS ?? env.OS_PERSONAL_OWNER ?? '').split(',').map((x) => x.trim()).filter(Boolean) }) : undefined;
   const results = await runBatch(batch, { brain, cfg, exec, usage, log, keepWorkdir: false, env: childEnv, creds, meter, waste });
   for (const p of [proxy, testsProxy, mirror, forwarder]) {
     if (!p) continue;

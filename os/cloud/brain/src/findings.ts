@@ -27,6 +27,8 @@ export interface Finding {
   /** areas the fix would touch (money, auth, data-deletion, deploy-config, prod-data, secrets, billing, purchase, ...) */
   touches?: string[];
   detail?: Record<string, unknown>;
+  /** PR repairs: when the PR was last updated (epoch ms); the newest goes first. Not evidence: a comment on a PR is not a new occurrence. */
+  rankAt?: number;
 }
 
 export interface Classification {

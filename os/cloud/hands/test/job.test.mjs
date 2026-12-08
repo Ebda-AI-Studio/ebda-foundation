@@ -61,6 +61,7 @@ function fakeExec(o = {}) {
         return ok();
       }
       if (v === 'rev-parse') return ok('abcdef1234567\n');
+      if (v === 'ls-files') return ok(['2', '3'].map((s) => `100644 ${'0'.repeat(40)} ${s}\tsrc/a.ts\0`).join('')); // src/a.ts is in conflict
       if (v === 'check-ignore') return { code: 1, stdout: '', stderr: '', timedOut: false };
       if (v === 'status') return ok(o.dirty ? ' M x\0' : '');
       if (v === 'push' && o.push) return { code: 1, stdout: '', stderr: 'denied', timedOut: false };
@@ -386,7 +387,7 @@ describe('I-5 (ruling F-I5): pr-stuck jobs work on the PR head branch and never 
     expect(out.status).toBe('pr_opened');
     const merges = calls.filter((c) => c.cmd === 'git' && verbOf(c.args) === 'merge');
     expect(merges).toHaveLength(2);
-    for (const m of merges) expect(m.args).toEqual(expect.arrayContaining(['--no-commit', '--no-ff', 'origin/main']));
+    for (const m of merges) expect(m.args).toEqual(expect.arrayContaining(['--no-commit', '--no-ff', 'abcdef1234567']));
   });
   it('never touches the default branch, an unusable ref, or an unknown state', async () => {
     for (const j of [prJob('failed-checks', 'main'), prJob('failed-checks', '../x'), prJob('waiting')]) {
