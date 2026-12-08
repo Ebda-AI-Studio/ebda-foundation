@@ -34,7 +34,7 @@ describe('masks', () => {
   it('single-value masks (Store)', () => {
     expect(maskPhone('+201012345678')).toBe('+201 ****5678');
     expect(maskPhone('٠١٠١٢٣٤٥٦٧٨')).toBe('****5678'); // Arabic-Indic digits are stripped by \D in the Store mask; documented in the PR body
-    expect(maskEmail('ahmad@gmail.com')).toBe('a***@gmail.com');
+    expect(maskEmail('jane@gmail.com')).toBe('j***@gmail.com');
   });
   it('redactFreeText now hides Arabic-Indic phones too but still spares ISO dates and order refs', () => {
     expect(redactFreeText('كلمني على ٠١٠١٢٣٤٥٦٧٨ بعد العصر')).toBe('كلمني على [phone] بعد العصر');

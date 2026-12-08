@@ -9,6 +9,7 @@ T0=$SECONDS
 # `slow <section>`: a section that took >= SLOW_S seconds says so, as it finishes (a 25-minute CI timeout once left no clue where the time went).
 slow() { local d=$(( SECONDS - T0 )); [ "$d" -lt "$SLOW_S" ] || echo "  slow  $1 ${d}s"; return 0; }
 echo "== no-force-strings =="; T0=$SECONDS; bash "$ROOT/os/tests/no-force-strings.test.sh" || rc=1; slow "no-force-strings"
+echo "== no-force-strings-lockfile =="; T0=$SECONDS; bash "$ROOT/os/tests/no-force-strings-lockfile.test.sh" || rc=1; slow "no-force-strings-lockfile"
 echo "== no-update-branch =="; T0=$SECONDS; bash "$ROOT/os/tests/no-update-branch.test.sh" || rc=1; slow "no-update-branch"
 echo "== no-pipe-grep-q =="; T0=$SECONDS; bash "$ROOT/os/tests/no-pipe-grep-q.test.sh" || rc=1; slow "no-pipe-grep-q"
 echo "== no-literal-config =="; T0=$SECONDS; bash "$ROOT/os/tests/no-literal-config.test.sh" || rc=1; slow "no-literal-config"

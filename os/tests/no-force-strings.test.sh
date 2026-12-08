@@ -14,8 +14,17 @@ RE2='forceai[-_.]|\b(fwb|wbs)\b|force-website-builder|whatsapp-bulk-sender|gcc-h
 RE_CI='\bforce[-_ ]?ai'
 RE_NEON='neon'  # F-I11: Ebda has no Neon; Force/client database targets never ship in os/ (covers neonctl, neondb_owner, OS_NEON_ORG)
 hits=$(printf '%s\n' "$files" \
-  | grep -vE '^(docs/history/|\.superpowers/|node_modules/|\.git/|docs/plans/done/2026-11-05-foundation-takeover\.md$|os/tests/no-force-strings\.test\.sh$|os/ops/force-purge-check\.sh$|os/tests/force-purge-check\.test\.sh$|package-lock\.json$)' \
-  | while IFS= read -r f; do [ -f "$f" ] && { grep -InE "$RE" -- "$f" 2>/dev/null; grep -InEi "$RE2|$RE_CI" -- "$f" 2>/dev/null; if [ "${f#os/}" != "$f" ]; then grep -InEi "$RE_NEON" -- "$f" 2>/dev/null; fi; } | sort -u | sed "s|^|$f:|"; done)
+  | grep -vE '^(docs/history/|\.superpowers/|node_modules/|\.git/|docs/plans/done/2026-11-05-foundation-takeover\.md$|os/tests/no-force-strings\.test\.sh$|os/ops/force-purge-check\.sh$|os/tests/force-purge-check\.test\.sh$)' \
+  | while IFS= read -r f; do
+    [ -f "$f" ] || continue
+    # A lock file's integrity hash is random base64 and can contain a guarded word by chance: blank those lines only (line numbers stay).
+    # Every other line of a lock file (names, resolved urls) and every integrity-shaped line in any other file is still scanned.
+    src="$f"; tmp=""
+    case "$f" in package-lock.json|*/package-lock.json)
+      tmp=$(mktemp); sed -E 's/^[[:space:]]*"integrity": "sha[0-9]+-[A-Za-z0-9+\/]+=*",?$//' < "$f" > "$tmp"; src="$tmp" ;; esac
+    { grep -InE "$RE" -- "$src" 2>/dev/null; grep -InEi "$RE2|$RE_CI" -- "$src" 2>/dev/null; if [ "${f#os/}" != "$f" ]; then grep -InEi "$RE_NEON" -- "$src" 2>/dev/null; fi; } | sort -u | sed "s|^|$f:|"
+    [ -z "$tmp" ] || rm -f "$tmp"
+  done)
 if [ -n "$hits" ]; then
   echo "FAIL: predecessor strings found outside docs/history/:"
   printf '%s\n' "$hits"

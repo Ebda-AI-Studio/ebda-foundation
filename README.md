@@ -50,7 +50,7 @@ Why one repo: Ruling FDN-OS-1 (`docs/rulings/FDN-OS-1.md`). The OS port is in pr
 - `sync --target <repo> --dir <dir> --parity <path> [--ops <dir>]` (`--ops scripts/foundation` also vendors `merge-gate.sh`, `merge-gate-required.mjs`, `pre-push-gate.sh`, `deploy-verify.mjs`, `cron-lint.mjs`, `headers-live.mjs`, `headers-live.policy.json`, `logpush-setup.sh`, `migration-guard.mjs`, `tenant-isolation.mjs`, `two-store.mjs`, `runtime-tests-guard.mjs`; once the lock names an ops dir, later syncs keep it) (needs a clean, committed foundation checkout; the lock records its commit)
 - `check [--target <repo>]` lock vs files, naming the offending file
 - `status <repo>...` locks of the repos, the latest tag (`git ls-remote`) and whether the vendored content is identical
-- `new ebda-<x> [--display "Ebda X"] [--display-ar "…"] [--no-remote] [--no-install] [--out <dir>]` scaffold a Hono + D1 + Durable Object Worker, vendor the foundation, `git init`, and (unless `--no-remote`) create `Ebda-AI-Studio/ebda-<x>` privately and set `EBDA_RUNS_ON`
+- `new ebda-<x> [--display "Ebda X"] [--display-ar "…"] [--no-remote] [--no-install] [--out <dir>] [--author-name <name> --author-email <email>]` (the first commit's author: the flags, else `git config user.name` / `user.email`, else it stops) scaffold a Hono + D1 + Durable Object Worker, vendor the foundation, `git init`, and (unless `--no-remote`) create `Ebda-AI-Studio/ebda-<x>` privately and set `EBDA_RUNS_ON`
 
 ## Versioning
 
