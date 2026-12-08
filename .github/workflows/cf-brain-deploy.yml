@@ -8,7 +8,11 @@ name: Deploy OS brain
 # same brain inputs as this sha (idempotent, survives multi-commit pushes and a missed run). workflow_dispatch forces a deploy of main's tip (CI must be green on it).
 # Target account: the PERSONAL / Whisky 11 Cloudflare account (the one that holds ebda-os-brain), never another Cloudflare account.
 #
-# SECRETS (create them yourself, the repo does not hold them; this file never prints a value). Missing ones = the run SKIPS with a notice, never red:
+# A deploy that did not happen is never green (Ruling BRAIN-DEPLOY-RED-1): when the live brain lacks this sha's inputs and a secret is missing, the run FAILS.
+# The `drift` job asks the same question once a day, so a missed run cannot stay hidden. Both use ops/brain-drift.mjs, which holds the ONE list of brain inputs.
+# A red run here does not stop merges: the gate's red-main rule reads the CI workflow only.
+#
+# SECRETS (create them yourself, the repo does not hold them; this file never prints a value):
 #   CLOUDFLARE_API_TOKEN   token of the personal account, scoped to Workers Scripts:Edit + Workers KV:Edit + Workers Routes:Edit + Zone:Read (custom domain) + Account Settings:Read
 #   CLOUDFLARE_ACCOUNT_ID  the personal account id (already present)
 #   OS_BRAIN_KV_ID         id of the brain's EVENTS KV namespace
@@ -20,6 +24,8 @@ on:
     workflows: [CI]
     types: [completed]
     branches: [main]
+  schedule:
+    - cron: '41 6 * * *'
   workflow_dispatch:
 
 permissions:
@@ -32,6 +38,21 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  drift:
+    name: Live brain has main's inputs
+    # short-job: one checkout, one GET, one git diff (RUNNER-ANY-1)
+    runs-on: ${{ fromJSON(vars.EBDA_ANY_RUNS_ON || vars.EBDA_RUNS_ON || '["ebda-mac-light"]') }}
+    timeout-minutes: 5
+    if: github.repository == 'Ebda-AI-Studio/ebda-foundation' && github.event_name == 'schedule'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: node ops/brain-drift.mjs --health-url https://os.ebda.app/health
+
   deploy:
     name: Deploy brain, verify /health, roll back on mismatch
     runs-on: ${{ fromJSON(vars.EBDA_RUNS_ON || '["ebda-mac-light"]') }}
@@ -48,26 +69,14 @@ jobs:
       OS_BRAIN_ACCESS_TEAM_DOMAIN: ${{ secrets.OS_BRAIN_ACCESS_TEAM_DOMAIN }}
       OS_BRAIN_ACCESS_AUD: ${{ secrets.OS_BRAIN_ACCESS_AUD }}
       OS_BRAIN_DEPLOYED_REPOS: ${{ secrets.OS_BRAIN_DEPLOYED_REPOS }}
+      PUBLIC_BRAIN_HOST: os.ebda.app
       EVENT: ${{ github.event_name }}
       RUN_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
     steps:
-      - name: Are the deploy secrets configured?
-        id: cfg
-        run: |
-          missing=""
-          for k in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID OS_BRAIN_KV_ID OS_BRAIN_HOST; do [ -n "${!k:-}" ] || missing="$missing $k"; done
-          if [ -n "$missing" ]; then
-            echo "::notice title=brain deploy skipped::missing GitHub secrets:$missing. Nothing was deployed (run os/cloud/brain/scripts/deploy.sh by hand until they exist)."
-            echo "### Brain deploy SKIPPED: missing secrets:$missing" >> "$GITHUB_STEP_SUMMARY"
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          fi
       - name: Is this sha still main's tip, and is CI green on it?
         id: gate
-        if: steps.cfg.outputs.run == 'true'
         run: |
           set -eu
           tip="$(gh api "repos/$REPO/commits/main" -q .sha)"
@@ -87,6 +96,11 @@ jobs:
         with:
           ref: ${{ steps.gate.outputs.sha }}
           fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.gate.outputs.go == 'true'
+        with:
+          node-version: 22
+          cache-dependency-path: os/cloud/brain/package-lock.json
       - name: Does the live brain already match this sha?
         id: live
         if: steps.gate.outputs.go == 'true'
@@ -95,20 +109,20 @@ jobs:
         run: |
           set -u
           need=true
-          live="$(curl -fsS --max-time 20 "https://$OS_BRAIN_HOST/health" 2>/dev/null | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("commit",""))' 2>/dev/null || true)"
-          live="${live%+dirty}"
-          echo "live brain commit: ${live:-unreachable}"
-          if [ "$EVENT" != workflow_dispatch ] && [[ "$live" =~ ^[0-9a-f]{7,40}$ ]] && git cat-file -e "$live^{commit}" 2>/dev/null \
-             && git diff --quiet "$live" "$SHA" -- os/cloud/brain os/config os/ops/lib/os-config.sh; then
+          if node ops/brain-drift.mjs --health-url "https://${OS_BRAIN_HOST:-$PUBLIC_BRAIN_HOST}/health" --sha "$SHA" && [ "$EVENT" != workflow_dispatch ]; then
             need=false
-            echo "::notice::brain inputs unchanged between live $live and $SHA: nothing to deploy"
+            echo "::notice::brain inputs unchanged between the live brain and $SHA: nothing to deploy"
           fi
           echo "need=$need" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - name: A deploy is needed, are the deploy secrets configured? (missing = red)
         if: steps.live.outputs.need == 'true'
-        with:
-          node-version: 22
-          cache-dependency-path: os/cloud/brain/package-lock.json
+        run: |
+          missing=""
+          for k in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID OS_BRAIN_KV_ID OS_BRAIN_HOST; do [ -n "${!k:-}" ] || missing="$missing $k"; done
+          [ -n "$missing" ] || exit 0
+          echo "::error title=brain NOT deployed::missing GitHub secrets:$missing. The live brain does not run this commit's code. Create the secrets, or run os/cloud/brain/scripts/deploy.sh by hand."
+          echo "### Brain NOT deployed: missing secrets:$missing" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
       - name: Install brain deps
         if: steps.live.outputs.need == 'true'
         working-directory: os/cloud/brain
