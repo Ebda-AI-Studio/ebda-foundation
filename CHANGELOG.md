@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+## v0.4.15
+- NOTICE-ONE-LOOK-1 (packages/foundation/src/tech.css, tech.ts, design/DESIGN.md): one notification look for every site, the light banner of a phone with the real app icon; `.ebda-notices` shows them one after the other.
+
 ## v0.4.14
 - FOUNDATION-ONE (.github/workflows/cf-brain-deploy.yml, ci.yml, ops/brain-drift.mjs, ops/bump-consumers.mjs, os/tests/repo-wide.sh, packages/foundation/src/design-guards.ts, components.css, create/, CLAUDE.md): a brain deploy that did not happen is red; the bump bot checks its commit before it pushes; repo-wide guards run on every PR; new guards for copied colours, unloaded tokens or fonts and blue info; the journey has no boxes (v2.2); a new product starts with the canon and its gates
 - OLD-PRS-1 (.github/workflows, package.json, os/tests/no-force-strings.test.sh, os/cloud/brain/src/prod-watch.ts, os/ops/lib/ebda-logs-core.mjs, create/new.mjs, test/no-personal-mailbox.test.ts): setup-node 7.2.0 and nine npm minor/patch updates (audit 0); the predecessor-string guard skips a lock file's integrity hash lines only; page-load and journey-monitor run hourly, the demo-shop probes hourly while healthy and every 10 min once one has failed (frugal monitoring); a prod-watch run that skipped a probe never resolves `probe:all` and never says "every host"; `ebda-foundation new` takes the first commit's author from --author-name/--author-email or git config instead of a fixed address; a test fails on an address at a listed free-mail provider in a tracked text file, except exact made-up fixtures
