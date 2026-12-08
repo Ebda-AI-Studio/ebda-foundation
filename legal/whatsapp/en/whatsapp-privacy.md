@@ -2,15 +2,15 @@
 title: Ebda Chat Privacy Policy
 slug: whatsapp-privacy
 lang: en
-updated: 2026-11-10
-version: 1.2
+updated: 2026-12-07
+version: 1.3
 ---
 
 Arabic version prevails.
 
 # Ebda Chat Privacy Policy
 
-This policy explains how Ebda AI Studio ("we", "us") handles personal data in Ebda Chat (the "Service"). It applies to merchants who use the Service and, through them, to the merchants' customers who message them on WhatsApp.
+This policy explains how Ebda Studio, One-Person Limited Liability Company, known as Ebda AI Studio ("we", "us"), handles personal data in Ebda Chat (the "Service"). It applies to merchants who use the Service and, through them, to the merchants' customers who message them on WhatsApp.
 
 ## 1. Who is responsible for what
 

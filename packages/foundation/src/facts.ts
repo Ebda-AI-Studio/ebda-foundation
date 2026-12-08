@@ -55,9 +55,16 @@ export const FACTS = {
   company: {
     legalNameAr: 'ابدأ ستوديو لتكنولوجيا المعلومات',
     legalNameEn: 'Ebda Studio',
+    /** The legal form exactly as the founding contract spells it (LEGAL-MATCH-CONTRACT-1): a one-person limited liability company. */
+    legalFormAr: 'شركة شخص واحد محدودة المسئولية',
+    legalFormEn: 'One-Person Limited Liability Company',
+    /** The name where a legal identity is stated (terms, notices, invoices, structured data): name + form. Brand copy keeps the short names below. */
+    legalFullNameAr: 'ابدأ ستوديو لتكنولوجيا المعلومات شركة شخص واحد محدودة المسئولية',
+    legalFullNameEn: 'Ebda Studio, One-Person Limited Liability Company',
     shortNameAr: 'ابدأ ستوديو للذكاء الاصطناعي',
     shortNameEn: 'Ebda AI Studio',
-    foundedOn: '2026-09-11',
+    /** Legal founding: the date of the founding contract (2026-12-01). Not the start of the product (LEGAL-MATCH-CONTRACT-1). */
+    foundedOn: '2026-12-01',
     /** The ONE Organization node every site's JSON-LD points at (decision D4): the company site. */
     organizationId: 'https://ebdaaistudio.com/#organization',
     url: 'https://ebdaaistudio.com',
@@ -189,6 +196,8 @@ export function factTokens(): Record<string, string> {
     'store.example': `${FACTS.store.exampleLabel}${FACTS.store.legacySuffix}`,
     'company.legalNameAr': FACTS.company.legalNameAr,
     'company.legalNameEn': FACTS.company.legalNameEn,
+    'company.legalFullNameAr': FACTS.company.legalFullNameAr,
+    'company.legalFullNameEn': FACTS.company.legalFullNameEn,
     'plan.word.ar': FACTS.glossary.planAr,
   };
   for (const [k, v] of Object.entries(FACTS.hosts)) t[`host.${k}`] = v.host;

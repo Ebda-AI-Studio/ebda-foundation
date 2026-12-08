@@ -1,0 +1,1 @@
+- LEGAL-MATCH-CONTRACT-1 (packages/foundation/src/{brand,facts}.ts, legal/whatsapp, test/legal-identity-guard.test.ts): the company legal identity matches the founding contract: legal form and full name added, `foundedOn` is the contract date 2026-12-01, the Chat legal documents name the legal entity (v1.3), a guard test pins the spelling
