@@ -83,4 +83,45 @@ describe('prod-watch on the brain cron', () => {
     t += PROD_WATCH_INTERVAL_MS;
     expect(await runProdWatch(on, brain, t, fakeFetch(new Set(), tg, null))).toMatchObject({ messages: 1 }); // null after the cut-off alerts too
   });
+
+  it('frugal monitoring: the demo shop probes run hourly, host probes every 10 min', async () => {
+    const brain = brainStub(env);
+    const hits: string[] = [];
+    const inner = fakeFetch(new Set(), []);
+    const counting = ((input: RequestInfo | URL, init?: RequestInit) => {
+      const u = String(input instanceof Request ? input.url : input);
+      if (!u.includes('api.telegram.org')) hits.push(new URL(u).host);
+      return inner(input, init);
+    }) as typeof fetch;
+    const shopHits = () => hits.filter((h) => h.startsWith('storedemo-souq')).length;
+    let t = Date.now() + 1095 * 86_400_000; // a clean KV window: no earlier test gated these keys
+    const first = await runProdWatch(on, brain, t, counting);
+    expect(shopHits()).toBe(3); // first run: shop ar, shop en, old address
+    hits.length = 0;
+    t += PROD_WATCH_INTERVAL_MS;
+    const second = await runProdWatch(on, brain, t, counting);
+    expect(shopHits()).toBe(0); // 10 min later: skipped
+    expect(second!.probes).toBe(first!.probes - 3); // every host probe still ran
+    t += 50 * 60_000; // an hour after the first run
+    await runProdWatch(on, brain, t, counting);
+    expect(shopHits()).toBe(3);
+  });
+
+  it('a skipped hourly probe is unknown, not healthy: its open alert stays open until a run that really looked', async () => {
+    const brain = brainStub(env);
+    const tg: string[] = [];
+    const shopDown = new Set(['storedemo-souq.myebda']);
+    let t = Date.now() + 1460 * 86_400_000;
+    await runProdWatch(on, brain, t, fakeFetch(shopDown, tg)); // streak 1
+    t += 60 * 60_000;
+    expect(await runProdWatch(on, brain, t, fakeFetch(shopDown, tg))).toMatchObject({ messages: 1 }); // streak 2: P1 + finding
+    const open = async () => (await brain.state()).findings.recent.find((f) => f.title.startsWith('demo-store-ar down'))?.status;
+    expect(await open()).not.toBe('resolved');
+    t += PROD_WATCH_INTERVAL_MS;
+    await runProdWatch(on, brain, t, fakeFetch(new Set(), tg)); // shop probes skipped this run, even though the fake shop is healthy
+    expect(await open()).not.toBe('resolved'); // fails when a skipped probe is treated as healthy
+    t += 50 * 60_000;
+    await runProdWatch(on, brain, t, fakeFetch(new Set(), tg)); // hourly probe looks again: healthy
+    expect(await open()).toBe('resolved');
+  });
 });
