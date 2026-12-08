@@ -52,7 +52,7 @@
 .ebda-journey > li::after { background: var(--ebda-gold); animation: ebda-journey-done var(--step) calc(var(--i, 0) * var(--step) + var(--step)) both; }
 .ebda-journey-line {
   position: absolute; background: var(--ebda-gold); pointer-events: none;
-  inset-inline: 18px -24px; inset-block-start: 4.5px; block-size: 1px;
+  inset-inline: 18px -24px; inset-block-start: 5px; block-size: 1px;
   transform: scaleX(0); transform-origin: left; animation: ebda-journey-line var(--step) calc(var(--i, 0) * var(--step) + var(--step)) both;
 }
 .ebda-journey-line:dir(rtl) { transform-origin: right; }
@@ -64,7 +64,7 @@
   .ebda-journey { flex-direction: column; gap: 24px; }
   .ebda-journey > li { padding-block-start: 0; padding-inline-start: 28px; }
   .ebda-journey > li::before, .ebda-journey > li::after { inset-block-start: 8px; }
-  .ebda-journey-line { inset-inline: 4.5px auto; inset-block: 26px -24px; inline-size: 1px; block-size: auto; transform: scaleY(0); transform-origin: top; animation-name: ebda-journey-line-v; }
+  .ebda-journey-line { inset-inline: 5px auto; inset-block: 26px -24px; inline-size: 1px; block-size: auto; transform: scaleY(0); transform-origin: top; animation-name: ebda-journey-line-v; }
   .ebda-journey-line:dir(rtl) { transform-origin: top; }
 }
 @keyframes ebda-journey-line-v { from { transform: scaleY(0); } to { transform: scaleY(1); } }
