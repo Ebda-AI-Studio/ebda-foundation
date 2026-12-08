@@ -29,12 +29,12 @@ afterAll(() => { for (const d of made) rmSync(d, { recursive: true, force: true 
 describe('design guard template', () => {
   it('passes on a clean product', () => {
     const r = run('clean');
-    expect(r.out).toMatch(/Tests\s+9 passed/);
+    expect(r.out).toMatch(/Tests\s+12 passed/);
     expect(r.status).toBe(0);
   }, 60_000);
   it('fails on a dirty product: target size, second font, orange', () => {
     const r = run('dirty');
     expect(r.status).not.toBe(0);
-    for (const t of ['interactive targets', 'one font family', 'no orange hue']) expect(r.out).toContain(t);
+    for (const t of ['interactive targets', 'one font family', 'no orange hue', 'foundation colours come from', 'the surface loads tokens.css', 'info is steel']) expect(r.out).toContain(t);
   }, 60_000);
 });

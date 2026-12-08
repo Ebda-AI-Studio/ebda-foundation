@@ -95,8 +95,42 @@ describe('social icons + cookie bar', () => {
   });
 });
 
+import { COLOUR_VARS, infoIssues, surfaceSourceIssues, tokenCopyIssues } from './design-guards';
+import { fontFaceCss } from './tokens';
+describe('a surface uses the foundation (SURFACE-TOKENS-1)', () => {
+  it('COLOUR_VARS is every hex colour of tokens.css', () => {
+    const css = readFileSync(new URL('./tokens.css', import.meta.url), 'utf8');
+    expect(Object.fromEntries([...css.matchAll(/(--ebda-[a-z-]+):\s*(#[0-9A-Fa-f]{6});/g)].map((m) => [m[1], m[2]]))).toEqual(COLOUR_VARS);
+  });
+  it('token-copy: a copied value, the retired grey and a second declaration fail; variables, other colours, comments and a reasoned allow pass', () => {
+    expect(tokenCopyIssues('a{color:#a9a49b}')[0]!.text).toContain('var(--ebda-night-muted)');
+    expect(tokenCopyIssues('body{background:#FAFAFA}')).toHaveLength(1);
+    expect(tokenCopyIssues(':root{--ebda-cream-ink: black}')).toHaveLength(1);
+    expect(tokenCopyIssues('a{color:var(--ebda-gold);background:#fff;--ebda-cookie-bar-h:72px}\n/* gold is #B08D57 */')).toEqual([]);
+    expect(tokenCopyIssues('/* design-allow: token-copy - e-mail clients have no variables */\na{color:#B08D57}')).toEqual([]);
+  });
+  it('token-source and font-source: naming the family is not loading it', () => {
+    const named = 'body{font-family:"IBM Plex Sans Arabic",sans-serif}';
+    expect(surfaceSourceIssues({ 'a.css': named }).map((i) => i.rule)).toEqual(['token-source', 'font-source']);
+    expect(surfaceSourceIssues({ 'a.css': `/* @import "foundation/tokens.css" */${named}` }).map((i) => i.rule)).toContain('token-source');
+    expect(surfaceSourceIssues({ 'a.css': `@import "../foundation/tokens.css";\n${fontFaceCss('/fonts')}\n${named}` })).toEqual([]);
+    expect(surfaceSourceIssues({ 'a.ts': "import '../foundation/tokens.css';\nconst css = fontFaceCss('/fonts');" })).toEqual([]);
+  });
+  it('info-blue: saturated blue fails in every spelling, steel and white pass', () => {
+    for (const v of ['--info: 210 100% 50%', '--info-ink: 210 100% 72%', '--info: #0284c7', '--info-bg: #e0f2fe', '--info: hsl(210, 100%, 50%)']) expect(infoIssues(`:root{${v};}`), v).toHaveLength(1);
+    for (const v of ['--info: 210 23% 38%', '--info: #4A6076', '--info-foreground: 0 0% 100%', '--info: var(--ebda-info)']) expect(infoIssues(`:root{${v};}`), v).toEqual([]);
+  });
+});
+
 import { journeyHtml } from './cookie-bar';
 describe('system journey', () => {
+  it('v2.2 (DESIGN-V22-1): no box around a step, one dot per step on the gold line', () => {
+    const css = readFileSync(new URL('./components.css', import.meta.url), 'utf8');
+    const rule = (sel: string) => css.split(`\n${sel} {`)[1]!.split('}')[0]!;
+    expect(rule('.ebda-journey > li')).not.toMatch(/border|background|box-shadow/);
+    expect(rule('.ebda-journey > li::before, .ebda-journey > li::after')).toMatch(/inline-size: 10px; block-size: 10px; border-radius: 50%/);
+    expect(css).not.toMatch(/\.ebda-journey[^{]*\{[^}]*background: #fff/);
+  });
   it('is an ol with real text, aria-hidden lines, 4-5 steps', () => {
     const steps = (n: number) => Array.from({ length: n }, (_, i) => ({ icon: '<svg/>', text: `خطوة ${i}`, state: 'تم' }));
     const h = journeyHtml(steps(4), 'x');
