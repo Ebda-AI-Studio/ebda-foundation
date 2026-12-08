@@ -12,20 +12,21 @@ const ONE_DOMAIN = [
   'hey.com', 'hushmail.com', 'inbox.com', 'web.de', 'qq.com', '163.com', '126.com', 'zoho.com', 'zohomail.com',
 ];
 const MANY_COUNTRIES = ['yahoo', 'hotmail', 'outlook', 'live', 'msn', 'gmx', 'yandex'];
+const regexText = (s: string) => s.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&'); // every special character, every occurrence
 const FREE_MAIL = new RegExp(
-  `[a-z0-9._+-]+(?:@|%(?:25)*40)(?:${ONE_DOMAIN.map((d) => d.replace('.', '\\.')).join('|')}|(?:${MANY_COUNTRIES.join('|')})\\.[a-z]{2,3}(?:\\.[a-z]{2})?)(?![a-z0-9-])`,
+  `[a-z0-9._+-]+(?:@|%(?:25)*40)(?:${ONE_DOMAIN.map(regexText).join('|')}|(?:${MANY_COUNTRIES.join('|')})\\.[a-z]{2,3}(?:\\.[a-z]{2})?)(?![a-z0-9-])`,
   'gi',
 );
 
 // built from pieces so this file holds no address of its own
-const at = (local: string, domain: string) => `${local}@${domain}`;
+const at = (local: string, domain: string, sign = '@') => `${local}${sign}${domain}`;
 const MADE_UP = new Set([
   ...['jane', 'jane.doe', 'jane+tag', 'jane.doe+legal'].map((l) => at(l, 'gmail.com')),
   ...['user', 'brien'].map((l) => at(l, 'mail.com')), // mask-emails.test.ts; url-scrub.test.ts (an apostrophe stands before the second)
 ]);
 
 export function personalMailboxes(text: string): string[] {
-  return (text.match(FREE_MAIL) ?? []).filter((a) => !MADE_UP.has(a.toLowerCase().replace(/%(?:25)*40/, '@')));
+  return (text.match(FREE_MAIL) ?? []).filter((a) => !MADE_UP.has(a.toLowerCase().replaceAll(/%(?:25)*40/g, '@')));
 }
 
 const ROOT = resolve(__dirname, '..');
@@ -46,9 +47,9 @@ describe('no free-mail address in a tracked text file, except the listed fixture
     expect(personalMailboxes(at('jane.doe', 'yahoo.com'))).toHaveLength(1);
   });
   it('finds the url-encoded form', () => {
-    expect(personalMailboxes(`/u?email=${at('some.person', 'gmail.com').replace('@', '%40')}&x=1`)).toHaveLength(1);
-    expect(personalMailboxes(`/u?next=${at('some.person', 'gmail.com').replace('@', '%2540')}`)).toHaveLength(1);
-    expect(personalMailboxes(at('jane', 'gmail.com').replace('@', '%40'))).toEqual([]);
+    expect(personalMailboxes(`/u?email=${at('some.person', 'gmail.com', '%40')}&x=1`)).toHaveLength(1);
+    expect(personalMailboxes(`/u?next=${at('some.person', 'gmail.com', '%2540')}`)).toHaveLength(1);
+    expect(personalMailboxes(at('jane', 'gmail.com', '%40'))).toEqual([]);
   });
   it('passes example domains, company addresses and hosts that only start like a provider', () => {
     expect(personalMailboxes('someone@example.com, a@b.test, c@d.invalid, support@ebdaaistudio.com')).toEqual([]);
