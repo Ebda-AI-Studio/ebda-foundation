@@ -3,7 +3,7 @@
 import assert from 'node:assert';
 import {
   parseKeyWindow, keysInWindow, dayPrefixes, normalizePath, matches, aggregate, callers,
-  evaluateLogAlerts, evaluateProbeAlerts, fxStaleAlert, decide, KEY_REPEAT_MS, digestText, DEFAULT_RULES, LOG_ALERT_PREFIXES, brainListing, brainKind, messageScope,
+  evaluateLogAlerts, evaluateProbeAlerts, fxStaleAlert, decide, KEY_REPEAT_MS, digestText, DEFAULT_RULES, LOG_ALERT_PREFIXES, brainListing, brainKind, messageScope, judgeProbe,
 } from '../lib/ebda-logs-core.mjs';
 
 const T0 = Date.UTC(2026, 10, 10, 12, 0, 0);
@@ -197,5 +197,26 @@ assert.deepEqual(sc.unknownPrefixes, ['probe:']);
 sc = messageScope(both, { brainUp: false, logsRead: false });
 assert.deepEqual(sc.alerts.map((a) => a.key), ['probe:api', 'storefront-5xx'], 'brain down: this run messages the probes (must fire)');
 assert.deepEqual(sc.unknownPrefixes, LOG_ALERT_PREFIXES);
+
+// --- judgeProbe: the old-address forward (expect [301,302] + location) and the plain 200 + body check
+{
+  const old = { url: 'https://storedemo-souq.ebda.app/ar', expect: [301, 302], location: '^https://storedemo-souq\\.myebda\\.com/ar(\\?|#|$)' };
+  const good = 'https://storedemo-souq.myebda.com/ar';
+  assert.equal(judgeProbe(old, 302, '', good).ok, true, '302 to the same shop and path is healthy');
+  assert.equal(judgeProbe(old, 301, '', good).ok, true, 'the later permanent 301 must NOT alarm');
+  assert.equal(judgeProbe(old, 302, '', '/ar').ok, false, 'a relative Location resolves against the old host: wrong target');
+  assert.equal(judgeProbe(old, 302, '', 'https://storedemo-souq.myebda.com/en').ok, false, 'wrong path must fire');
+  assert.equal(judgeProbe(old, 302, '', 'https://other-shop.myebda.com/ar').ok, false, 'wrong shop must fire');
+  assert.equal(judgeProbe(old, 302, '', 'https://storedemo-souq.myebda.com.evil.test/ar').ok, false, 'lookalike host must fire');
+  assert.equal(judgeProbe(old, 302, '', null).ok, false, 'a redirect without Location must fire');
+  assert.equal(judgeProbe(old, 200, '<html>', null).ok, false, 'a 200 here means the forward is gone');
+  assert.equal(judgeProbe(old, 404, '', null).error, 'HTTP 404');
+  assert.equal(judgeProbe(old, 500, '', null).error, 'HTTP 500');
+  const shop = { url: 'https://storedemo-souq.myebda.com/ar', expect: 200, contains: 'data-zone=' };
+  assert.equal(judgeProbe(shop, 200, '<div data-zone=x>', null).ok, true);
+  assert.equal(judgeProbe(shop, 200, 'nope', null).error, 'body check failed');
+  assert.equal(judgeProbe(shop, 302, '', good).ok, false, 'the new shop address must answer 200, not forward');
+  assert.equal(judgeProbe({ url: 'u' }, 200, '', null).ok, true, 'expect defaults to 200');
+}
 
 console.log('ebda-logs: PASS');

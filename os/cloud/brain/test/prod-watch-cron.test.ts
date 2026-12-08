@@ -4,7 +4,7 @@
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import { brainStub } from '../src/index';
-import { PROD_WATCH_INTERVAL_MS, runProdWatch } from '../src/prod-watch';
+import { PROD_WATCH_INTERVAL_MS, probeOne, runProdWatch } from '../src/prod-watch';
 import type { Env } from '../src/env';
 
 const on = { ...(env as unknown as Env), PROD_WATCH_ON_BRAIN: '1' } as Env;
@@ -16,6 +16,8 @@ const fakeFetch = (down: Set<string>, tg: string[], fxAgeHours: number | null = 
       return Response.json({ ok: true, result: { message_id: 1 } });
     }
     const host = new URL(u).host;
+    // the old shop address only forwards to the same shop on myebda.com (os/config/prod-watch.json demo-store-old-address)
+    if (host === 'storedemo-souq.ebda.app') return new Response(null, { status: 302, headers: { location: `https://storedemo-souq.myebda.com${new URL(u).pathname}` } });
     if ([...down].some((d) => host.startsWith(d))) return new Response('down', { status: 503 });
     if (host.startsWith('wa.')) return Response.json({ ok: true, fxObsDay: '2026-11-12', fxAgeHours }); // the FX watchdog reads fxAgeHours
     // every probe in os/config/prod-watch.json expects 200 and some check the body for the brand / ok
@@ -48,6 +50,25 @@ describe('prod-watch on the brain cron', () => {
     expect(s.findings.recent.find((f) => f.title.startsWith('api down'))?.status).toBe('resolved');
     expect(s.findings.recent.find((f) => f.title === 'from the GitHub run')?.status).not.toBe('resolved'); // must not fire
     expect(typeof s.sources.prodWatchCfSeenAt).toBe('number');
+  });
+
+  it('old shop address: 302 or 301 to the same shop on myebda.com is healthy; wrong target, 200, 404, 500 fail; the shop itself must answer 200', async () => {
+    const cfg = (await import('../../../config/prod-watch.json')).default as { probes: Array<Record<string, unknown> & { name: string; url: string }> };
+    const old = cfg.probes.find((p) => p.name === 'demo-store-old-address')!;
+    const shop = cfg.probes.find((p) => p.name === 'demo-store-ar')!;
+    expect(shop.url).toBe('https://storedemo-souq.myebda.com/ar');
+    const reply = (status: number, location?: string) => (async () => new Response(status === 200 ? 'data-zone=x' : null, { status, headers: location ? { location } : {} })) as unknown as typeof fetch;
+    const run = (p: typeof old, status: number, location?: string) => probeOne(p as never, 5000, reply(status, location));
+    const good = 'https://storedemo-souq.myebda.com/ar';
+    expect((await run(old, 302, good)).ok).toBe(true);
+    expect((await run(old, 301, good)).ok).toBe(true); // next week's permanent forward must not alarm
+    expect((await run(old, 302, 'https://storedemo-souq.myebda.com/en')).ok).toBe(false); // wrong target
+    expect((await run(old, 302, 'https://other-shop.myebda.com/ar')).ok).toBe(false);
+    expect((await run(old, 200)).ok).toBe(false);
+    expect((await run(old, 404)).error).toBe('HTTP 404');
+    expect((await run(old, 500)).error).toBe('HTTP 500');
+    expect((await run(shop, 200)).ok).toBe(true);
+    expect((await run(shop, 302, good)).ok).toBe(false);
   });
 
   it('FX watchdog: wa /health fxAgeHours > 48 sends ONE P1 (deduped) and a fresh rate resolves it; null is no data only before 2026-11-14', async () => {

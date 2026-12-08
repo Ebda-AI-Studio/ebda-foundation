@@ -7,7 +7,7 @@
     },
     {
       "name": "demo-store-ar",
-      "url": "https://storedemo-souq.ebda.app/ar"
+      "url": "https://storedemo-souq.myebda.com/ar"
     },
     {
       "name": "docs",
@@ -20,7 +20,7 @@
       "steps": [
         {
           "name": "home",
-          "url": "https://storedemo-souq.ebda.app/ar",
+          "url": "https://storedemo-souq.myebda.com/ar",
           "contains": "lang=\"ar\""
         }
       ]
