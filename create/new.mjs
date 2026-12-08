@@ -52,7 +52,7 @@ export async function createProduct(argv) {
   const out = resolve(opt(argv, '--out') ?? join(homedir(), 'Desktop/projects/Ebda-AI-Studio/internal-projects', name));
   if (existsSync(out)) throw new Error(`${out} already exists`);
   copyTree(SKELETON, out, vars);
-  const lock = sync({ target: out, dir: 'foundation', parity: 'test/foundation-parity.test.ts' });
+  const lock = sync({ target: out, dir: 'foundation', parity: 'test/foundation-parity.test.ts', ops: 'scripts/foundation' }); // ops: the canon's gates travel with the product
   if (!argv.includes('--no-install')) sh(out, 'npm', ['install', '--no-audit', '--no-fund']);
   sh(out, 'git', ['init', '-q', '-b', 'main']);
   sh(out, 'git', ['add', '.']);

@@ -32,6 +32,8 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run lint:workflows
+      # REPO-WIDE-GUARDS-1: these read files outside os/, so they run on every PR; the `os` job below is affected-only
+      - run: bash os/tests/repo-wide.sh
 
   audit:
     name: Dependency audit
@@ -133,7 +135,7 @@ jobs:
           echo "::error::OS layer CANCELLED after ${mins} min. If that is the job limit (45 min) this is a TIMEOUT, not a test failure: read the 'slow' lines of the OS suites step for where the time went. A person or a newer push also cancels a run."
 
   # OS brain Worker (os/cloud/brain): typecheck, vitest on workerd, npm audit. Affected-only like `os`: on a PR it does nothing
-  # unless os/cloud/ or this workflow changed. Its own lockfile; ~/.npm persists on the Mac runners, the remote cache is for hosted runners.
+  # unless a brain input (ops/brain-drift.mjs BRAIN_INPUTS) or this workflow changed. Its own lockfile; ~/.npm persists on the Mac runners, the remote cache is for hosted runners.
   brain:
     name: OS brain Worker (typecheck, workerd tests, audit)
     # short-job: median 20 s over recent main runs (RUNNER-ANY-1): any free runner, never queued behind a heavy job
@@ -154,8 +156,8 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          if [ "$EVENT" = pull_request ] && ! git diff --name-only "$BASE"...HEAD | grep -Eq '^(os/cloud/|\.github/workflows/ci\.yml$)'; then
-            echo "changed=false" >> "$GITHUB_OUTPUT"; echo "os/cloud/ untouched - skipping"
+          if [ "$EVENT" = pull_request ] && ! git diff --name-only "$BASE"...HEAD | grep -Eq '^(os/cloud/|os/config/|os/ops/lib/(os-config\.sh|ebda-logs-core\.mjs)$|packages/foundation/src/instapay-digest\.ts$|\.github/workflows/ci\.yml$)'; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"; echo "no brain input changed - skipping"
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi

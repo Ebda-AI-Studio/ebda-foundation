@@ -41,6 +41,16 @@ describe('canon-aligned standards', () => {
   });
 });
 
+describe('this repo points to the canon', () => {
+  it('CLAUDE.md names the canon and the decisions, under the 16 KB cap, without a personal path', () => {
+    const s = readFileSync('CLAUDE.md', 'utf8');
+    expect(s).toContain('EBDA-CANON.md');
+    expect(s).toContain('DECISIONS.md');
+    expect(Buffer.byteLength(s)).toBeLessThan(16_384);
+    expect(s).not.toMatch(/\/Users\/|~\/Desktop/);
+  });
+});
+
 // The dated audit lens snapshot and the index must not carry the pre-canon text either.
 describe('lens snapshot and index follow the canon', () => {
   const lens = readFileSync('os/audit/lenses/ebda-2026-10.md', 'utf8');

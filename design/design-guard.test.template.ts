@@ -4,7 +4,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { arabicSpacingIssues, cssIssues, demoRasterIssues, fontFamilyIssues, linkIssues, logoParityIssues, orangeIssues, ornamentIssues, targetSizeIssues } from '<vendored-path>/design-guards';
+import { arabicSpacingIssues, cssIssues, demoRasterIssues, fontFamilyIssues, infoIssues, linkIssues, logoParityIssues, orangeIssues, ornamentIssues, surfaceSourceIssues, targetSizeIssues, tokenCopyIssues } from '<vendored-path>/design-guards';
 
 const walk = (d: string): string[] => (existsSync(d) ? readdirSync(d).flatMap((n) => (n === 'node_modules' ? [] : statSync(join(d, n)).isDirectory() ? walk(join(d, n)) : [join(d, n)])) : []);
 const SRC = walk('src').filter((f) => /\.(css|tsx?|html)$/.test(f));
@@ -22,4 +22,7 @@ it('marketing/company pages use no demo-store rasters', () => expect(Object.entr
 it('interactive targets are at least 44 px (48 px on merchant flows)', () => expect(Object.entries(text).flatMap(([f, s]) => targetSizeIssues(s, { merchantFlow: MERCHANT_FLOW.test(f) }).map((i) => `${f}:${i.line} ${i.text}`))).toEqual([]));
 it('one font family: the Plex pair', () => expect(Object.entries(text).flatMap(([f, s]) => fontFamilyIssues(s).map((i) => `${f}:${i.line} ${i.text}`))).toEqual([]));
 it('no orange hue', () => expect(Object.entries(text).flatMap(([f, s]) => orangeIssues(s).map((i) => `${f}:${i.line} ${i.text}`))).toEqual([]));
+it('foundation colours come from their variables', () => expect(Object.entries(text).flatMap(([f, s]) => tokenCopyIssues(s).map((i) => `${f}:${i.line} ${i.text}`))).toEqual([]));
+it('the surface loads tokens.css and the Plex files', () => expect(surfaceSourceIssues(text).map((i) => i.text)).toEqual([]));
+it('info is steel, not blue', () => expect(Object.entries(text).flatMap(([f, s]) => infoIssues(s).map((i) => `${f}:${i.line} ${i.text}`))).toEqual([]));
 // Cookie bar geometry: in a Playwright test at 390 and 1440, expect(cookieBarIssues(await page.locator('.ebda-cookie-bar').boundingBox(), page.viewportSize())).toEqual([]).

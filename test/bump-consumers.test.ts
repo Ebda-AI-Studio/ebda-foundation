@@ -60,7 +60,8 @@ describe('decide', () => {
 describe('prBody', () => {
   it('has the three sections pr-quality requires and flags problems', () => {
     const b = prBody({ name: 'ebda-store', from: 'v0.3.2', to: 'v0.3.4', problems: ['peer dependency zod@4.6.7 is not declared'], supersedes: [948], commit: 'b'.repeat(40) });
-    for (const h of ['## What', '## Verified', '## Not verified', '## Cost-if-wrong']) expect(b).toContain(h);
+    for (const h of ['## What', '## Verified', '## Not verified', '## A human must look at', '## Cost-if-wrong']) expect(b).toContain(h);
+    expect(b).toContain('tests/unit/studio-pages-foundation.test.ts');
     expect(b).toContain('draft');
     expect(b).toContain('#948');
     expect(prBody({ name: 'x', from: 'v0.3.2', to: 'v0.3.4', problems: [], supersedes: [], commit: 'b'.repeat(40) })).toContain('in sync, 0 problems');
@@ -135,6 +136,39 @@ describe('apply (local consumer, bare remote, fake gh)', () => {
       const again = await lines((log) => run(['--consumers', 'ebda-store=Ebda-AI-Studio/ebda-store', '--consumer-dir', `ebda-store=${store}`], log, { root: src }));
       expect(again.join('\n')).toContain('nothing to do');
     } finally {
+      delete process.env.EBDA_BUMP_GH;
+      delete process.env.FAKE_LOG;
+    }
+  });
+
+  it('a commit that differs from its lock is never pushed, although the work tree is right', async () => {
+    const src = fixtureFoundation();
+    const bare = mkdtempSync(join(tmpdir(), 'bump-bare-'));
+    g(bare, 'init', '-q', '--bare');
+    const store = mkdtempSync(join(tmpdir(), 'bump-store-'));
+    g(store, 'init', '-q', '-b', 'main');
+    sync({ target: store, dir: 'vendor/foundation', parity: 'test/foundation-parity.test.ts', root: src });
+    const lock = JSON.parse(readFileSync(join(store, 'foundation.lock.json'), 'utf8'));
+    writeFileSync(join(store, 'foundation.lock.json'), JSON.stringify({ ...lock, tag: 'v0.3.2' }, null, 2));
+    writeFileSync(join(store, 'vendor/foundation/phone.ts'), '// old\n');
+    // the consumer rewrites this one file when it is staged, as a formatter or an eol filter would
+    writeFileSync(join(store, '.gitattributes'), 'vendor/foundation/phone.ts filter=rewrite\n');
+    g(store, 'config', 'filter.rewrite.clean', 'sed s/export/EXPORT/');
+    g(store, 'add', '.');
+    g(store, 'commit', '-qm', 'old');
+    g(store, 'remote', 'add', 'origin', bare);
+    g(store, 'push', '-q', 'origin', 'main');
+    process.env.EBDA_BUMP_GH = fakeGh();
+    process.env.FAKE_LOG = join(mkdtempSync(join(tmpdir(), 'bump-log-')), 'calls');
+    writeFileSync(process.env.FAKE_LOG, '');
+    try {
+      const out = await lines((log) => run(['--consumers', 'ebda-store=Ebda-AI-Studio/ebda-store', '--consumer-dir', `ebda-store=${store}`], log, { root: src }));
+      expect(check(store)).toEqual([]);
+      expect(out.join('\n')).toContain('FAILED: the bump commit does not match its own lock, nothing pushed: modified: vendor/foundation/phone.ts');
+      expect(g(bare, 'branch', '--list', 'chore/*')).toBe('');
+      expect(readFileSync(process.env.FAKE_LOG, 'utf8')).not.toContain('pr create');
+    } finally {
+      for (const d of [src, bare, store]) rmSync(d, { recursive: true, force: true });
       delete process.env.EBDA_BUMP_GH;
       delete process.env.FAKE_LOG;
     }
