@@ -49,7 +49,37 @@ describe('tech language (HERO-OK-1)', () => {
     expect(css).toContain(`radial-gradient(closest-side, rgb(${TECH.light.rgb} / ${a}), rgb(${TECH.light.rgb} / ${b}) ${TECH.light.stops[1]}%, transparent ${TECH.light.stops[2]}%)`);
     expect(css.match(/radial-gradient\(/g)).toHaveLength(1); // one brass light per page, nothing else glows
   });
-  it('notifications: three, 206px, 18px from the product, tops 16 / 44 / 70, dark card', () => {
+  it('one notification after the other: each stands alone for at least 2.5s, ends on the last one, never loops', () => {
+    const { beat, enter } = TECH.notices;
+    expect(beat - enter).toBeGreaterThanOrEqual(2.5);
+    expect(css).toContain(`animation-delay: calc(var(--i, 0) * ${beat}s)`);
+    expect(css).toContain(`animation-name: ebda-notice-in; animation-duration: ${enter}s`);
+    const frames = (name: string) => new RegExp(`@keyframes ${name} \\{((?:[^{}]|\\{[^{}]*\\})*)\\}`).exec(css)![1]!;
+    const seconds = (name: string) => Number(new RegExp(`animation-name: ${name}; animation-duration: ([\\d.]+)s`).exec(css)![1]);
+    for (const name of ['ebda-notice-pass', 'ebda-notice-rest']) {
+      // in front from the end of its entrance until the next one comes, not longer
+      const [, from, to] = /([\d.]+)%, ([\d.]+)% \{ opacity: 1; transform: none; \}/.exec(frames(name))!;
+      expect((Number(from) / 100) * seconds(name)).toBeCloseTo(enter, 1);
+      expect((Number(to) / 100) * seconds(name)).toBeCloseTo(beat, 1);
+    }
+    // the one behind has no readable words once the next one lies in front
+    expect((86.5 / 100) * seconds('ebda-notice-hush')).toBeCloseTo(beat, 1);
+    expect(frames('ebda-notice-hush')).toContain('100% { opacity: 0; }');
+    expect(frames('ebda-notice-pass')).toMatch(/100% \{ opacity: 0;/);
+    expect(css).not.toContain('infinite');
+    // without script or with reduced motion only the last one shows; all share one cell, so nothing shifts
+    expect(css).toContain('.ebda-notices > li:not(:last-child) { opacity: 0; }');
+    expect(css).toContain('.ebda-notices > li { grid-area: 1 / 1;');
+  });
+  it('the notification is one light banner with readable text, also over black', () => {
+    expect(css).toContain('.ebda-notice, .ebda-events li {');
+    expect(css).toContain(`color: ${TECH.events.ink}; box-shadow`);
+    expect(css).toContain(`margin: 0; color: ${TECH.events.muted}`);
+    const overBlack = '#F2F2F2'; // 250 x 0.97
+    expect(ratio(TECH.events.ink, overBlack)).toBeGreaterThanOrEqual(7);
+    expect(ratio(TECH.events.muted, overBlack)).toBeGreaterThanOrEqual(4.5);
+  });
+  it('notifications around the hero: three, 232px, 18px from the product, tops 16 / 44 / 70', () => {
     expect(css).toContain(`inline-size: ${TECH.events.widthPx}px; --ebda-gap: ${TECH.events.gapPx}px`);
     // never outside the visual: each side is clamped to its own edge
     expect(css).toContain(`left: max(0px, calc(50% - var(--ebda-pw) / 2 - var(--ebda-gap) - ${TECH.events.widthPx}px))`);

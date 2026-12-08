@@ -1,0 +1,1 @@
+- NOTICE-ONE-LOOK-1 (packages/foundation/src/tech.css, tech.ts, design/DESIGN.md): one notification look for every site, the light banner of a phone with the real app icon; `.ebda-notices` shows them one after the other.
