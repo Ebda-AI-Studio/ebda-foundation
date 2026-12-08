@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 // @ts-expect-error plain .mjs without types
 import { namesFor, reservedSlugs } from '../create/new.mjs';
+// @ts-expect-error plain .mjs without types
+import { OPS_FILES } from '../lib/foundation.mjs';
 
 const ROOT = resolve(__dirname, '..');
 
@@ -30,6 +32,11 @@ describe('new', () => {
     const r = execFileSync('node', [join(ROOT, 'bin/ebda-foundation.mjs'), 'new', 'ebda-crm', '--no-remote', '--no-install', '--out', out], { encoding: 'utf8' });
     expect(r).toContain('Ebda CRM created');
     for (const f of ['package.json', 'wrangler.jsonc', 'CLAUDE.md', 'foundation.lock.json', 'foundation/phone.ts', 'test/foundation-parity.test.ts', 'src/index.ts', '.github/workflows/ci.yml']) expect(existsSync(join(out, f)), f).toBe(true);
+    // CANON-IN-TEMPLATE-1: the product starts with the canon (pointer, the first rules by id) and with the gates that enforce it
+    const rules = readFileSync(join(out, 'CLAUDE.md'), 'utf8');
+    for (const id of ['EBDA-CANON.md', 'DECISIONS.md', 'D01-004', 'M02', 'M03', 'D05-002', 'D09-001', 'D09-033', 'D05-025', 'M13', 'D09-050', 'D07-021', 'D07-011', 'M11', 'M07', 'D12-002', 'D12-016']) expect(rules, id).toContain(id);
+    expect(Buffer.byteLength(rules)).toBeLessThan(16_384);
+    for (const f of OPS_FILES as string[]) expect(existsSync(join(out, 'scripts/foundation', f)), f).toBe(true);
     const wrangler = readFileSync(join(out, 'wrangler.jsonc'), 'utf8');
     expect(wrangler).toContain('"name": "ebda-crm"');
     expect(readFileSync(join(out, 'src/index.ts'), 'utf8')).not.toContain('{{');
