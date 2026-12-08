@@ -108,6 +108,7 @@ export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
 SD="${OS_STATE_DIR:-$HOME/.whisky-os-state}/drain"; [ "$REPORT" != 0 ] || mkdir -p "$SD"
 [ -f "$SD/$NAME.reviewed-only" ] && REVIEWED=1
 [ "$REVIEWED" = 1 ] && HOLD=1
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE   # a git hook's environment would point `git -C "$DIR"` at another repo
 # Go ignores SIGALRM, so a small parent kills gh when it hangs. Exported: the gate and its merge step are bash and use the same limit.
 if command -v perl >/dev/null 2>&1; then
   gh() { perl -e 'my $t=shift; my $p=fork; if(!$p){exec @ARGV; exit 127} $SIG{ALRM}=sub{kill "KILL",$p; waitpid $p,0; exit 124}; alarm $t; waitpid $p,0; exit(($? & 127) ? 128+($? & 127) : $?>>8)' "${DRAIN_GH_TIMEOUT:-120}" gh "$@"; }

@@ -216,7 +216,7 @@ disarm_hands() {
   rm -f "$FB/hands.armed"
   local hr; if hr="$(brain_hands_halt true)"; then hr="brain halt: restored"; else hr="brain halt: NOT restored ($hr): the release lapses by itself within ${FALLBACK_HANDS_TTL_MIN:-360} min"; fi
   local hp; hp="$(head -1 "$FB/hands.pid" 2>/dev/null)"
-  if pid_is_hands "$hp"; then kill "$hp" 2>/dev/null; hr+="; the running job (pid $hp) was told to stop, it cleans up after itself"; fi
+  if pid_is_hands "$hp"; then kill "$hp" 2>/dev/null; hr+="; the running job (pid $hp) was told to stop: it takes no new job, the one it is working on may still finish"; fi
   rm -f "$FB/hands.pid" "$FB/hands.last"
   echo "hands: disarmed; $hr"
 }
@@ -233,6 +233,7 @@ pr_words() {
       { python3 -I "$HERE/lib/drain_eligible.py" --mode summary --name "$name" < "$DSD/$name.report" 2>/dev/null && echo "  (checked $((age / 60)) min ago)"; } > "$d/$name"; continue
     fi
     ( [ -n "$req" ] && export DRAIN_REQUIRED_JSON="$req"
+      export DRAIN_GH_TIMEOUT=20   # a reply is waiting (and the next command behind it): a slow GitHub is "not known", not a long silence
       bash "$DRAIN" --repo "$repo" --dir "$dir" --gate "$gate" --name "$name" --hold-risky --reviewed-only "$([ "$full" = 1 ] && echo --report-full || echo --report)" </dev/null > "$d/$name" 2>/dev/null ) &
     pids+=" $!"
   done < <(repo_rows)

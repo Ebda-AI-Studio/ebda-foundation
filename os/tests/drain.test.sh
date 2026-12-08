@@ -477,8 +477,9 @@ reset; on; prs "$(named "$(pr 1 a1 green)" FAILURE@2026-12-08T17:40:10Z SUCCESS@
 reset; on; prs "$(named "$(pr 1 a1 green)" FAILURE@2026-12-08T18:06:50Z SUCCESS@2026-12-08T17:40:10Z)"; run >/dev/null; [ "$(calls)" = 0 ] && ok "a check that passed and then failed is red (by time, not by list order)" || no "a later failure was ignored"
 
 # ---- --reviewed-only (Ruling FALLBACK-REVIEWED-1)
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 git init -q -b main "$T/checkout"; git -C "$T/checkout" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m one
-rrun() { run --reviewed-only "$@"; }
+rrun() { run --reviewed-only; }
 st() { printf '{"context":"%s","state":"%s","created_at":"%s","creator":{"login":"%s"},"description":"%s"}' "${1}" "${2}" "${3:-2026-12-08T10:00:00Z}" "${4:-voidengineer-911}" "${5-session=abc reviewed}"; }
 sts() { local f="$T/status-$1.json"; shift; printf '[%s]' "$(IFS=,; echo "$*")" > "$f"; }
 CR=controller/review
@@ -521,8 +522,8 @@ age_q() { echo "$1 1000" > "$SD/r.queued.1.a1"; }   # queued $1 times, long ago
 mkdir -p "$T/checkout/scripts/ci"; printf '#!/bin/bash\necho "enqueue $*" >> "%s/merge.log"\n' "$T" > "$T/checkout/scripts/ci/merge-queue-enqueue.sh"
 reset; on; prs "$(pr 1 a1 green)"; sts a1 "$(st $CR success)"; queue ""; out="$(GATE_EVAL=1 rrun)"
 { grep -q '^enqueue .* 1 a1$' "$T/merge.log" && grep -q 'QUEUED #1 a1 (time 1 of 3)' <<<"$out" && ! grep -q MERGED <<<"$out"; } && ok "with a merge queue the repo's enqueue script is used and the log says queued, not merged" || no "enqueue ($out)"
-queue "$(qe 1 a1)"; : > "$GATE_LOG"; rrun >/dev/null; [ "$(calls)" = 0 ] && ok "a PR that is in the queue is left alone" || no "queued PR gated again"
-queue ""; out="$(rrun)"; [ "$(calls)" = 0 ] && ok "just fallen out of the queue: not queued again at once" || no "requeued at once"
+queue "$(qe 1 a1)"; age_q 1; : > "$GATE_LOG"; rrun >/dev/null; [ "$(calls)" = 0 ] && ok "a PR that is in the queue is left alone" || no "queued PR gated again"
+queue ""; echo "1 $(date +%s)" > "$SD/r.queued.1.a1"; rrun >/dev/null; [ "$(calls)" = 0 ] && ok "just fallen out of the queue: not queued again at once" || no "requeued at once"
 age_q 1; rrun >/dev/null; { [ "$(calls)" = 1 ] && [ "$(cut -d' ' -f1 "$SD/r.queued.1.a1")" = 2 ]; } && ok "fallen out 10 minutes ago: queued again, counted" || no "no retry"
 age_q 3; : > "$GATE_LOG"; out="$(rrun)"; { [ "$(calls)" = 0 ] && grep -q 'HOLD #1 a1 queued 3 times on this head: given up' <<<"$out"; } && ok "queued 3 times on one head: given up and named, no endless loop" || no "no cap ($out)"
 prs "$(pr 1 a2 green)"; sts a2 "$(st $CR success)"; rrun >/dev/null; [ "$(calls)" = 1 ] && ok "a new reviewed head starts a new count" || no "cap sticks to the PR"
