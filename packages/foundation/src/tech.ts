@@ -14,7 +14,7 @@ export const TECH = {
   /** motion language, seconds (CSS custom properties --ebda-tech-*); ease = the home, easeCalm = the company site */
   motion: { step: 0.4, delay: 0.5, stagger: 0.8, snapPx: 8, ease: 'cubic-bezier(0.22, 1, 0.36, 1)', easeCalm: 'cubic-bezier(0.2, 0, 0, 1)' },
   /** notifications (NOTICE-ONE-LOOK-1): the light banner of a phone. Around the hero: three, 232px wide, 18px from the product, tops 16 / 44 / 70 percent */
-  events: { widthPx: 232, gapPx: 18, count: 3, tops: [16, 44, 70] as const, bg: 'rgb(250 250 250 / 0.97)', ink: '#141414', muted: '#5B6160' },
+  events: { widthPx: 232, gapPx: 18, count: 3, tops: [16, 44, 70] as const, bg: '#FAFAFA', ink: '#141414', muted: '#5B6160' },
   /** one after the other (.ebda-notices), seconds: a new one every beat, each in within enter */
   notices: { beat: 3.2, enter: 0.52 },
   /** brass light: closest-side radial, alpha at 0 / 58% / 74% */

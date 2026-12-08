@@ -56,16 +56,12 @@ describe('tech language (HERO-OK-1)', () => {
     expect(css).toContain(`animation-name: ebda-notice-in; animation-duration: ${enter}s`);
     const frames = (name: string) => new RegExp(`@keyframes ${name} \\{((?:[^{}]|\\{[^{}]*\\})*)\\}`).exec(css)![1]!;
     const seconds = (name: string) => Number(new RegExp(`animation-name: ${name}; animation-duration: ([\\d.]+)s`).exec(css)![1]);
-    for (const name of ['ebda-notice-pass', 'ebda-notice-rest']) {
-      // in front from the end of its entrance until the next one comes, not longer
-      const [, from, to] = /([\d.]+)%, ([\d.]+)% \{ opacity: 1; transform: none; \}/.exec(frames(name))!;
-      expect((Number(from) / 100) * seconds(name)).toBeCloseTo(enter, 1);
-      expect((Number(to) / 100) * seconds(name)).toBeCloseTo(beat, 1);
-    }
-    // the one behind has no readable words once the next one lies in front
-    expect((86.5 / 100) * seconds('ebda-notice-hush')).toBeCloseTo(beat, 1);
-    expect(frames('ebda-notice-hush')).toContain('100% { opacity: 0; }');
-    expect(frames('ebda-notice-pass')).toMatch(/100% \{ opacity: 0;/);
+    // the old one stays solid until the next one has fully covered it, then it is gone
+    expect(seconds('ebda-notice-rest')).toBeCloseTo(beat + enter, 2);
+    const rest = frames('ebda-notice-rest');
+    const [, from] = /([\d.]+)%, [\d.]+% \{ opacity: 1; transform: none; \}/.exec(rest)!;
+    expect((Number(from) / 100) * seconds('ebda-notice-rest')).toBeCloseTo(enter, 1);
+    expect(rest).toMatch(/100% \{ opacity: 0; transform: none; \}/);
     expect(css).not.toContain('infinite');
     // without script or with reduced motion only the last one shows; all share one cell, so nothing shifts
     expect(css).toContain('.ebda-notices > li:not(:last-child) { opacity: 0; }');
@@ -75,9 +71,23 @@ describe('tech language (HERO-OK-1)', () => {
     expect(css).toContain('.ebda-notice, .ebda-events li {');
     expect(css).toContain(`color: ${TECH.events.ink}; box-shadow`);
     expect(css).toContain(`margin: 0; color: ${TECH.events.muted}`);
-    const overBlack = '#F2F2F2'; // 250 x 0.97
+    const overBlack = TECH.events.bg; // solid, nothing shows through
     expect(ratio(TECH.events.ink, overBlack)).toBeGreaterThanOrEqual(7);
     expect(ratio(TECH.events.muted, overBlack)).toBeGreaterThanOrEqual(4.5);
+  });
+  it('a notification never fades or scales while another is readable: movement only, solid, clipped at the top (no see-through)', () => {
+    const block = (name: string) => new RegExp(`@keyframes ${name} \\{((?:[^{}]|\\{[^{}]*\\})*)\\}`).exec(css)![1]!;
+    for (const name of ['ebda-notice-in', 'ebda-notice-rest']) {
+      expect(block(name)).not.toMatch(/scale\(/);
+      // no opacity value between 0 and 1 in any frame
+      for (const m of block(name).matchAll(/opacity:\s*([\d.]+)/g)) expect(['0', '1']).toContain(m[1]);
+    }
+    // the incoming one is never made see-through: no opacity at all in its keyframes
+    expect(block('ebda-notice-in')).not.toContain('opacity');
+    expect(css).not.toContain('ebda-notice-hush');
+    expect(css).toMatch(/\.ebda-notices \{[^}]*clip-path: inset\(0 /);
+    expect(TECH.events.bg).toMatch(/^#[0-9A-Fa-f]{6}$/);
+    expect(css).not.toMatch(/\.ebda-notice, \.ebda-events li \{[^}]*rgb\(250 250 250 \//);
   });
   it('notifications around the hero: three, 232px, 18px from the product, tops 16 / 44 / 70', () => {
     expect(css).toContain(`inline-size: ${TECH.events.widthPx}px; --ebda-gap: ${TECH.events.gapPx}px`);
