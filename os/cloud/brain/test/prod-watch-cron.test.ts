@@ -110,18 +110,23 @@ describe('prod-watch on the brain cron', () => {
   it('a skipped hourly probe is unknown, not healthy: its open alert stays open until a run that really looked', async () => {
     const brain = brainStub(env);
     const tg: string[] = [];
-    const shopDown = new Set(['storedemo-souq.myebda']);
+    const healthy = fakeFetch(new Set(), tg);
+    // only the Arabic shop page is down, so exactly one probe alerts
+    const arDown = ((input: RequestInfo | URL, init?: RequestInit) => {
+      const u = String(input instanceof Request ? input.url : input);
+      return u.startsWith('https://storedemo-souq.myebda.com/ar') ? Promise.resolve(new Response('down', { status: 503 })) : healthy(input, init);
+    }) as typeof fetch;
     let t = Date.now() + 1460 * 86_400_000;
-    await runProdWatch(on, brain, t, fakeFetch(shopDown, tg)); // streak 1
+    await runProdWatch(on, brain, t, arDown); // streak 1
     t += 60 * 60_000;
-    expect(await runProdWatch(on, brain, t, fakeFetch(shopDown, tg))).toMatchObject({ messages: 1 }); // streak 2: P1 + finding
+    expect(await runProdWatch(on, brain, t, arDown)).toMatchObject({ failing: 1, messages: 1 }); // streak 2: P1 + finding
     const open = async () => (await brain.state()).findings.recent.find((f) => f.title.startsWith('demo-store-ar down'))?.status;
     expect(await open()).not.toBe('resolved');
     t += PROD_WATCH_INTERVAL_MS;
-    await runProdWatch(on, brain, t, fakeFetch(new Set(), tg)); // shop probes skipped this run, even though the fake shop is healthy
+    await runProdWatch(on, brain, t, healthy); // shop probes skipped this run, even though the fake shop is healthy
     expect(await open()).not.toBe('resolved'); // fails when a skipped probe is treated as healthy
     t += 50 * 60_000;
-    await runProdWatch(on, brain, t, fakeFetch(new Set(), tg)); // hourly probe looks again: healthy
+    await runProdWatch(on, brain, t, healthy); // hourly probe looks again: healthy
     expect(await open()).toBe('resolved');
   });
 });
