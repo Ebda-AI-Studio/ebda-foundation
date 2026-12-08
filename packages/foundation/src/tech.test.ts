@@ -51,7 +51,9 @@ describe('tech language (HERO-OK-1)', () => {
   });
   it('notifications: three, 206px, 18px from the product, tops 16 / 44 / 70, dark card', () => {
     expect(css).toContain(`inline-size: ${TECH.events.widthPx}px; --ebda-gap: ${TECH.events.gapPx}px`);
-    expect(css).toContain(`calc(50% - var(--ebda-pw) / 2 - var(--ebda-gap) - ${TECH.events.widthPx}px)`);
+    // never outside the visual: each side is clamped to its own edge
+    expect(css).toContain(`left: max(0px, calc(50% - var(--ebda-pw) / 2 - var(--ebda-gap) - ${TECH.events.widthPx}px))`);
+    expect(css).toContain(`left: min(calc(100% - ${TECH.events.widthPx}px), calc(50% + var(--ebda-pw) / 2 + var(--ebda-gap)))`);
     TECH.events.tops.forEach((t, i) => expect(css).toContain(`.ebda-events li:nth-child(${i + 1}) { top: ${t}%; }`));
     expect(css).not.toContain('.ebda-events li:nth-child(4)');
     expect(css).toContain(`background: ${TECH.events.bg}`);
