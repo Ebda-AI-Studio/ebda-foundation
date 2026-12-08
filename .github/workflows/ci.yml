@@ -32,6 +32,8 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run lint:workflows
+      - name: rules.yaml enforcer map (canon D01-001)
+        run: npm run lint:rules
       # REPO-WIDE-GUARDS-1: these read files outside os/, so they run on every PR; the `os` job below is affected-only
       - run: bash os/tests/repo-wide.sh
 

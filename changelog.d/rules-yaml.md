@@ -1,0 +1,1 @@
+- RULES-YAML-1 (rules.yaml, ops/rules-lint.mjs, test/rules-lint.test.ts, .github/workflows/ci.yml): rule -> enforcer -> test map for the 34 constitution rules (honest enforced / partial / stated-only) and a lint that fails on a missing enforcer or test path, an unnamed enforcer, a missing rule number (canon D01-001); runs in the test job as `npm run lint:rules`
