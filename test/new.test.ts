@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 // @ts-expect-error plain .mjs without types
-import { namesFor, reservedSlugs } from '../create/new.mjs';
+import { namesFor, reservedSlugs, resolveIdentity } from '../create/new.mjs';
 // @ts-expect-error plain .mjs without types
 import { OPS_FILES } from '../lib/foundation.mjs';
 
@@ -27,10 +27,30 @@ describe('new', () => {
     expect(() => execFileSync('node', [join(ROOT, 'bin/ebda-foundation.mjs'), 'new', 'ebda-sandbox', '--no-remote', '--no-install', '--out', out], { encoding: 'utf8', stdio: 'pipe' })).toThrow(/RESERVED_SLUGS/);
     expect(existsSync(out)).toBe(false);
   });
+  // The first commit's author is the person running `new`: from the arguments, else from git config. Never a name or address written into this public repo.
+  it('the author comes from the arguments first, then from git config, and is missing loudly', () => {
+    const cfg = (k: string) => ({ 'user.name': 'Config Name', 'user.email': 'config@example.test' })[k];
+    expect(resolveIdentity(['--author-name', 'Arg Name', '--author-email', 'arg@example.test'], cfg)).toEqual({ name: 'Arg Name', email: 'arg@example.test' });
+    expect(resolveIdentity([], cfg)).toEqual({ name: 'Config Name', email: 'config@example.test' });
+    expect(resolveIdentity(['--author-email', 'arg@example.test'], cfg)).toEqual({ name: 'Config Name', email: 'arg@example.test' });
+    expect(() => resolveIdentity([], () => undefined)).toThrow(/--author-name.*--author-email|git config user\./);
+    expect(() => resolveIdentity(['--author-name', 'Only Name'], () => undefined)).toThrow(/email/);
+  });
+  it('refuses to scaffold without an author, and leaves nothing behind', () => {
+    const out = join(mkdtempSync(join(tmpdir(), 'fnd-new-')), 'ebda-crm');
+    const empty = mkdtempSync(join(tmpdir(), 'fnd-home-'));
+    const env = { PATH: process.env.PATH, HOME: empty, GIT_CONFIG_GLOBAL: join(empty, 'none'), GIT_CONFIG_NOSYSTEM: '1' };
+    expect(() => execFileSync('node', [join(ROOT, 'bin/ebda-foundation.mjs'), 'new', 'ebda-crm', '--no-remote', '--no-install', '--out', out], { encoding: 'utf8', stdio: 'pipe', env, cwd: empty })).toThrow(/author/);
+    expect(existsSync(out)).toBe(false);
+  });
+  it('the scaffold script holds no e-mail address of its own', () => {
+    expect(readFileSync(join(ROOT, 'create/new.mjs'), 'utf8')).not.toMatch(/[A-Za-z0-9._+-]+@[A-Za-z0-9-]+\.[A-Za-z]{2,}/);
+  });
   it('scaffolds a repo with the vendored foundation and a passing lock (no remote, no install)', () => {
     const out = join(mkdtempSync(join(tmpdir(), 'fnd-new-')), 'ebda-crm');
-    const r = execFileSync('node', [join(ROOT, 'bin/ebda-foundation.mjs'), 'new', 'ebda-crm', '--no-remote', '--no-install', '--out', out], { encoding: 'utf8' });
+    const r = execFileSync('node', [join(ROOT, 'bin/ebda-foundation.mjs'), 'new', 'ebda-crm', '--no-remote', '--no-install', '--out', out, '--author-name', 'Test Author', '--author-email', 'author@example.test'], { encoding: 'utf8' });
     expect(r).toContain('Ebda CRM created');
+    expect(execFileSync('git', ['log', '--format=%an <%ae>'], { cwd: out, encoding: 'utf8' }).trim()).toBe('Test Author <author@example.test>');
     for (const f of ['package.json', 'wrangler.jsonc', 'CLAUDE.md', 'foundation.lock.json', 'foundation/phone.ts', 'test/foundation-parity.test.ts', 'src/index.ts', '.github/workflows/ci.yml']) expect(existsSync(join(out, f)), f).toBe(true);
     // CANON-IN-TEMPLATE-1: the product starts with the canon (pointer, the first rules by id) and with the gates that enforce it
     const rules = readFileSync(join(out, 'CLAUDE.md'), 'utf8');

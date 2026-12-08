@@ -20,6 +20,22 @@ const opt = (argv, name) => {
   return i >= 0 ? argv[i + 1] : undefined;
 };
 
+const gitConfig = (key) => {
+  try {
+    return execFileSync('git', ['config', '--get', key], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/** The author of the first commit: the person running `new`. --author-name / --author-email win, then git config; never a value written into this public repo. */
+export function resolveIdentity(argv, getConfig = gitConfig) {
+  const name = opt(argv, '--author-name') || getConfig('user.name');
+  const email = opt(argv, '--author-email') || getConfig('user.email');
+  if (!name || !email) throw new Error(`no commit author (missing ${[!name && 'name', !email && 'email'].filter(Boolean).join(' and ')}): pass --author-name and --author-email, or set git config user.name and user.email`);
+  return { name, email };
+}
+
 /** Pure: the names derived from `ebda-<x>`. */
 export function namesFor(name, displayEn, displayAr) {
   if (!/^ebda-[a-z][a-z0-9-]{1,30}$/.test(name)) throw new Error(`product name must look like ebda-crm (lowercase, ebda- prefix), got "${name}"`);
@@ -49,6 +65,7 @@ export async function createProduct(argv) {
   const vars = namesFor(name, opt(argv, '--display'), opt(argv, '--display-ar'));
   // <slug>.ebda.app is a store host too: an unreserved slug lets a merchant register it first and impersonate the product.
   if (!reservedSlugs().includes(vars.slug)) throw new Error(`"${vars.slug}" is not in RESERVED_SLUGS: add it (and the product to brand) in a foundation PR first, tag, then run new`);
+  const author = resolveIdentity(argv); // before anything is written: a missing author leaves no half-made repo
   const out = resolve(opt(argv, '--out') ?? join(homedir(), 'Desktop/projects/Ebda-AI-Studio/internal-projects', name));
   if (existsSync(out)) throw new Error(`${out} already exists`);
   copyTree(SKELETON, out, vars);
@@ -56,7 +73,7 @@ export async function createProduct(argv) {
   if (!argv.includes('--no-install')) sh(out, 'npm', ['install', '--no-audit', '--no-fund']);
   sh(out, 'git', ['init', '-q', '-b', 'main']);
   sh(out, 'git', ['add', '.']);
-  sh(out, 'git', ['-c', 'user.name=Ahmad Sharaf', '-c', 'user.email=ahmed0montaser@gmail.com', 'commit', '-qm', `chore: init ${name} from ebda-foundation ${lock.tag}`]);
+  sh(out, 'git', ['-c', `user.name=${author.name}`, '-c', `user.email=${author.email}`, 'commit', '-qm', `chore: init ${name} from ebda-foundation ${lock.tag}`]);
   if (!argv.includes('--no-remote')) {
     sh(out, 'gh', ['repo', 'create', `Ebda-AI-Studio/${name}`, '--private', '--source', '.', '--remote', 'origin', '--push']);
     sh(out, 'gh', ['variable', 'set', 'EBDA_RUNS_ON', '--repo', `Ebda-AI-Studio/${name}`, '--body', '["self-hosted","ebda-mac"]']);
