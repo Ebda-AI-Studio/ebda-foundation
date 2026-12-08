@@ -14,7 +14,7 @@ eligible(pr, hold_risky, strict, require_passed) -> bool
     `risky` needs `money-review-passed` (per label, any repo),
     and with require_passed (stall alert: "approved") every PR needs `ai-review-passed`.
 
-    states: prints "<pr> <sha> <state>" for EVERY PR (after --only): draft | hold | conflict | nochecks | pending | red | ready. `ready` = classify() ok
+    states: prints "<pr> <sha> <state>" for EVERY PR (after --only): draft | hold | conflict | unknown | unreadable | nochecks | pending | red (failed checks) | rejected | ready. `ready` = classify() ok
            (the drain's own verdict); drain.sh logs one line per PR so a loop that considered nothing is visible (2026-11-12).
     --only N,N,...  (modes drain, states) restrict to an explicit PR list.
 
@@ -39,10 +39,18 @@ CLI: python3 drain_eligible.py --mode drain|stall [--hold-risky]   (gh pr list -
     status-ok --context C --creators a,b --file F  (gh api repos/R/commits/<head sha>/statuses --paginate output) exit 0 ONLY when the newest status of that context on
            that exact head sha, created by an account in --creators, is `success` (Ruling MONEY-SHA-1; creators filtered first). Fail closed: an empty list, an error body (a dict with `message`), anything that is
            not a list of status objects, or a newest status that is not success, exits 1.
+    review --creators a,b --file F  (same input) prints the verdict of `controller/review` on that exact head for --reviewed-only:
+           ok | none | rejected | nosession | unreadable. Only `ok` may merge: the newest row by an allowed account is success AND names session=<id>.
+    join --dir D  (stdin: the light PR list, no checks) adds D/<pr>.json (gh pr view --json headRefOid,statusCheckRollup) to each mergeable PR; a missing
+           or broken file marks that PR `unreadable`, it is never dropped from the list
+    summary --name N [--full]  (stdin: the drain's report, "code<TAB>pr<TAB>text" lines, the last line of a PR wins) prints it in plain words
 """
 import json
+import os
+import re
 import sys
 
+REVIEW_CONTEXTS = ("controller/review", "controller/money-review")
 BAD = ("FAILURE", "CANCELLED", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED", "ERROR")
 
 
@@ -56,10 +64,23 @@ def _check(c):
     return st, co
 
 
+def _checks(pr):
+    """The LATEST run of every check name, the merge gate's own rule (evaluate() in merge-gate.sh). The rollup keeps superseded runs of the same name on
+    the same head, so a label check that failed and then passed made a PR red for the drain for good while the gate accepted it."""
+    best = {}
+    for i, c in enumerate(pr.get("statusCheckRollup") or []):
+        name = c.get("name") or c.get("context") or i   # no name: never grouped
+        t = next((c[k] for k in ("startedAt", "createdAt", "completedAt") if c.get(k) and not c[k].startswith("0001-")), None)
+        key = (t if t is not None else ("" if _check(c)[0] == "COMPLETED" else "~"), i)
+        if name not in best or key > best[name][0]:
+            best[name] = (key, c)
+    return [c for _, c in sorted(best.values(), key=lambda v: v[0][1])]
+
+
 def classify(pr, strict=True):
     if pr.get("isDraft") or "hold" in _labels(pr):
         return "no"
-    cs = pr.get("statusCheckRollup") or []
+    cs = _checks(pr)
     if strict:
         if pr.get("mergeable") != "MERGEABLE" or not cs:
             return "no"
@@ -110,19 +131,23 @@ def state(pr):
         return "draft"
     if "hold" in _labels(pr):
         return "hold"
-    if pr.get("mergeable") != "MERGEABLE":
+    if pr.get("mergeable") == "CONFLICTING":
         return "conflict"
-    cs = pr.get("statusCheckRollup") or []
+    if pr.get("mergeable") != "MERGEABLE":
+        return "unknown"   # GitHub has not worked it out yet (after every merge): not a conflict
+    if pr.get("unreadable"):
+        return "unreadable"
+    cs = _checks(pr)
     if not cs:
         return "nochecks"
-    pending = False
-    for c in cs:
-        st, co = _check(c)
-        if st == "COMPLETED" and co in BAD:
-            return "red"
-        if st != "COMPLETED":
-            pending = True
-    return "pending" if pending else "ready"
+    bad = [c.get("context") for c in cs if _check(c)[0] == "COMPLETED" and _check(c)[1] in BAD]
+    if bad:
+        return "rejected" if all(b in REVIEW_CONTEXTS for b in bad) else "red"
+    return "pending" if any(_check(c)[0] != "COMPLETED" for c in cs) else "ready"
+
+
+def failed_names(pr):
+    return ", ".join(sorted({str(c.get("name") or c.get("context") or "a check") for c in _checks(pr) if _check(c)[0] == "COMPLETED" and _check(c)[1] in BAD}))
 
 
 def classify_heal(pr):
@@ -130,7 +155,7 @@ def classify_heal(pr):
     if pr.get("isDraft") or "hold" in _labels(pr) or pr.get("mergeable") == "CONFLICTING":
         return False
     cancelled = False
-    for c in pr.get("statusCheckRollup") or []:
+    for c in _checks(pr):
         st, co = _check(c)
         if st != "COMPLETED":
             return False
@@ -196,6 +221,76 @@ def status_ok(context, data, creators):
         return False
     newest = max(rows, key=lambda r: r["created_at"])
     return newest.get("state") == "success"
+
+
+def review_verdict(data, creators):
+    """controller/review on one head sha, fail closed. Rows by other accounts neither approve nor reject; the newest allowed row decides, and when two
+    carry the same second a non-success one wins."""
+    allowed = {c for c in (creators or []) if c}
+    if not allowed or not isinstance(data, list) or any(not isinstance(r, dict) or not isinstance(r.get("context"), str) for r in data):
+        return "unreadable"
+    rows = [r for r in data if r["context"] == "controller/review" and isinstance(r.get("creator"), dict) and r["creator"].get("login") in allowed]
+    if not rows:
+        return "none"
+    if any(not isinstance(r.get("created_at"), str) for r in rows):
+        return "unreadable"
+    newest = max(rows, key=lambda r: (r["created_at"], r.get("state") != "success"))
+    if newest.get("state") != "success":
+        return "rejected" if newest.get("state") in ("failure", "error") else "none"
+    return "ok" if re.search(r"(^|\s)session=[^\s]", newest.get("description") or "") else "nosession"
+
+
+def join_checks(prs, d):
+    for p in prs:
+        if p.get("mergeable") != "MERGEABLE":
+            continue
+        try:
+            with open(os.path.join(d, "%s.json" % p["number"])) as f:
+                v = json.load(f)
+            if not v["headRefOid"] or not isinstance(v["statusCheckRollup"], list):
+                raise ValueError
+            p["headRefOid"], p["statusCheckRollup"] = v["headRefOid"], v["statusCheckRollup"]   # head and checks from ONE read
+        except (OSError, ValueError, KeyError, TypeError):
+            p["statusCheckRollup"], p["unreadable"] = [], True
+    return prs
+
+
+# report code -> (plain words, show the PR numbers). Order = order in the text.
+WORDS = (("ready", "ready to merge", True), ("queue", "in the merge queue", True), ("queue-unreviewed", "in the merge queue WITHOUT a valid review", True),
+         ("review", "waits for a review", True), ("rejected", "review said no", True), ("ai", "waits for the automatic AI review", True),
+         ("gate", "refused by the merge gate", True), ("dropped", "fell out of the merge queue", True),
+         ("red", "red (a check failed)", True), ("pending", "checks still running", True), ("nochecks", "no checks yet", True),
+         ("unreadable", "could not be read from GitHub", True), ("unknown", "GitHub is still working out conflicts", False),
+         ("conflict", "in conflict with main", False), ("draft", "draft", False), ("hold", "on hold", False))
+
+
+def summary(lines, name, full=False):
+    main, last = "", {}
+    for l in lines:
+        f = l.rstrip("\n").split("\t")
+        if f[0] == "main":
+            main = f[1]
+        elif len(f) >= 2 and f[1].isdigit():
+            last[int(f[1])] = (f[0], f[2] if len(f) > 2 else "")
+    by = {}
+    for n, (code, _) in last.items():
+        by.setdefault(code, []).append(n)
+    parts = []
+    for code, words, nums in WORDS:
+        ns = sorted(by.pop(code, []), reverse=True)
+        if ns:
+            parts.append("%d %s%s" % (len(ns), words, ": " + ", ".join("#%d" % n for n in ns) if nums else ""))
+    parts += ["%d %s" % (len(ns), code) for code, ns in by.items() if code != "merged"]
+    out = ["%s: %d open PRs. %s." % (name, sum(1 for c, _ in last.values() if c != "merged"), "; ".join(parts) or "Nothing is open")]
+    codes = [c for c, _ in last.values()]
+    if main not in ("green", "off", ""):
+        out.append({"red": "  main is RED: only a reviewed PR labelled fixes-main-red can merge.", "unknown": "  main's checks cannot be read: nothing merges until they can.",
+                    "checkout": "  the local checkout is not on main: nothing merges until it is."}.get(main, "  main's own checks are still running: merging goes on when they are green."))
+    if "ready" not in codes and "queue" not in codes:
+        out.append("  Nothing can merge now, for the reasons above.")
+    if full:
+        out += ["  #%d %s%s" % (n, last[n][0], ": " + last[n][1] if last[n][1] else "") for n in sorted(last, reverse=True) if last[n][0] not in ("conflict", "draft", "hold")]
+    return out
 
 
 def starved_runs(runs, min_minutes, now=None):
@@ -274,13 +369,28 @@ def main(argv):
             sys.exit(1)
         creators = [c.strip() for c in (arg("--creators") if "--creators" in argv else "").split(",")]
         sys.exit(0 if status_ok(arg("--context"), data, creators) else 1)
+    if mode == "review":
+        try:
+            with open(argv[argv.index("--file") + 1]) as f:
+                data = _load_many(f.read())
+        except (OSError, ValueError):
+            data = None
+        print(review_verdict(data, [c.strip() for c in argv[argv.index("--creators") + 1].split(",")]))
+        return
+    if mode == "summary":
+        print(*summary(sys.stdin, argv[argv.index("--name") + 1], "--full" in argv), sep="\n")
+        return
     prs = json.load(sys.stdin)
+    if mode == "join":
+        print(json.dumps(join_checks(prs, argv[argv.index("--dir") + 1])))
+        return
     if "--only" in argv:
         only = {x for x in argv[argv.index("--only") + 1].split(",") if x}
         prs = [p for p in prs if str(p.get("number")) in only]
     if mode == "states":
         for p in prs:
-            print(p["number"], p["headRefOid"], state(p))
+            st = state(p)
+            print(p["number"], p["headRefOid"], st, *(["(%s)" % failed_names(p)] if st == "red" else []))
     elif mode == "heal":
         for p in prs:
             if classify_heal(p):

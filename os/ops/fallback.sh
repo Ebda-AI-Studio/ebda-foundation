@@ -2,8 +2,9 @@
 # Ebda AI OS - fallback.sh: the Telegram switch for when Claude usage ends (Ruling OS-FALLBACK-1, Ahmad 2026-12-01).
 #
 #   fallback.sh on [--hands] [--force]   (--force: also take over a controller lease renewed in the last 20 min) hand the repos to the no-AI drain loops (and, with --hands, arm the API-key hands runner)
+#   fallback.sh on --dry-run   (same as: status --would-merge) change nothing: per repo, could the loop start, which PRs would merge, which wait and why
 #   fallback.sh off            stop what `on` started (stop files + the literal pids this script recorded) and disarm the hands
-#   fallback.sh status         loops, controller leases, last merge, hands mode
+#   fallback.sh status         loops, controller leases, last merge, hands mode, and in plain words how many PRs are ready, wait for a review, are red or in conflict
 #   fallback.sh poll [--once]  read Ahmad's Telegram texts from the brain inbox (brain-inbox.sh list), act on /fallback commands, reply, then ack
 #
 # Who may send: the brain (os/cloud/brain/src/tg-inbox.ts) stores a message only when BOTH its chat id and its sender id are Ahmad's; an inbox item carries
@@ -12,11 +13,14 @@
 #
 # on (per repo from os/config/fallback.repos.json): the repo's OWN gate must exist (else refused, never drain.sh's default gate); a live controller lease
 #   is read from the brain (GET /hands/leases), released as its holder, re-read, and only a confirmed-free repo is started (unreadable or still held =
-#   not started, said so). Then <name>.stop is removed, <name>.enabled touched, and drain.sh started with --gate <that gate> --hold-risky (no --freeze).
+#   not started, said so). Then <name>.stop is removed, <name>.enabled touched, and drain.sh started with --gate <that gate> --hold-risky --reviewed-only (no --freeze).
+#   REVIEWED ONLY (Ruling FALLBACK-REVIEWED-1): no session is there to look, so EVERY PR needs controller/review = success on its exact head (drain.sh). The
+#   marker drain/<name>.reviewed-only makes any drain of that repo obey it, whoever started it.
+#   KEPT ALIVE: the poll (launchd, every minute) starts a loop again that died (restart of the Mac, crash), at most 5 times an hour, never against a lease.
 #   The pid goes to $OS_STATE_DIR/fallback/<name>.pid. The global ~/.claude/handoff/drain.stop is never touched (status reports it).
 # off: <name>.stop written and <name>.enabled removed first (the loop exits at its next check), then, only if the recorded pid is alive AND its command
 #   line is drain.sh --name <name>, that ONE pid gets TERM. Never a pattern kill. A gate child still running is reported, not killed (it may be mid-merge).
-# No AI review and no stamping happens here: the drain merges only what the gate already accepts (green + required approvals).
+# No AI review and no stamping happens here: the drain merges only what was reviewed before and what the gate accepts (green + required approvals).
 # Seams for tests: FALLBACK_REPOS_FILE FALLBACK_DRAIN FALLBACK_LEASE_CMD FALLBACK_LEASES_CMD FALLBACK_INBOX_CMD FALLBACK_SEND_CMD FALLBACK_LAST_MERGE_CMD
 #   FALLBACK_KEYCHAIN_CHECK_CMD FALLBACK_ALIVE_WAIT FALLBACK_HALT_CMD FALLBACK_HANDS_TTL_MIN FALLBACK_NO_GRACE=1 FALLBACK_DRAIN_ONCE FALLBACK_NOW_MS.
 set -uo pipefail
@@ -171,11 +175,35 @@ arm_hands() {
   svc="${HANDS_API_KEYCHAIN_SERVICE:-$(svc_get HANDS_API_KEYCHAIN_SERVICE)}"; svc="${svc:-ebda-anthropic-api-key}"   # same service name as cloud/hands/providers/mac-local.sh (os_config_load sourced ~/.ebda-os.local.env)
   if [ -n "${FALLBACK_KEYCHAIN_CHECK_CMD:-}" ]; then $FALLBACK_KEYCHAIN_CHECK_CMD >/dev/null 2>&1; kc=$?; else security find-generic-password -s "$svc" >/dev/null 2>&1; kc=$?; fi
   if [ "$kc" != 0 ]; then echo "hands: NOT armed, no Keychain item $svc"; return; fi
+  local run chk; run="$(hands_dir)/providers/mac-local.sh"
+  if ! hands_knows "$run" --check; then echo "hands: NOT armed, hands runner not found (or too old) at $run"; return; fi
+  if ! chk="$(bash "$run" --check </dev/null 2>&1)"; then printf 'hands: NOT armed, the runner is not ready:\n%s\n' "$(grep MISSING <<<"$chk" | head -10 | cut -c1-200 || true)"; return; fi
   touch "$FB/hands.armed"
   local hr
   if hr="$(brain_hands_halt false)" && [ "${hr#still halted}" = "$hr" ]; then hr="brain halt: lifted for the Mac's claims for ${FALLBACK_HANDS_TTL_MIN:-360} min (it lapses by itself; /fallback off puts it back now)"
   else hr="brain halt: NOT lifted ($hr): the brain will hand out no jobs, so the hands cannot run. Send /fallback on --hands again once that is fixed"; fi
   echo "hands: armed (API key, NO dollar cap, waste guards on: approved PRs only, max 2 attempts per head, stop on no progress, one job at a time, HANDS_MAY_MERGE=false). $hr; the poll renews it every minute while fallback is on (expires $(release_until_text) if the Mac dies)."
+}
+# The hands runner (os/cloud/hands) is not installed under ~/.claude/scripts: it runs from the foundation checkout this copy was installed from.
+hands_dir() {
+  local src; [ -n "${FALLBACK_HANDS_DIR:-}" ] && { printf '%s' "$FALLBACK_HANDS_DIR"; return; }
+  src="$(head -1 "$HERE/.fallback-src" 2>/dev/null)"; src="${src:-$HERE/fallback.sh}"; printf '%s/cloud/hands' "${src%/ops/*}"
+}
+# An older runner does not know --check / --status and would start a real (paid) run: the file must name the option before it is called with it
+hands_knows() { grep -q -- "$2" "$1" 2>/dev/null; }
+pid_is_hands() { case "${1:-}" in ''|*[!0-9]*) return 1 ;; esac; case "$(ps -o command= -p "$1" 2>/dev/null)" in *hands/providers/mac-local.sh*) return 0 ;; esac; return 1; }
+# poll, while mode=on and the hands are armed: one claim run every 5 minutes at most, never two, never beside the opt-in launchd job. In its own session, like
+# the drain loops (a run can take 90 min and must outlive this poll).
+hands_run() {
+  [ "$(cat "$FB/mode" 2>/dev/null)" = on ] && [ -f "$FB/hands.armed" ] || return 0
+  local run last; run="$(hands_dir)/providers/mac-local.sh"
+  pid_is_hands "$(head -1 "$FB/hands.pid" 2>/dev/null)" && return 0
+  last="$(head -1 "$FB/hands.last" 2>/dev/null)"; [ $(( $(date +%s) - ${last:-0} )) -ge 300 ] || return 0
+  hands_knows "$run" --check || { echo "fallback: hands runner not found at $run"; return 0; }
+  launchctl list "$OS_LAUNCHD_PREFIX.hands-mac-local" >/dev/null 2>&1 && return 0
+  date +%s > "$FB/hands.last"
+  local det=(nohup); command -v perl >/dev/null 2>&1 && det=(perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' --)
+  "${det[@]}" bash "$run" </dev/null >>"$FB/hands.log" 2>&1 & printf '%s\n' "$!" > "$FB/hands.pid"
 }
 # the hands' spend ledger (one number per job, one file per UTC day, written by cloud/hands lib/usage-guard.mjs SpendLedgerGuard): reported, never a cap
 hands_spend_line() {
@@ -187,12 +215,92 @@ disarm_hands() {
   [ -f "$FB/hands.armed" ] || return 0
   rm -f "$FB/hands.armed"
   local hr; if hr="$(brain_hands_halt true)"; then hr="brain halt: restored"; else hr="brain halt: NOT restored ($hr): the release lapses by itself within ${FALLBACK_HANDS_TTL_MIN:-360} min"; fi
+  local hp; hp="$(head -1 "$FB/hands.pid" 2>/dev/null)"
+  if pid_is_hands "$hp"; then kill "$hp" 2>/dev/null; hr+="; the running job (pid $hp) was told to stop, it cleans up after itself"; fi
+  rm -f "$FB/hands.pid" "$FB/hands.last"
   echo "hands: disarmed; $hr"
 }
 
+# ---- what can merge, in plain words ----
+# pr_words <full 0|1>: one block per repo. The running loop's own report when it is fresh, else a read-only `drain.sh --report` (repos side by side).
+pr_words() {
+  local full="$1" d name repo dir gate req age pids="" p; d="$(mktemp -d)"
+  while IFS=$'\t' read -r name repo dir gate req; do
+    [ -n "$name" ] || continue
+    if [ ! -d "$dir" ] || [ ! -f "$gate" ]; then echo "$name: its checkout or its gate is missing: nothing can merge" > "$d/$name"; continue; fi
+    age=$(( $(date +%s) - $(stat -c %Y "$DSD/$name.report" 2>/dev/null || stat -f %m "$DSD/$name.report" 2>/dev/null || echo 0) ))
+    if [ "$full" = 0 ] && [ "$age" -lt 1800 ] && pid_is_drain "$(our_pid "$name")" "$name"; then
+      { python3 -I "$HERE/lib/drain_eligible.py" --mode summary --name "$name" < "$DSD/$name.report" 2>/dev/null && echo "  (checked $((age / 60)) min ago)"; } > "$d/$name"; continue
+    fi
+    ( [ -n "$req" ] && export DRAIN_REQUIRED_JSON="$req"
+      bash "$DRAIN" --repo "$repo" --dir "$dir" --gate "$gate" --name "$name" --hold-risky --reviewed-only "$([ "$full" = 1 ] && echo --report-full || echo --report)" </dev/null > "$d/$name" 2>/dev/null ) &
+    pids+=" $!"
+  done < <(repo_rows)
+  for p in $pids; do wait "$p"; done   # by pid: a bare wait would also wait for the drain loops
+  while IFS=$'\t' read -r name _; do [ -s "$d/$name" ] && cat "$d/$name" || echo "$name: not known what can merge (the check gave no answer)"; done < <(repo_rows)
+  rm -rf "$d"
+}
+cmd_would() {
+  echo "DRY RUN: nothing is started, merged or changed."
+  [ -f "$GLOBAL_STOP" ] && echo "global stop file present ($GLOBAL_STOP): 'on' would refuse without --force"
+  local name repo dir gate req l
+  while IFS=$'\t' read -r name repo dir gate req; do
+    [ -n "$name" ] || continue
+    l="$(lease_holder "$repo")"
+    case "$l" in free) echo "$name: the loop could start" ;; unknown) echo "$name: lease unreadable: 'on' would refuse without --force" ;; *) echo "$name: lease $l: 'on' takes it over only when it is older than ${FALLBACK_LEASE_FRESH_MIN:-20} min, or with --force" ;; esac
+  done < <(repo_rows)
+  pr_words 1
+}
+
 # ---- on ----
+# start_loop <name> <repo> <dir> <gate> <requiredJson>: starts one drain loop. Sets START_MSG; rc 0 only when the loop was seen alive.
+start_loop() {
+    local name="$1" repo="$2" dir="$3" gate="$4" req="$5"
+    rm -f "$DSD/$name.stop" "$DSD/$name.report"; touch "$DSD/$name.reviewed-only" && touch "$DSD/$name.enabled" || { START_MSG="$name: NOT RUNNING: cannot write $DSD"; return 1; }
+    local args=(--repo "$repo" --dir "$dir" --gate "$gate" --name "$name" --hold-risky --reviewed-only --max-wait-min 5)
+    [ -n "${FALLBACK_DRAIN_ONCE:-}" ] && args+=(--once)
+    # The loop must outlive this script. It is started from the launchd-run poll job, and launchd kills a job's leftover process group when the job exits
+    # (2026-12-01 rehearsal 3: all three loops died within a second of `/fallback on`). So the loop gets its OWN session (perl setsid; nohup alone keeps the
+    # group), the plist abandons the group too, and the start is only reported as started after the loop is seen alive (below).
+    local det=(nohup); command -v perl >/dev/null 2>&1 && det=(perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' --)
+    if [ -n "$req" ]; then DRAIN_REQUIRED_JSON="$req" "${det[@]}" bash "$DRAIN" "${args[@]}" </dev/null >>"$FB/$name.log" 2>&1 & else "${det[@]}" bash "$DRAIN" "${args[@]}" </dev/null >>"$FB/$name.log" 2>&1 & fi
+    local npid=$!; printf '%s\n' "$npid" > "$FB/$name.pid"
+    [ -z "${FALLBACK_NO_GRACE:-}" ] && sleep 1
+    local aw="${FALLBACK_ALIVE_WAIT:-3}"; [ -n "${FALLBACK_NO_GRACE:-}" ] && aw="${FALLBACK_ALIVE_WAIT:-0}"
+    # fork-to-exec window: right after the fork `ps` can still show THIS script's command line (Linux CI: every loop looked dead at wait 0), so the child
+    # gets up to 1 s to show up as the drain before it counts as gone
+    local tries=0; until pid_is_drain "$npid" "$name" || [ "$tries" -ge 10 ]; do sleep 0.1; tries=$((tries+1)); done
+    [ "$aw" -gt 0 ] 2>/dev/null && sleep "$aw"
+    if ! pid_is_drain "$npid" "$name"; then
+      rm -f "$FB/$name.pid" "$DSD/$name.enabled"
+      START_MSG="$name: NOT RUNNING: the drain loop (pid $npid) was gone ${aw}s after it started, so nothing will be merged for this repo. Last log lines: $(tail -3 "$FB/$name.log" 2>/dev/null | tr '\n' '|' | cut -c1-300)"; return 1
+    fi
+    START_MSG="$name: drain started (pid $npid, gate ${gate#"$dir"/}, hold-risky, reviewed PRs only, stop file $DSD/$name.stop)"
+}
+# poll, every minute while mode=on: a loop that `on` started and that is gone (restart of the Mac, crash) is started again. Never against a stop file, another
+# loop or a controller lease; an unreadable lease counts as free only when Ahmad had sent --force. At most 5 times an hour, then said once.
+revive_loops() {
+  [ "$(cat "$FB/mode" 2>/dev/null)" = on ] && [ ! -f "$GLOBAL_STOP" ] || return 0
+  local name repo dir gate req l now n; now="$(date +%s)"
+  while IFS=$'\t' read -r name repo dir gate req; do
+    [ -n "$name" ] && [ -f "$FB/$name.wanted" ] && [ ! -f "$DSD/$name.stop" ] && [ -f "$gate" ] || continue
+    pid_is_drain "$(our_pid "$name")" "$name" && continue
+    pid_is_drain "$(lock_pid "$name")" "$name" && continue
+    l="$(lease_holder "$repo")"
+    [ "$l" = free ] || { [ "$l" = unknown ] && [ "$(cat "$FB/$name.wanted")" = 1 ]; } || { echo "fallback: $name loop is gone, not started again (lease: $l)"; continue; }
+    n="$(awk -v t="$((now - 3600))" '$1>t' "$FB/$name.restarts" 2>/dev/null | grep -c .)"
+    if [ "$n" -ge 5 ]; then
+      [ -f "$FB/$name.restart-gaveup" ] || { : > "$FB/$name.restart-gaveup"; reply "fallback: the $name loop stopped 5 times in an hour. I try again later. Last log lines: $(tail -3 "$FB/$name.log" 2>/dev/null | tr '\n' '|' | cut -c1-300)"; }
+      continue
+    fi
+    echo "$now" >> "$FB/$name.restarts"; rm -f "$FB/$name.restart-gaveup"
+    start_loop "$name" "$repo" "$dir" "$gate" "$req"; echo "fallback: the $name loop was gone; $START_MSG"
+    [ "$n" = 0 ] && reply "fallback: the $name loop had stopped (restart of the Mac or a crash). $START_MSG"
+  done < <(repo_rows)
+}
 cmd_on() {
-  local hands=0 force=0 started=0 refused=0 out="" a
+  local hands=0 force=0 started=0 refused=0 out="" a START_MSG=""
+  for a in "$@"; do [ "$a" = --dry-run ] && { cmd_would; return; }; done
   for a in "$@"; do case "$a" in --hands) hands=1 ;; --force) force=1 ;; esac; done
   FREED="$(mktemp)"; : > "$FREED"
   [ -f "$REPOS_FILE" ] || { echo "fallback: repo list $REPOS_FILE missing (re-run os/install.sh, it installs fallback.repos.json)"; return 1; }
@@ -214,26 +322,8 @@ cmd_on() {
     local lp; lp="$(lock_pid "$name")"
     if [ -n "$lp" ] && pid_is_drain "$lp" "$name"; then out+="$name: another drain loop already holds it (pid $lp); left alone"$'\n'; refused=$((refused+1)); continue; fi
     local why; if ! why="$(free_repo "$repo" "$force")"; then out+="$name: $why"$'\n'; refused=$((refused+1)); continue; fi
-    rm -f "$DSD/$name.stop"; touch "$DSD/$name.enabled"
-    local args=(--repo "$repo" --dir "$dir" --gate "$gate" --name "$name" --hold-risky)
-    [ -n "${FALLBACK_DRAIN_ONCE:-}" ] && args+=(--once)
-    # The loop must outlive this script. It is started from the launchd-run poll job, and launchd kills a job's leftover process group when the job exits
-    # (2026-12-01 rehearsal 3: all three loops died within a second of `/fallback on`). So the loop gets its OWN session (perl setsid; nohup alone keeps the
-    # group), the plist abandons the group too, and the start is only reported as started after the loop is seen alive (below).
-    local det=(nohup); command -v perl >/dev/null 2>&1 && det=(perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' --)
-    if [ -n "$req" ]; then DRAIN_REQUIRED_JSON="$req" "${det[@]}" bash "$DRAIN" ${args[@]+"${args[@]}"} </dev/null >>"$FB/$name.log" 2>&1 & else "${det[@]}" bash "$DRAIN" ${args[@]+"${args[@]}"} </dev/null >>"$FB/$name.log" 2>&1 & fi
-    local npid=$!; printf '%s\n' "$npid" > "$FB/$name.pid"
-    [ -z "${FALLBACK_NO_GRACE:-}" ] && sleep 1
-    local aw="${FALLBACK_ALIVE_WAIT:-3}"; [ -n "${FALLBACK_NO_GRACE:-}" ] && aw="${FALLBACK_ALIVE_WAIT:-0}"
-    # fork-to-exec window: right after the fork `ps` can still show THIS script's command line (Linux CI: every loop looked dead at wait 0), so the child
-    # gets up to 1 s to show up as the drain before it counts as gone
-    local tries=0; until pid_is_drain "$npid" "$name" || [ "$tries" -ge 10 ]; do sleep 0.1; tries=$((tries+1)); done
-    [ "$aw" -gt 0 ] 2>/dev/null && sleep "$aw"
-    if ! pid_is_drain "$npid" "$name"; then
-      rm -f "$FB/$name.pid" "$DSD/$name.enabled"
-      out+="$name: NOT RUNNING: the drain loop (pid $npid) was gone ${aw}s after it started, so nothing will be merged for this repo. Last log lines: $(tail -3 "$FB/$name.log" 2>/dev/null | tr '\n' '|' | cut -c1-300)"$'\n'; refused=$((refused+1)); continue
-    fi
-    out+="$name: drain started (pid $npid, gate ${gate#"$dir"/}, hold-risky, stop file $DSD/$name.stop)"$'\n'; started=$((started+1))
+    if start_loop "$name" "$repo" "$dir" "$gate" "$req"; then printf '%s\n' "$force" > "$FB/$name.wanted"; rm -f "$FB/$name.restarts"; started=$((started+1)); else refused=$((refused+1)); fi
+    out+="$START_MSG"$'\n'
   done < <(repo_rows)
   [ -s "$FREED" ] && out+="$(cat "$FREED")"$'\n'
   rm -f "$FREED"
@@ -241,6 +331,7 @@ cmd_on() {
   { [ "$started" -gt 0 ] && printf 'on\n' || printf 'off\n'; } > "$FB/mode"
   [ "$hands" = 1 ] && out+="$(arm_hands)"$'\n'
   printf 'fallback on: %s started, %s refused\n%s' "$started" "$refused" "$out"
+  [ "$started" -gt 0 ] && { echo "Only PRs with a review of their latest version merge. Now:"; pr_words 0; }
   [ "$started" -gt 0 ]
 }
 
@@ -249,7 +340,7 @@ cmd_off() {
   local out=""
   while IFS=$'\t' read -r name repo dir gate req; do
     [ -n "$name" ] || continue
-    touch "$DSD/$name.stop"; rm -f "$DSD/$name.enabled"
+    touch "$DSD/$name.stop"; rm -f "$DSD/$name.enabled" "$DSD/$name.reviewed-only" "$FB/$name.wanted" "$FB/$name.restarts" "$FB/$name.restart-gaveup"
     local pid; pid="$(our_pid "$name")"
     if [ -z "$pid" ]; then out+="$name: stop file written; no loop of ours recorded"$'\n'; continue; fi
     if pid_is_drain "$pid" "$name"; then
@@ -275,6 +366,7 @@ cmd_off() {
 
 # ---- status ----
 cmd_status() {
+  [ "${1:-}" = --would-merge ] && { cmd_would; return; }
   local mode; mode="$(cat "$FB/mode" 2>/dev/null || echo off)"
   printf 'fallback: %s\n' "$mode"
   while IFS=$'\t' read -r name repo dir gate req; do
@@ -291,8 +383,11 @@ cmd_status() {
     printf '%s: %s%s; enabled=%s stop=%s; lease: %s; last merge: %s; gate %s\n' "$name" "$state" "$hb" "$([ -f "$DSD/$name.enabled" ] && echo yes || echo no)" "$([ -f "$DSD/$name.stop" ] && echo yes || echo no)" "$lease" "${lm:-unknown}" "${gate#"$dir"/}"
   done < <(repo_rows)
   [ -f "$GLOBAL_STOP" ] && echo "global stop file present ($GLOBAL_STOP): all drains idle"
+  pr_words 0
   if [ -f "$FB/hands.armed" ]; then echo "hands: armed (API key, no dollar cap, waste guards on); $(hands_spend_line); brain release expires $(release_until_text) (renewed every poll cycle)$([ -f "$FB/hands.keepalive-error" ] && printf '; LAST RENEWAL FAILED: %s' "$(head -1 "$FB/hands.keepalive-error")")"
   else echo "hands: not armed (Mac uses Ahmad's own login; brain HANDS_HALT stays as deployed)"; fi
+  local rb; rb="$(hands_dir)/run-batch.mjs"
+  if [ -f "$FB/hands.armed" ] && hands_knows "$rb" --status; then node "$rb" --status </dev/null 2>/dev/null | head -15; fi
 }
 
 # ---- poll ----
@@ -310,15 +405,19 @@ if m:
 }
 # The installer records where this copy came from (~/.claude/scripts/.fallback-src). When that file has since changed, this copy is stale: say so in the reply.
 stale_note() {
-  local src; src="$(head -1 "$HERE/.fallback-src" 2>/dev/null)"
-  [ -n "$src" ] && [ -f "$src" ] && ! cmp -s "$src" "${BASH_SOURCE[0]}" && printf '\nNOTE: this installed fallback.sh differs from %s (it is stale): re-run os/install.sh.' "$src"
-  return 0
+  local src f old=""; src="$(head -1 "$HERE/.fallback-src" 2>/dev/null)"
+  [ -n "$src" ] && [ -f "$src" ] || return 0
+  cmp -s "$src" "${BASH_SOURCE[0]}" || old=" fallback.sh"
+  for f in drain.sh lib/drain_eligible.py lib/reviewed-merge.sh; do [ ! -f "${src%/*}/$f" ] || cmp -s "${src%/*}/$f" "$HERE/$f" || old+=" $f"; done
+  [ -z "$old" ] || printf '\nNOTE: this installed%s differs from %s (it is stale): re-run os/install.sh.' "$old" "$src"
 }
 reply() { "$SEND_CMD" text "$1$(stale_note)" </dev/null >/dev/null 2>&1 || echo "fallback: reply failed (brain-send)" >&2; }
 
 cmd_poll() {
   type single_instance >/dev/null 2>&1 && single_instance fallback-poll
+  revive_loops
   hands_keepalive   # before the inbox read: a brain-inbox outage must not stop the release renewal
+  hands_run
   local raw; raw="$($INBOX_CMD list 2>/dev/null)" || { echo "fallback: inbox unreadable"; return 2; }
   local now_ms="${FALLBACK_NOW_MS:-$(( $(date +%s) * 1000 ))}"
   # TSV: id<TAB>text<TAB>age_min<TAB>hasfile. Only items that LOOK like a /fallback command are touched; everything else stays unread for the controller.
@@ -355,7 +454,7 @@ verb="${1:-}"; shift || true
 case "$verb" in
   on) cmd_on "$@" ;;
   off) cmd_off ;;
-  status) cmd_status ;;
+  status) cmd_status "$@"; stale_note ;;
   poll) cmd_poll "$@" ;;
   *) sed -n 2,8p "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

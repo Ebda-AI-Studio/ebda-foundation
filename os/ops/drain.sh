@@ -53,19 +53,28 @@
 #              is merely `completed` (a FAILED review is completed too), is not review (Ruling MERGE-NO-REFRESH-1).
 # Never refreshes a branch: the drain does not call update-branch or rebase (Ruling MERGE-NO-REFRESH-1; the org ruleset never required up-to-date, and a
 # refresh restarts CI + review on every PR). Main's push CI is the integration check (the MAIN GATE above).
-# Every cycle logs `considering N PRs` and one `PR #n <sha> <state>` line per PR considered (state: ready | draft | hold | conflict | nochecks | pending | red).
+# Every cycle logs `considering N PRs` and one `PR #n <sha> <state>` line per PR considered (state: ready | draft | hold | conflict | unknown | unreadable | nochecks | pending | red | rejected).
+#   --reviewed-only  (Ruling FALLBACK-REVIEWED-1; what fallback.sh uses, implies --hold-risky; also on when $OS_STATE_DIR/drain/<name>.reviewed-only exists,
+#              whoever starts the loop) EVERY PR, whatever it touches, needs the commit status `controller/review` = success on its EXACT head, by an account in
+#              OS_MONEY_STATUS_CREATORS, with `session=<id>`. Missing, failed, unreadable = held and named. Read again in the merge step itself
+#              (lib/reviewed-merge.sh). The AI review of a risky-path PR may be the `AI review` commit status on the head: the Store's review runs on
+#              workflow_run, so its runs carry main's sha and no run is ever found by the PR head. Merge queue: a queued PR is left alone; one that fell
+#              out is queued again after 10 min, at most 3 times per head (DRAIN_QUEUE_CAP), then named. The checkout must be on main, and is fast-forwarded.
+#              Every gh call is cut off after DRAIN_GH_TIMEOUT s (120), so a dead connection cannot freeze the loop.
+#   --report | --report-full   read only: print which PRs would merge and why the others wait, then exit. Needs no enabled file, takes no lock, writes no state,
+#              re-runs, cancels, posts and merges nothing (a ready PR goes through the gate with --dry-run).
 # Exit: 0 normally / when off or stopped, 2 usage (incl. a malformed PR list), 4 explicit PR list with none open.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/lib/args.sh" 2>/dev/null || . "$HOME/.claude/scripts/lib/args.sh" || exit 2
 args_help "${BASH_SOURCE[0]}" "$@"
-REPO=""; DIR=""; GATE="$HOME/.claude/scripts/merge-gate.sh"; HOLD=0; NAME=""; INTERVAL=60; STALL_MIN=60; HELD_MIN=120; MAXWAIT=20; ONCE=0; MAIN_WF="CI"; REVIEW_WF="AI review"; PRLIST=(); EXPLICIT=0; FIRST_CYCLE=1; MAX_AHEAD=3; STARVE_MIN=20; STARVE_CAP=2; FREEZE=0; THAW_TOP=10; MAX_BUILDERS=""
+REPO=""; DIR=""; GATE="$HOME/.claude/scripts/merge-gate.sh"; HOLD=0; NAME=""; INTERVAL=60; STALL_MIN=60; HELD_MIN=120; MAXWAIT=20; ONCE=0; MAIN_WF="CI"; REVIEW_WF="AI review"; PRLIST=(); EXPLICIT=0; FIRST_CYCLE=1; MAX_AHEAD=3; STARVE_MIN=20; STARVE_CAP=2; FREEZE=0; THAW_TOP=10; MAX_BUILDERS=""; REVIEWED=0; REPORT=0; HAS_QUEUE=0; QUEUE=""; QUEUE_CAP="${DRAIN_QUEUE_CAP:-3}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --repo) REPO="${2:?}"; shift ;; --dir) DIR="${2:?}"; shift ;; --gate) GATE="${2:?}"; shift ;; --hold-risky) HOLD=1 ;;
     --name) NAME="${2:?}"; shift ;; --interval) INTERVAL="${2:?}"; shift ;; --stall-min) STALL_MIN="${2:?}"; shift ;;
     --held-min) HELD_MIN="${2:?}"; shift ;; --max-wait-min) MAXWAIT="${2:?}"; shift ;; --once) ONCE=1 ;;
-    --main-workflow) MAIN_WF="${2:?}"; shift ;; --review-workflow) REVIEW_WF="${2:?}"; shift ;; --max-ahead) MAX_AHEAD="${2:?}"; shift ;; --starve-min) STARVE_MIN="${2:?}"; shift ;; --freeze) FREEZE=1 ;; --thaw-top) THAW_TOP="${2:?}"; shift ;; --max-builders) MAX_BUILDERS="${2:?}"; shift ;;
+    --main-workflow) MAIN_WF="${2:?}"; shift ;; --review-workflow) REVIEW_WF="${2:?}"; shift ;; --max-ahead) MAX_AHEAD="${2:?}"; shift ;; --starve-min) STARVE_MIN="${2:?}"; shift ;; --freeze) FREEZE=1 ;; --reviewed-only) REVIEWED=1 ;; --report) REPORT=1 ;; --report-full) REPORT=2 ;; --thaw-top) THAW_TOP="${2:?}"; shift ;; --max-builders) MAX_BUILDERS="${2:?}"; shift ;;
     -*) args_unknown "${BASH_SOURCE[0]}" "$1" ;;
     *) EXPLICIT=1
        case "$1" in
@@ -96,11 +105,19 @@ case "$GATE" in /*) ;; *) GATE="$DIR/$GATE" ;; esac
 . "$HERE/lib/os-state.sh" 2>/dev/null || true
 export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
 
-SD="${OS_STATE_DIR:-$HOME/.whisky-os-state}/drain"; mkdir -p "$SD"
+SD="${OS_STATE_DIR:-$HOME/.whisky-os-state}/drain"; [ "$REPORT" != 0 ] || mkdir -p "$SD"
+[ -f "$SD/$NAME.reviewed-only" ] && REVIEWED=1
+[ "$REVIEWED" = 1 ] && HOLD=1
+# Go ignores SIGALRM, so a small parent kills gh when it hangs. Exported: the gate and its merge step are bash and use the same limit.
+if command -v perl >/dev/null 2>&1; then
+  gh() { perl -e 'my $t=shift; my $p=fork; if(!$p){exec @ARGV; exit 127} $SIG{ALRM}=sub{kill "KILL",$p; waitpid $p,0; exit 124}; alarm $t; waitpid $p,0; exit(($? & 127) ? 128+($? & 127) : $?>>8)' "${DRAIN_GH_TIMEOUT:-120}" gh "$@"; }
+  if [ "$REVIEWED" = 1 ] || [ "$REPORT" != 0 ]; then export -f gh; fi
+fi
 ENABLED="$SD/$NAME.enabled"; STOP="$SD/$NAME.stop"; GLOBAL_STOP="$HOME/.claude/handoff/drain.stop"
 HB="$SD/$NAME.heartbeat"; PROG="$SD/$NAME.progress"; POSTED="$SD/$NAME.last-post"
 log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 halted() { [ -f "$STOP" ] || [ -f "$GLOBAL_STOP" ]; }
+if [ "$REPORT" = 0 ]; then
 # Off by design until switched over (F-DRAIN-1): launchd fires this every 5 min, so say it once a day, not 288 times.
 if [ ! -f "$ENABLED" ]; then
   IDLE_MARK="$SD/$NAME.idle-logged"
@@ -111,23 +128,33 @@ if [ ! -f "$ENABLED" ]; then
 fi
 halted && { log "drain $NAME: stop file present; idle"; exit 0; }
 single_instance "drain-$NAME"
+fi
+TMPD="$(mktemp -d)"; NOTES="$TMPD/notes"; : > "$NOTES"
+trap 'rm -rf "$TMPD"; si_release "drain-$NAME"' EXIT   # replaces single_instance's own trap (si_release frees only a lock this shell owns)
+note() { printf '%s\t%s\t%s\n' "$1" "$2" "${3:-}" >> "$NOTES"; }   # <code> <pr> [why]: the report; the last line of a PR wins
 
 epoch() { date +%s; }
 read_int() { local v; v="$(cat "$1" 2>/dev/null || true)"; case "$v" in ''|*[!0-9]*) echo 0 ;; *) echo "$v" ;; esac; }
 
-# The open PRs into main as GitHub JSON; exit 3 when GitHub cannot be read (unknown is not "nothing")
-# GitHub's GraphQL 504s on a big rollup (ebda-store, --limit 60, 2026-12-01): retry with backoff, then smaller pages (60, 60, 30, 15; the newest PRs
-# come first, so a shortened list is logged, never silent). DRAIN_LIST_BACKOFF is the space-separated sleeps between attempts (tests: "0 0 0").
+# The open PRs into main as GitHub JSON; exit 3 when GitHub cannot be read (unknown is not "nothing").
+# Two steps: every PR WITHOUT its checks, then the checks of each mergeable PR on its own. Asking for all checks in one call made GitHub answer 504 on
+# ebda-store, and the old way out (30, then 15 PRs) silently left the older ones out (2026-12-02). A PR whose checks cannot be read stays in the list
+# as `unreadable`. DRAIN_LIST_BACKOFF is the space-separated sleeps between attempts (tests: "0 0 0").
+LIST_MAX=1000
 list_raw() {
-  local lim out n=0 sl; local -a sleeps; read -ra sleeps <<<"${DRAIN_LIST_BACKOFF:-3 8 15}"
-  for lim in 60 60 30 15; do
-    if out="$(gh pr list --repo "$REPO" --state open --base main --limit "$lim" --json number,mergeable,statusCheckRollup,isDraft,labels,headRefOid 2>/dev/null)"; then
-      [ "$lim" -lt 60 ] && log "PR list read with --limit $lim after $n failed attempt(s): the list may be shorter than the open PRs" >&2
-      printf '%s\n' "$out"; return 0
-    fi
-    sl="${sleeps[$n]:-15}"; n=$((n+1)); [ "$lim" = 15 ] || sleep "$sl"
+  local out="" got=0 sl n d="$TMPD/views"; rm -rf "$d"; mkdir -p "$d"
+  for sl in ${DRAIN_LIST_BACKOFF:-3 8 15} end; do
+    out="$(gh pr list --repo "$REPO" --state open --base main --limit "$LIST_MAX" --json number,mergeable,isDraft,labels,headRefOid 2>/dev/null)" && { got=1; break; }
+    [ "$sl" = end ] || sleep "$sl"
   done
-  return 3
+  [ "$got" = 1 ] || return 3
+  for n in $(printf '%s' "$out" | python3 -I -c 'import json,sys
+d=json.load(sys.stdin)
+if len(d) >= int(sys.argv[1]): print("drain: %d open PRs read, the limit: there may be more" % len(d), file=sys.stderr)
+print(*[p["number"] for p in d if p.get("mergeable") == "MERGEABLE" and not p.get("isDraft") and "hold" not in [l.get("name") for l in p.get("labels") or []]])' "$LIST_MAX"); do
+    gh pr view "$n" --repo "$REPO" --json headRefOid,statusCheckRollup > "$d/$n.json" 2>/dev/null || gh pr view "$n" --repo "$REPO" --json headRefOid,statusCheckRollup > "$d/$n.json" 2>/dev/null || rm -f "$d/$n.json"
+  done
+  printf '%s' "$out" | python3 -I "$HERE/lib/drain_eligible.py" --mode join --dir "$d" 2>/dev/null || return 3
 }
 # --only N,N,... restricts to an explicit PR list (empty = every open PR)
 ONLY_ARGS=(); [ "${#PRLIST[@]}" -gt 0 ] && ONLY_ARGS=(--only "$(IFS=,; echo "${PRLIST[*]}")")
@@ -282,7 +309,7 @@ EOV
   # MERGE-QUEUE-1: a queue merge fires a push run that repeats a lane the merge group already proved. If main's newest commit has the SAME TREE as a
   # merge_group run whose `Merge queue gate` succeeded, that run counts as main's green (only upgrades pending / unverified / full, never red).
   case "$MAIN_VERDICT" in pending|unverified|full) merge_group_green && { MAIN_VERDICT=green; MAIN_AHEAD=0; } ;; esac
-  if [ "$MAIN_VERDICT" = unverified ] && [ "${rid:-0}" -gt 0 ] && [ ! -f "$SD/$NAME.healed-main-$rid-a$att" ] && ! rerun_gaveup "$rid"; then
+  if [ "$REPORT" = 0 ] && [ "$MAIN_VERDICT" = unverified ] && [ "${rid:-0}" -gt 0 ] && [ ! -f "$SD/$NAME.healed-main-$rid-a$att" ] && ! rerun_gaveup "$rid"; then
     # G74: the newest main commit has no completed run: ask for one, and confirm it took (marked done only once it did)
     if rerun_verified "$rid"; then : > "$SD/$NAME.healed-main-$rid-a$att"; log "main run $rid on $MAIN_SHA ended cancelled: re-run confirmed"
     else rerun_failed_note "$rid" "main on $MAIN_SHA"; fi
@@ -297,6 +324,7 @@ heal_pass() { # $1 = how many PRs may be healed this cycle
   while read -r p sha; do
     [ -n "$p" ] || continue
     [ "$n" -lt "$room" ] || break
+    if [ "$REVIEWED" = 1 ]; then read_review "$sha"; [ "$REVIEW" = ok ] || continue; fi   # no CI time for a PR that could not merge anyway
     gh run list --repo "$REPO" --commit "$sha" --limit 60 --json databaseId,workflowName,status,conclusion,attempt 2>/dev/null \
       | python3 -I "$DE" --mode runs 2>/dev/null | while read -r id att; do
         [ -n "$id" ] || continue
@@ -308,7 +336,7 @@ heal_pass() { # $1 = how many PRs may be healed this cycle
       done
     n=$((n + 1))
   done <<EOH
-$(gh pr list --repo "$REPO" --state open --base main --limit 60 --json number,mergeable,statusCheckRollup,isDraft,labels,headRefOid 2>/dev/null | python3 -I "$DE" --mode heal 2>/dev/null | sort -n)
+$(printf '%s' "$RAW" | python3 -I "$DE" --mode heal 2>/dev/null | sort -n)
 EOH
 }
 
@@ -330,6 +358,85 @@ money_at_head() { # $1 = PR, $2 = head sha
   if ! gh api "repos/$REPO/commits/$2/statuses" --paginate > "$st" 2>/dev/null; then rm -f "$st"; return 1; fi
   python3 -I "$DE" --mode status-ok --context "$MONEY_CONTEXT" --creators "$MONEY_CREATORS" --file "$st" 2>/dev/null; rc=$?
   rm -f "$st"; return $rc
+}
+
+# ---- --reviewed-only ----
+STF="$TMPD/statuses"
+read_review() { # $1 = head sha. Sets REVIEW (ok|none|rejected|nosession|unreadable) and leaves the head's statuses in $STF
+  if gh api "repos/$REPO/commits/$1/statuses" --paginate > "$STF" 2>/dev/null; then REVIEW="$(python3 -I "$DE" --mode review --creators "$MONEY_CREATORS" --file "$STF" 2>/dev/null)"; else REVIEW=unreadable; fi
+  REVIEW="${REVIEW:-unreadable}"
+}
+# HAS_QUEUE + QUEUE (" <pr>:<head> ..."). No queue (null) is an answer; an unreadable one is not: rc 1
+read_queue() {
+  local out
+  out="$(gh api graphql -f query='query($o:String!,$n:String!){repository(owner:$o,name:$n){mergeQueue(branch:"main"){entries(first:100){nodes{pullRequest{number headRefOid}}}}}}' -f o="${REPO%%/*}" -f n="${REPO##*/}" 2>/dev/null)" || return 1
+  out="$(printf '%s' "$out" | python3 -I -c 'import json,sys
+q=json.load(sys.stdin)["data"]["repository"]["mergeQueue"]
+print(0 if q is None else 1, *["%d:%s" % (e["pullRequest"]["number"], e["pullRequest"]["headRefOid"]) for e in (q or {"entries":{"nodes":[]}})["entries"]["nodes"]])' 2>/dev/null)" || return 1
+  HAS_QUEUE="${out%% *}"; QUEUE=" ${out#"$HAS_QUEUE"} "
+}
+checkout_on_main() { [ "$(git -C "$DIR" rev-parse --abbrev-ref HEAD 2>/dev/null)" = main ]; }
+# The gate and the list of required checks come from the checkout, and nobody else pulls it while no session runs
+refresh_checkout() {
+  # shellcheck disable=SC2015
+  git -C "$DIR" -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 fetch -q origin main </dev/null 2>/dev/null && git -C "$DIR" -c core.hooksPath=/dev/null merge -q --ff-only refs/remotes/origin/main >/dev/null 2>&1 \
+    || log "checkout $DIR not refreshed: going on with the gate at $(git -C "$DIR" rev-parse --short HEAD 2>/dev/null)"
+}
+# stdin: list_ready rows. Prints the rows that may go to the gate; every other one is noted and logged (stderr, stdout is the list)
+reviewed_filter() {
+  local p sha risky passed fixes money airisky n last why
+  while read -r p sha risky passed fixes money airisky; do
+    [ -n "$p" ] || continue
+    case "$QUEUE" in *" $p:"*) continue ;; esac   # noted by queue_notes
+    read_review "$sha"; why=""
+    case "$REVIEW" in
+      ok) ;;
+      rejected) note rejected "$p" "the review of this version said no"; log "HOLD #$p ${sha:0:8} review said no" >&2; continue ;;
+      none) why="no review of this version (${sha:0:8})" ;; nosession) why="the review names no session=<id>" ;; *) why="the review could not be read" ;;
+    esac
+    [ -n "$why" ] || [ "$money" != 1 ] || python3 -I "$DE" --mode status-ok --context "$MONEY_CONTEXT" --creators "$MONEY_CREATORS" --file "$STF" 2>/dev/null || why="no money review of this version"
+    if [ -n "$why" ]; then note review "$p" "$why"; log "HOLD #$p ${sha:0:8} waits for a review: $why" >&2; continue; fi
+    if [ "$risky" = 1 ] && [ "$passed" != 1 ]; then why="label ai-review-passed is missing"
+    elif [ "$airisky" = 1 ] && ! python3 -I "$DE" --mode status-ok --context "AI review" --creators "github-actions[bot]" --file "$STF" 2>/dev/null && ! review_ok "$sha"; then why="no clean AI review of this version"; fi
+    if [ -n "$why" ]; then note ai "$p" "$why"; log "HOLD #$p ${sha:0:8} $why" >&2; continue; fi
+    read -r n last 2>/dev/null < "$SD/$NAME.queued.$p.$sha" || { n=0; last=0; }
+    if [ "${n:-0}" -ge "$QUEUE_CAP" ]; then note dropped "$p" "queued $n times and still not merged: needs a person"; log "HOLD #$p ${sha:0:8} queued $n times on this head: given up" >&2; continue; fi
+    if [ "${n:-0}" -gt 0 ] && [ $(($(epoch) - last)) -lt 600 ]; then note dropped "$p" "queued $n of $QUEUE_CAP times; tried again in a few minutes"; continue; fi
+    printf '%s\n' "$p $sha $risky $passed $fixes $money $airisky"
+  done
+}
+# A queued PR merges without the drain: name one whose review is missing or was taken back (it may have been queued before the switch)
+queue_notes() {
+  local e
+  for e in $QUEUE; do
+    read_review "${e#*:}"
+    if [ "$REVIEW" = ok ]; then note queue "${e%%:*}"; else note queue-unreviewed "${e%%:*}" "review: $REVIEW"; log "WARNING #${e%%:*} is in the merge queue without a valid review ($REVIEW): GitHub may merge it; take it out of the queue on GitHub to stop it"; fi
+  done
+}
+# Notes for every PR, then the filter. Sets READY. $1 = states, $2 = ready rows
+reviewed_pass() {
+  local p sha st why
+  : > "$NOTES"
+  while read -r p sha st why; do
+    [ -n "$p" ] || continue
+    note "$st" "$p" "$why"
+    if [ "$st" = ready ] && ! grep -q "^$p " <<<"$2"; then note review "$p" "label money-review-passed is missing"; fi
+  done <<<"$1"
+  queue_notes
+  READY="$(reviewed_filter <<<"$2")"
+}
+publish_report() { { cat "$NOTES"; printf 'main\t%s\n' "$MAIN_VERDICT"; } > "$SD/$NAME.report.tmp" && mv "$SD/$NAME.report.tmp" "$SD/$NAME.report"; }
+report() {
+  local raw states ready p sha rest out full=()
+  [ "$REPORT" = 2 ] && full=(--full)
+  if ! { raw="$(list_raw)" && states="$(printf '%s' "$raw" | list_states)" && ready="$(printf '%s' "$raw" | list_ready)" && read_queue; }; then echo "$NAME: GitHub could not be read, so it is not known what can merge"; return 3; fi
+  reviewed_pass "$states" "$ready"
+  while read -r p sha rest; do
+    [ -n "$p" ] || continue
+    out="$(cd "$DIR" && MERGE_GATE_MERGE_CMD=false MERGE_GATE_MAX_TICKS=1 "$GATE" "$p" "$sha" --repo "$REPO" --polls 1 --interval 0 --max-wait-min 0 --dry-run 2>&1 </dev/null)" || note gate "$p" "$(tail -1 <<<"$out" | cut -c1-300)"
+  done <<<"$READY"
+  main_gate >/dev/null 2>&1; checkout_on_main || MAIN_VERDICT=checkout
+  { cat "$NOTES"; printf 'main\t%s\n' "$MAIN_VERDICT"; } | python3 -I "$DE" --mode summary --name "$NAME" ${full[@]+"${full[@]}"}
 }
 
 # DRAIN-STARVE-1: requeue runs of fixes-main-red PR heads that sat queued too long. Runs every cycle, whatever main's state (main is red when this matters).
@@ -410,7 +517,11 @@ cycle() {
   local ready rc now merged=0 eligible=0 held=0 p sha risky passed fk fail_at oldest_held hf a
   now="$(epoch)"
   local raw states nstates line
-  raw="$(list_raw)"; rc=$?
+  if [ "$REVIEWED" = 1 ]; then
+    if ! checkout_on_main; then log "checkout $DIR is not on main: its merge gate is not main's, merging nothing"; : > "$NOTES"; MAIN_VERDICT=checkout; publish_report; return 3; fi
+    refresh_checkout
+  fi
+  raw="$(list_raw)"; rc=$?; RAW="$raw"
   if [ "$rc" -eq 0 ]; then ready="$(printf '%s' "$raw" | list_ready)"; rc=$?; fi
   if [ "$rc" -eq 0 ]; then states="$(printf '%s' "$raw" | list_states)"; rc=$?; fi
   if [ "$rc" -ne 0 ]; then log "cannot read PRs of $REPO; skipping this cycle (no progress claimed, no stall judged)"; return 3; fi
@@ -424,11 +535,17 @@ EOS
   fi
   FIRST_CYCLE=0
   oldest_held=0
+  if [ "$REVIEWED" = 1 ]; then
+    read_queue || { log "cannot read the merge queue of $REPO; skipping this cycle"; return 3; }
+    reviewed_pass "$states" "$ready"; ready="$READY"
+    held="$(cut -f1,2 "$NOTES" | grep -cE '^(review|rejected|ai|dropped)	')"
+  fi
   local gate_ok=1 fixes_only=0 heal_room ahead0 ahead_eff
   starve_pass
   main_gate || gate_ok=0
   if [ "$MAIN_VERDICT" = unknown ]; then UNK_STREAK=$(( $(read_int "$SD/$NAME.unknown-streak") + 1 )); else UNK_STREAK=0; fi
   echo "$UNK_STREAK" > "$SD/$NAME.unknown-streak"
+  [ "$REVIEWED" = 1 ] && publish_report
   freeze_pass
   thaw_pass
   if [ "$gate_ok" = 0 ]; then
@@ -442,6 +559,7 @@ EOS
     heal_room=$((MAX_AHEAD - MAIN_AHEAD)); [ "$heal_room" -gt "$MAX_BUILDERS" ] && heal_room="$MAX_BUILDERS"; [ "$heal_room" -gt 0 ] && heal_pass "$heal_room"
   fi
   ahead0="$MAIN_AHEAD"
+  [ "$REVIEWED" = 1 ] && ahead0=$((ahead0 + $(wc -w <<<"$QUEUE")))   # what is in the merge queue is already on its way
   while read -r p sha risky passed fixes moneyneeded airisky; do
     [ -n "$p" ] || continue
     ahead_eff=$((ahead0 + merged)); [ "$MAIN_AHEAD" -gt "$ahead_eff" ] && ahead_eff="$MAIN_AHEAD"
@@ -452,7 +570,7 @@ EOS
       continue
     fi
     # the label is not review: with --hold-risky a risky-path PR (the AI-review workflow's own label; a money-only `risky` PR rides money-review-passed) also needs a clean '$REVIEW_WF' CONCLUSION at this exact head (a failed review is `completed` too)
-    if [ "$HOLD" = 1 ] && [ "${airisky:-0}" = 1 ] && ! review_ok "$sha"; then
+    if [ "$HOLD" = 1 ] && [ "$REVIEWED" = 0 ] && [ "${airisky:-0}" = 1 ] && ! review_ok "$sha"; then
       held=$((held + 1)); log "PR #$p ${sha:0:8} HOLD risky, label present but no clean '$REVIEW_WF' conclusion at this head"
       hf="$SD/$NAME.held.$p"; [ -f "$hf" ] || epoch > "$hf"
       continue
@@ -473,16 +591,26 @@ EOS
       if [ "$MAIN_VERDICT" != off ] && [ "$MAIN_VERDICT" != red ] && [ "$ahead_eff" -ge "$MAX_AHEAD" ]; then log "batch full ($MAX_AHEAD ahead of the last green main): waiting for main CI"; break; fi
     fi
     fk="$SD/$NAME.failed.$p.$sha"; fail_at="$(read_int "$fk")"
-    if [ "$fail_at" -gt 0 ] && [ $((now - fail_at)) -lt 600 ]; then log "skip #$p ${sha:0:8}: gate failed $((now - fail_at))s ago"; continue; fi
+    if [ "$fail_at" -gt 0 ] && [ $((now - fail_at)) -lt 600 ]; then log "skip #$p ${sha:0:8}: gate failed $((now - fail_at))s ago"; note gate "$p" "$(cat "$fk.why" 2>/dev/null)"; [ "$REVIEWED" = 1 ] && publish_report; continue; fi
     gate_running "$p" && { log "skip #$p: a gate is already running"; continue; }
     si_acquire "drain-$NAME-pr$p" >/dev/null 2>&1 || { log "skip #$p: another drain holds it"; continue; }
     log "gate #$p ${sha:0:8}"
     # run from the TARGET checkout: the gate derives the required checks from <cwd toplevel>/.github/workflows (launchd's cwd is /)
-    if ( cd "$DIR" && "$GATE" "$p" "$sha" --repo "$REPO" --interval 30 --max-wait-min "$MAXWAIT" ); then
-      log "MERGED #$p"; merged=$((merged + 1)); epoch > "$PROG"; rm -f "$SD/$NAME.held.$p"
-    else
-      log "gate failed #$p ${sha:0:8}"; epoch > "$fk"
+    if [ "$REVIEWED" = 1 ]; then
+      export MERGE_GATE_MERGE_CMD
+      # shellcheck disable=SC2016,SC2089  # $repo $pr $sha are the gate's own variables, expanded when it evals this
+      MERGE_GATE_MERGE_CMD="bash $(printf %q "$HERE/lib/reviewed-merge.sh")"' "$repo" "$pr" "$sha" '"$(printf %q "$MONEY_CREATORS") $HAS_QUEUE $(printf %q "$DIR")"
     fi
+    if ( cd "$DIR" && "$GATE" "$p" "$sha" --repo "$REPO" --interval 30 --max-wait-min "$MAXWAIT" ) 2>&1 | tee "$TMPD/gate.out"; then
+      if [ "$HAS_QUEUE" = 1 ]; then
+        local qn=0; read -r qn _ 2>/dev/null < "$SD/$NAME.queued.$p.$sha" || qn=0
+        echo "$((qn + 1)) $(epoch)" > "$SD/$NAME.queued.$p.$sha"; log "QUEUED #$p ${sha:0:8} (time $((qn + 1)) of $QUEUE_CAP): GitHub merges it when the queue is green"; note queue "$p"
+      else log "MERGED #$p"; note merged "$p"; fi
+      merged=$((merged + 1)); epoch > "$PROG"; rm -f "$SD/$NAME.held.$p"
+    else
+      log "gate failed #$p ${sha:0:8}"; epoch > "$fk"; note gate "$p" "$(tail -1 "$TMPD/gate.out" | cut -c1-300)"; cut -c1-300 "$TMPD/gate.out" | tail -1 > "$fk.why"
+    fi
+    [ "$REVIEWED" = 1 ] && publish_report
     si_release "drain-$NAME-pr$p"
   done <<EOF2
 $ready
@@ -552,6 +680,7 @@ PY
   fi
 }
 
+if [ "$REPORT" != 0 ]; then report; exit $?; fi
 while :; do
   halted && { log "drain $NAME: stop file; exiting"; exit 0; }
   [ -f "$ENABLED" ] || { log "drain $NAME: switched off; exiting"; exit 0; }

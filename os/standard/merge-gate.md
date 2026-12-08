@@ -95,6 +95,7 @@ What the drain and its helper now enforce (`os/ops/drain.sh`, `os/ops/relabel-af
 |---|---|
 | No branch refresh | the drain never calls `update-branch` / rebase (a test pins it) |
 | Review = conclusion, at head | with `--hold-risky`, the label is not enough: `--review-workflow` (default `AI review`) needs >=1 `success` on the head sha and no failure / cancelled / timed_out / action_required / startup_failure run, none unfinished. `relabel-after-review.sh` re-applies the label only on the same test, fail closed (a FAILED review is `completed` too, so status alone is never enough). Residual: a fork PR whose `fork-gate` run failed before the maintainer labelled it keeps that failed run on the head and stays held by the drain; clear it with a manual review and merge |
+| Fallback mode: reviewed PRs only | `drain.sh --reviewed-only`: every PR needs `controller/review` = success with `session=<id>` by an allowed account on its exact head, read again in the merge step (Ruling FALLBACK-REVIEWED-1) |
 | A loop that did nothing is not running | every cycle logs `considering N PRs` and one `PR #n <sha> <state>` line per PR; a PR list passed as ONE quoted string (whitespace in an argument) exits 2, an empty list exits 2, an explicit list with none open exits 4. 2026-11-12: a refresher got its list as one quoted arg, logged one "skip" and exited 0, and was reported as running for 2 h |
 
 Operating rules that go with it:

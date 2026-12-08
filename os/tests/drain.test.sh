@@ -19,7 +19,17 @@ export DRAIN_LIST_BACKOFF="0 0 0" RERUN_WAIT=0 RERUN_VERIFY_SLEEP=0 STARVE_SLEEP
 cat > "$T/bin/gh" <<'STUB'
 #!/bin/bash
 [ -n "${GH_FAIL:-}" ] && exit 1
-case "$*" in "pr list"*"--limit 60"*) [ -n "${LIST60_FAIL:-}" ] && { echo "HTTP 504: 504 Gateway Timeout (https://api.github.com/graphql)" >&2; exit 1; } ;; esac
+[ -n "${GH_HANG:-}" ] && exec sleep 30
+[ -f "$T/net-down" ] && exit 1
+case "$*" in "pr list"*statusCheckRollup*) [ -n "${BIG_LIST_504:-}" ] && { echo "HTTP 504: 504 Gateway Timeout (https://api.github.com/graphql)" >&2; exit 1; } ;; esac
+case "$1 $2" in
+  "pr list") n="$(cat "$T/list-fails" 2>/dev/null || echo 0)"; [ "$n" -gt 0 ] && { echo $((n - 1)) > "$T/list-fails"; exit 1; } ;;
+  "pr view") [ "${VIEW_FAIL:-}" = "$3" ] && exit 1
+    exec python3 -I -c 'import json,sys
+print(json.dumps(next({k: p[k] for k in ("headRefOid", "statusCheckRollup")} for p in json.load(open(sys.argv[1])) if p["number"] == int(sys.argv[2]))))' "$PRS_FILE" "$3" ;;
+  "pr merge") echo "$*" >> "$T/merge.log"; exit 0 ;;
+  "api graphql") [ -n "${QUEUE_FAIL:-}" ] && exit 1; cat "$T/queue.json" 2>/dev/null || echo '{"data":{"repository":{"mergeQueue":null}}}'; exit 0 ;;
+esac
 case "$1 $2" in
   "pr list") case "$*" in *headRefName,headRefOid*) cat "$T/open-pairs.txt" 2>/dev/null ;; *--label*headRefName*) cat "$T/fixes-branches.txt" 2>/dev/null ;; *--label*) cat "$T/fixes-list.txt" 2>/dev/null ;; *number,headRefName*) cat "$T/pr-order.txt" 2>/dev/null ;; *) cat "$PRS_FILE" ;; esac ;;
   "run cancel") case " ${GHOST_IDS:-} " in *" $3 "*) echo "HTTP 409: Cannot cancel a workflow run that is completed" >&2; exit 1 ;; esac; case " ${FLAKY_IDS:-} " in *" $3 "*) echo "HTTP 502: Bad Gateway" >&2; exit 1 ;; esac; echo "$*" >> "$RERUN_LOG"; echo "completed $(cut -d' ' -f2 "$T/rs-$3" 2>/dev/null || echo 1)" > "$T/rs-$3" ;;
@@ -61,6 +71,9 @@ cat > "$T/gate.sh" <<'STUB'
 echo "$*" >> "$GATE_LOG"
 # GATE_FLIP_MAIN=<main-runs file content>: the gate leaves main in that state (main turns red / pending while a gate runs)
 [ -n "${GATE_FLIP_MAIN:-}" ] && printf '%s' "$GATE_FLIP_MAIN" > "$MAIN_RUNS"
+# GATE_EVAL=1: run the merge step the way the real gate does; GATE_FLIP_STATUS: the statuses change while the gate polls
+[ -n "${GATE_FLIP_STATUS:-}" ] && printf '%s' "$GATE_FLIP_STATUS" > "$T/status-$2.json"
+if [ -n "${GATE_EVAL:-}" ]; then pr="$1"; sha="$2"; repo="$4"; eval "$MERGE_GATE_MERGE_CMD"; exit $?; fi
 exit "${GATE_RC:-0}"
 STUB
 chmod +x "$T/bin/gh" "$T/bin/curl" "$T/gate.sh"
@@ -85,7 +98,7 @@ REPO_SLUG="drain-test-$$/r"
 run() { bash "$DRAIN" --repo "$REPO_SLUG" --dir "$T/checkout" --gate "$T/gate.sh" --name r --once "$@" 2>&1; }
 main_runs() { echo "$1" > "$MAIN_RUNS"; }   # newest first: id sha status conclusion attempt
 mr() { printf '{"databaseId":%s,"headSha":"%s","status":"%s","conclusion":"%s","attempt":%s}' "$1" "$2" "$3" "$4" "${5:-1}"; }
-reset() { rm -rf "$SD" "$GATE_LOG" "$POST_LOG" "$RERUN_LOG" "$T/locks" "$HOME/.claude/handoff/drain.stop" "$T"/status-*.json "$T"/runs-*.json "$T/fixes-list.txt" "$T/fixes-branches.txt" "$T/pr-order.txt" "$T/queued.json" "$T/open-pairs.txt" "$T"/rs-* "$T"/mg-runs.json "$T"/mgjob-*.txt "$T"/tree-*.txt "$T"/njobs-*.json; : > "$GATE_LOG"; mkdir -p "$SD"; GATE_RC=0; unset GH_FAIL LIST60_FAIL MAIN_FAIL GHOST_IDS FLAKY_IDS REFUSE_RERUN STATUS_FAIL MG_FAIL TIP_FAIL TREE_FAIL TIP NJOBS_FAIL; AHEAD=0; export AHEAD
+reset() { rm -rf "$T/merge.log" "$T/queue.json" "$T/list-fails" "$T/net-down" "$SD" "$GATE_LOG" "$POST_LOG" "$RERUN_LOG" "$T/locks" "$HOME/.claude/handoff/drain.stop" "$T"/status-*.json "$T"/runs-*.json "$T/fixes-list.txt" "$T/fixes-branches.txt" "$T/pr-order.txt" "$T/queued.json" "$T/open-pairs.txt" "$T"/rs-* "$T"/mg-runs.json "$T"/mgjob-*.txt "$T"/tree-*.txt "$T"/njobs-*.json; : > "$GATE_LOG"; mkdir -p "$SD"; GATE_RC=0; unset GH_FAIL LIST60_FAIL MAIN_FAIL GHOST_IDS FLAKY_IDS REFUSE_RERUN STATUS_FAIL MG_FAIL TIP_FAIL TREE_FAIL TIP NJOBS_FAIL; AHEAD=0; export AHEAD
   main_runs "[$(mr 900 m000000aa completed success)]"; }
 on() { touch "$SD/r.enabled"; }
 # money fixtures (Ruling MONEY-SHA-1): the controller's commit status on a head sha. money_ok SHA [state] [created_at]
@@ -451,8 +464,96 @@ reset; on; prs "$(pr 1 a1 green)"; run "1 2 3" >/dev/null 2>&1; rc=$?; [ "$rc" =
 reset; on; prs "$(pr 1 a1 green)"; run "" >/dev/null 2>&1; rc=$?; [ "$rc" = 2 ] && ok "an empty PR argument (zero PRs parsed): exit 2" || no "empty PR list exited $rc"
 reset; on; prs "$(pr 1 a1 green)"; run 99 >/dev/null 2>&1; rc=$?; [ "$rc" = 4 ] && ok "explicit list with none open: exit 4, not a quiet 0" || no "none-open list exited $rc"
 reset; on; run abc >/dev/null 2>&1; [ $? = 2 ] && ok "non-numeric PR argument exits 2" || no "non-numeric PR accepted"
-# a GitHub 504 on the --limit 60 PR list (ebda-store, 2026-12-01) is retried with smaller pages, said out loud, and the PRs are still gated
-reset; on; prs "$(pr 1 a1 green)"; out="$(LIST60_FAIL=1 run 2>&1)"
-{ grep -q 'PR list read with --limit 30 after 2 failed attempt' <<<"$out" && grep -q 'PR #1 a1 ready' <<<"$out" && [ "$(calls)" = 1 ]; } && ok "504 on --limit 60: retried with backoff then --limit 30, logged, the green PR is gated" || no "504 not survived ($out)"
+# the PR list is complete and survives errors (2026-12-02: cut to 30 of the Store's open PRs after two 504s)
 reset; on; prs "$(pr 1 a1 green)"; out="$(GH_FAIL=1 run 2>&1)"; grep -q 'cannot read PRs' <<<"$out" && ok "every list attempt failing still skips the cycle (not nothing, not a stall)" || no "total list failure ($out)"
+reset; on; many=(); for i in $(seq 1 70); do many+=("$(pr $i "c$i" red)"); done; many+=("$(pr 71 c71 green)"); prs "${many[@]}"
+out="$(BIG_LIST_504=1 run)"; { grep -q 'considering 71 PRs' <<<"$out" && grep -q '^71 c71 ' "$GATE_LOG"; } && ok "71 open PRs, and GitHub answers 504 to a list that asks for all checks: all 71 are considered, the oldest green one is gated" || no "list cut or lost ($(head -2 <<<"$out"))"
+reset; on; prs "$(pr 1 a1 green)" "$(pr 2 a2 green)"; echo 2 > "$T/list-fails"; out="$(run)"; [ "$(calls)" = 2 ] && ok "two failed list reads are retried, nothing is left out" || no "list retry ($out)"
+reset; on; prs "$(pr 1 a1 green)" "$(pr 2 a2 green)"; out="$(VIEW_FAIL=1 run)"; { grep -q 'PR #1 a1 unreadable' <<<"$out" && [ "$(calls)" = 1 ] && grep -q '^2 ' "$GATE_LOG"; } && ok "a PR whose checks cannot be read is named unreadable and held; the others go on" || no "unreadable PR ($out)"
+# superseded runs: the LATEST run of a check name decides, like the gate
+named() { python3 -I -c 'import json,sys
+p=json.loads(sys.argv[1]); p["statusCheckRollup"]=[{"name":"label check","status":"COMPLETED","conclusion":c,"startedAt":t} for c,t in (x.split("@") for x in sys.argv[2:])]; print(json.dumps(p))' "$@"; }
+reset; on; prs "$(named "$(pr 1 a1 green)" FAILURE@2026-12-08T17:40:10Z SUCCESS@2026-12-08T18:06:50Z)"; run >/dev/null; [ "$(calls)" = 1 ] && ok "a check that failed and then passed on the same head is green" || no "superseded failure counted as red"
+reset; on; prs "$(named "$(pr 1 a1 green)" FAILURE@2026-12-08T18:06:50Z SUCCESS@2026-12-08T17:40:10Z)"; run >/dev/null; [ "$(calls)" = 0 ] && ok "a check that passed and then failed is red (by time, not by list order)" || no "a later failure was ignored"
+
+# ---- --reviewed-only (Ruling FALLBACK-REVIEWED-1)
+git init -q -b main "$T/checkout"; git -C "$T/checkout" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m one
+rrun() { run --reviewed-only "$@"; }
+st() { printf '{"context":"%s","state":"%s","created_at":"%s","creator":{"login":"%s"},"description":"%s"}' "${1}" "${2}" "${3:-2026-12-08T10:00:00Z}" "${4:-voidengineer-911}" "${5-session=abc reviewed}"; }
+sts() { local f="$T/status-$1.json"; shift; printf '[%s]' "$(IFS=,; echo "$*")" > "$f"; }
+CR=controller/review
+reset; on; prs "$(pr 1 a1 green)" "$(pr 2 a2 green)"; sts a1 "$(st $CR success)"
+out="$(rrun)"; { [ "$(calls)" = 1 ] && grep -q '^1 a1 ' "$GATE_LOG" && grep -q 'HOLD #2 a2 waits for a review' <<<"$out"; } && ok "reviewed-only: only the PR with controller/review success on its head is gated, the other is named" || no "reviewed-only basic ($out)"
+run >/dev/null; grep -q '^2 a2 ' "$GATE_LOG" && ok "without the option a PR with no status goes to the gate as before" || no "normal way changed"
+held() { # <what> <status rows...>: the PR must not reach the gate
+  local w="$1"; shift; reset; on; prs "$(pr 1 a1 green "${LBL:-}")"; sts a1 "$@"; out="$(rrun)"
+  { [ "$(calls)" = 0 ] && grep -q 'HOLD #1' <<<"$out"; } && ok "reviewed-only holds: $w" || no "reviewed-only let through: $w ($out)"; }
+held "a failed review" "$(st $CR failure)"
+held "a pending review" "$(st $CR pending)"
+held "success, then failure on the same head" "$(st $CR success 2026-12-08T10:00:00Z)" "$(st $CR failure 2026-12-08T11:00:00Z)"
+held "success and failure in the same second" "$(st $CR success)" "$(st $CR failure)"
+held "a success by an account that is not allowed" "$(st $CR success 2026-12-08T10:00:00Z 'github-actions[bot]')"
+held "a review without session=" "$(st $CR success 2026-12-08T10:00:00Z voidengineer-911 'looks good')"
+held "an empty session=" "$(st $CR success 2026-12-08T10:00:00Z voidengineer-911 'session= ok')"
+held "a money review only" "$(st controller/money-review success)"
+LBL=fixes-main-red held "a fixes-main-red PR without a review" "$(st other success)"
+LBL=ai-review-passed held "the label ai-review-passed alone" "$(st other success)"
+reset; on; prs "$(pr 1 a2 green)"; sts a1 "$(st $CR success)"; rrun >/dev/null; [ "$(calls)" = 0 ] && ok "a review of an older head does not count" || no "old head review merged"
+reset; on; prs "$(pr 1 a1 green)"; sts a1 "$(st $CR success)"; STATUS_FAIL=1 rrun >/dev/null; [ "$(calls)" = 0 ] && ok "statuses unreadable: held" || no "unreadable merged"
+reset; on; prs "$(pr 1 a1 green)"; for body in 'not json' '{"message":"Server Error"}' ''; do echo "$body" > "$T/status-a1.json"; rrun >/dev/null; done; [ "$(calls)" = 0 ] && ok "a broken, error or empty statuses body: held" || no "broken body merged"
+reset; on; prs "$(pr 1 a1 green)"; sts a1 "$(st $CR success)"; OS_MONEY_STATUS_CREATORS="" rrun >/dev/null; [ "$(calls)" = 0 ] && ok "no allowed account configured: held" || no "empty allow-list merged"
+reset; on; touch "$SD/r.reviewed-only"; prs "$(pr 1 a1 green)"; run >/dev/null; [ "$(calls)" = 0 ] && ok "the marker file makes a drain started WITHOUT the option obey the rule" || no "marker ignored"
+reset; on; echo '{}' > "$T/x"; prs "$(pr 1 a1 green risky,money-review-passed)"; sts a1 "$(st $CR success)"; rrun >/dev/null; [ "$(calls)" = 0 ] && ok "a money PR still needs the money review as well" || no "money review dropped"
+sts a1 "$(st $CR success)" "$(st controller/money-review success)"; rrun >/dev/null; [ "$(calls)" = 1 ] && ok "a money PR with both reviews is gated" || no "money PR with both held"
+# the AI review of a risky-path PR: a commit status on the head counts (the Store's review runs carry main's sha)
+reset; on; runs; prs "$(pr 1 a1 green risky-path,ai-review-passed)"; sts a1 "$(st $CR success)"; rrun >/dev/null; [ "$(calls)" = 0 ] && ok "risky-path without an AI review at the head is held" || no "risky-path merged without AI review"
+sts a1 "$(st $CR success)" "$(st 'AI review' success 2026-12-08T10:00:00Z 'github-actions[bot]' clean)"; rrun >/dev/null; [ "$(calls)" = 1 ] && ok "the AI review commit status on the head counts when no run carries the head sha" || no "AI review status not accepted"
+
+# the merge step reads the review once more
+reset; on; prs "$(pr 1 a1 green)"; sts a1 "$(st $CR success)"; GATE_EVAL=1 rrun >/dev/null; grep -q -- '^pr merge 1 .*--squash --delete-branch --match-head-commit a1' "$T/merge.log" 2>/dev/null && ok "no merge queue: the last step is the pinned squash merge" || no "merge step ($(cat "$T/merge.log" 2>/dev/null))"
+reset; on; prs "$(pr 1 a1 green)"; sts a1 "$(st $CR success)"; out="$(GATE_EVAL=1 GATE_FLIP_STATUS="[$(st $CR failure 2026-12-08T12:00:00Z)]" rrun)"
+{ [ ! -f "$T/merge.log" ] && grep -q 'no valid review on a1 just before the merge (rejected)' <<<"$out"; } && ok "a 'no' posted while the gate polls stops the merge" || no "late rejection merged ($out)"
+
+# merge queue
+queue() { printf '{"data":{"repository":{"mergeQueue":{"entries":{"nodes":[%s]}}}}}' "$1" > "$T/queue.json"; }
+qe() { printf '{"pullRequest":{"number":%s,"headRefOid":"%s"}}' "$1" "$2"; }
+age_q() { echo "$1 1000" > "$SD/r.queued.1.a1"; }   # queued $1 times, long ago
+mkdir -p "$T/checkout/scripts/ci"; printf '#!/bin/bash\necho "enqueue $*" >> "%s/merge.log"\n' "$T" > "$T/checkout/scripts/ci/merge-queue-enqueue.sh"
+reset; on; prs "$(pr 1 a1 green)"; sts a1 "$(st $CR success)"; queue ""; out="$(GATE_EVAL=1 rrun)"
+{ grep -q '^enqueue .* 1 a1$' "$T/merge.log" && grep -q 'QUEUED #1 a1 (time 1 of 3)' <<<"$out" && ! grep -q MERGED <<<"$out"; } && ok "with a merge queue the repo's enqueue script is used and the log says queued, not merged" || no "enqueue ($out)"
+queue "$(qe 1 a1)"; : > "$GATE_LOG"; rrun >/dev/null; [ "$(calls)" = 0 ] && ok "a PR that is in the queue is left alone" || no "queued PR gated again"
+queue ""; out="$(rrun)"; [ "$(calls)" = 0 ] && ok "just fallen out of the queue: not queued again at once" || no "requeued at once"
+age_q 1; rrun >/dev/null; { [ "$(calls)" = 1 ] && [ "$(cut -d' ' -f1 "$SD/r.queued.1.a1")" = 2 ]; } && ok "fallen out 10 minutes ago: queued again, counted" || no "no retry"
+age_q 3; : > "$GATE_LOG"; out="$(rrun)"; { [ "$(calls)" = 0 ] && grep -q 'HOLD #1 a1 queued 3 times on this head: given up' <<<"$out"; } && ok "queued 3 times on one head: given up and named, no endless loop" || no "no cap ($out)"
+prs "$(pr 1 a2 green)"; sts a2 "$(st $CR success)"; rrun >/dev/null; [ "$(calls)" = 1 ] && ok "a new reviewed head starts a new count" || no "cap sticks to the PR"
+reset; on; prs "$(pr 1 a1 green)"; sts a1 "$(st $CR success)"; QUEUE_FAIL=1 rrun >/dev/null; [ "$(calls)" = 0 ] && ok "an unreadable queue is not an empty one: nothing is gated" || no "gated with an unreadable queue"
+reset; on; prs "$(pr 1 a1 green)"; queue "$(qe 1 a1)"; out="$(rrun)"; grep -q 'WARNING #1 is in the merge queue without a valid review (none)' <<<"$out" && ok "a PR queued earlier without a review is named" || no "unreviewed queue entry silent ($out)"
+reset; on; prs "$(pr 1 a1 green)"; sts a1 "$(st $CR success)"; queue "$(qe 7 b7),$(qe 8 b8),$(qe 9 b9)"; out="$(rrun)"; { [ "$(calls)" = 0 ] && grep -q 'batch full' <<<"$out"; } && ok "PRs already in the queue count toward the batch" || no "queue not counted"
+rm -f "$T/queue.json"
+
+# red main, network, checkout
+reset; on; main_runs "[$(mr 901 m1 completed failure)]"; prs "$(pr 1 a1 green)" "$(pr 2 a2 green fixes-main-red)" "$(pr 3 a3 green fixes-main-red)"; sts a1 "$(st $CR success)"; sts a2 "$(st $CR success)"
+rrun >/dev/null; { [ "$(calls)" = 1 ] && grep -q '^2 ' "$GATE_LOG"; } && ok "red main: only the REVIEWED fixes-main-red PR is gated" || no "red main ($(cat "$GATE_LOG"))"
+reset; on; prs "$(pr 1 a1 green)"; sts a1 "$(st $CR success)"; t0=$SECONDS; out="$(GH_HANG=1 DRAIN_GH_TIMEOUT=1 rrun)"; { [ $((SECONDS - t0)) -lt 25 ] && grep -q 'cannot read PRs' <<<"$out"; } && ok "a gh call that hangs is cut off and the cycle ends" || no "hang not cut ($((SECONDS - t0)) s)"
+reset; on; prs "$(pr 1 a1 green)"; sts a1 "$(st $CR success)"; touch "$T/net-down"
+bash "$DRAIN" --repo "$REPO_SLUG" --dir "$T/checkout" --gate "$T/gate.sh" --name r --interval 1 --reviewed-only > "$T/loop.log" 2>&1 & lp=$!
+for i in $(seq 1 30); do grep -q 'cannot read PRs' "$T/loop.log" && break; sleep 0.5; done; rm -f "$T/net-down"
+for i in $(seq 1 40); do [ -s "$GATE_LOG" ] && break; sleep 0.5; done
+{ grep -q 'cannot read PRs' "$T/loop.log" && [ "$(calls)" -ge 1 ]; } && ok "the SAME loop goes on after the network was gone" || no "loop did not survive ($(tail -3 "$T/loop.log"))"
+touch "$SD/r.stop"; wait "$lp"
+git init -q --bare -b main "$T/origin.git"; git -C "$T/checkout" remote add origin "$T/origin.git"; git -C "$T/checkout" push -q origin main 2>/dev/null
+git clone -q "$T/origin.git" "$T/other" 2>/dev/null; git -C "$T/other" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m two; git -C "$T/other" push -q origin main 2>/dev/null
+reset; on; prs "$(pr 1 a1 red)"; rrun >/dev/null; [ "$(git -C "$T/checkout" log -1 --format=%s)" = two ] && ok "the checkout (the gate's own code) is fast-forwarded to main" || no "checkout not refreshed"
+git -C "$T/checkout" checkout -q -b side; reset; on; prs "$(pr 1 a1 green)"; sts a1 "$(st $CR success)"; out="$(rrun)"; { [ "$(calls)" = 0 ] && grep -q 'is not on main' <<<"$out"; } && ok "a checkout that is not on main merges nothing (its gate is not main's)" || no "side branch gate used"
+git -C "$T/checkout" checkout -q main
+
+# report: read only, off or on, plain words
+reset; prs "$(pr 1 a1 green)" "$(pr 2 a2 green)" "$(pr 3 a3 red)" "$(pr 4 a4 green '' CONFLICTING)" "$(pr 5 a5 green '' MERGEABLE draft)" "$(pr 6 a6 green)" "$(pr 7 a7 green '' UNKNOWN)"
+sts a1 "$(st $CR success)"; sts a6 "$(st $CR failure)"; main_runs "[$(mr 900 m000000aa completed cancelled)]"; rm -rf "$SD"
+out="$(run --report)"
+{ grep -q '^r: 7 open PRs' <<<"$out" && grep -q '1 ready to merge: #1;' <<<"$out" && grep -q '1 waits for a review: #2;' <<<"$out" && grep -q '1 review said no: #6;' <<<"$out" && grep -q '1 red (a check failed): #3' <<<"$out" && grep -q '1 in conflict' <<<"$out" && grep -q '1 draft' <<<"$out"; } && ok "--report says in plain words what is ready and why the rest waits" || no "report words ($out)"
+{ [ "$(grep -vc -- '--dry-run' "$GATE_LOG")" = 0 ] && [ "$(calls)" = 1 ] && [ ! -s "$RERUN_LOG" ] && [ ! -s "$POST_LOG" ] && [ ! -d "$SD" ] && [ ! -f "$T/merge.log" ]; } && ok "--report works while the drain is off and changes nothing (gate only with --dry-run, no re-run, no post, no state)" || no "report had side effects ($(cat "$GATE_LOG" "$RERUN_LOG"; ls "$SD"))"
+out="$(GATE_RC=1 run --report-full)"; { grep -q '1 refused by the merge gate: #1' <<<"$out" && grep -q 'Nothing can merge now' <<<"$out" && grep -q '#2 review: no review of this version (a2)' <<<"$out"; } && ok "a gate refusal shows in the report; with nothing ready it says so" || no "report gate refusal ($out)"
+out="$(GH_FAIL=1 run --report)"; grep -q 'not known what can merge' <<<"$out" && ok "GitHub unreadable: the report says not known, never 0" || no "unreadable report ($out)"
+reset; on; prs "$(pr 1 a1 green)"; rrun >/dev/null; grep -q "^review	1	" "$SD/r.report" && ok "the loop leaves the same report for /fallback status" || no "no loop report"
 echo "drain: $p passed, $f failed"; [ "$f" = 0 ]
