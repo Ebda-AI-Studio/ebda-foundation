@@ -1,0 +1,65 @@
+{
+  "_comment": "Fixture for run-batch.mjs --dry-run: PR repairs as the API-key Mac works them (HANDS-REPAIR-1), waste guards on. dryRun.pr is what `gh pr view` answers. Jobs: an approved conflict (pushed), the same without an approval (refused), an approved one that touches money (Ahmad decides).",
+  "wasteGuard": true,
+  "config": {
+    "jobCapMin": 45,
+    "runCapMin": 90,
+    "approvalLogins": ["example-owner"],
+    "repos": {
+      "example-org/example-app": {
+        "defaultBranch": "main",
+        "install": ["npm", "ci", "--ignore-scripts"],
+        "test": ["npm", "test"],
+        "prTest": ["npx", "vitest", "run", "--changed", "origin/main"]
+      }
+    }
+  },
+  "batch": {
+    "runId": "run_dryrun0000000003",
+    "kind": "nightly",
+    "perJobCapMin": 45,
+    "usageThresholdPct": 80,
+    "createdAt": 1793952000000,
+    "jobs": [
+      {
+        "id": "job_repair0000000001",
+        "fingerprint": "f1",
+        "lane": "nightly",
+        "mergePolicy": "pr-and-question",
+        "finding": {
+          "source": "watcher", "kind": "pr-stuck", "key": "pr:example-org/example-app#11:conflicting", "title": "PR example-org/example-app#11 conflicts with its base", "repo": "example-org/example-app", "url": "https://github.com/example-org/example-app/pull/11",
+          "detail": {
+            "pr": 11, "head": "feat/readme", "state": "conflicting", "headSha": "0123456789abcdef0123456789abcdef01234567", "approved": true,
+            "dryRun": { "claude": "fix", "pr": { "number": 11, "headRefName": "feat/readme", "headRefOid": "0123456789abcdef0123456789abcdef01234567", "isCrossRepository": false, "isDraft": false, "mergeable": "CONFLICTING", "author": { "login": "example-owner", "is_bot": false }, "labels": [], "comments": [{ "author": { "login": "example-owner" }, "body": "APPROVE @0123456789abcdef0123456789abcdef01234567" }], "files": [{ "path": "README.md" }], "changedFiles": 1, "statusCheckRollup": [] } }
+          }
+        }
+      },
+      {
+        "id": "job_repair0000000002",
+        "fingerprint": "f2",
+        "lane": "nightly",
+        "mergePolicy": "pr-and-question",
+        "finding": {
+          "source": "watcher", "kind": "pr-stuck", "key": "pr:example-org/example-app#12:conflicting", "title": "PR example-org/example-app#12 conflicts with its base", "repo": "example-org/example-app", "url": "https://github.com/example-org/example-app/pull/12",
+          "detail": {
+            "pr": 12, "head": "feat/other", "state": "conflicting", "headSha": "0123456789abcdef0123456789abcdef01234567", "approved": true,
+            "dryRun": { "claude": "fix", "pr": { "number": 12, "headRefName": "feat/other", "headRefOid": "0123456789abcdef0123456789abcdef01234567", "isCrossRepository": false, "isDraft": false, "mergeable": "CONFLICTING", "author": { "login": "example-owner", "is_bot": false }, "labels": [], "comments": [], "files": [{ "path": "README.md" }], "changedFiles": 1, "statusCheckRollup": [] } }
+          }
+        }
+      },
+      {
+        "id": "job_repair0000000003",
+        "fingerprint": "f3",
+        "lane": "nightly",
+        "mergePolicy": "pr-and-question",
+        "finding": {
+          "source": "watcher", "kind": "pr-stuck", "key": "pr:example-org/example-app#13:conflicting", "title": "PR example-org/example-app#13 conflicts with its base", "repo": "example-org/example-app", "url": "https://github.com/example-org/example-app/pull/13",
+          "detail": {
+            "pr": 13, "head": "feat/pay", "state": "conflicting", "headSha": "0123456789abcdef0123456789abcdef01234567", "approved": true,
+            "dryRun": { "claude": "fix", "pr": { "number": 13, "headRefName": "feat/pay", "headRefOid": "0123456789abcdef0123456789abcdef01234567", "isCrossRepository": false, "isDraft": false, "mergeable": "CONFLICTING", "author": { "login": "example-owner", "is_bot": false }, "labels": [], "comments": [{ "author": { "login": "example-owner" }, "body": "APPROVE @0123456789abcdef0123456789abcdef01234567" }], "files": [{ "path": "src/payments/charge.ts" }], "changedFiles": 1, "statusCheckRollup": [] } }
+          }
+        }
+      }
+    ]
+  }
+}

@@ -40,8 +40,11 @@ import { handleSchedule } from './tg-schedule';
 import { handleInstapayNotify, handleInstapayTap } from './instapay-bridge';
 import { ackInbox, handleSend, handleWebhookAdmin, listInbox, recordInbox } from './tg-inbox';
 import { validateUsage } from './usage';
+import { boundFetch } from './bound-fetch';
 import { watchAdvisories } from './watchers/advisories';
+import { due, type WatchCtx } from './watchers/common';
 import { checkAll, parseTargets } from './watchers/health';
+import { watchPrShepherd } from './watchers/pr-shepherd';
 import { runWatchers } from './watchers/run';
 import { runProdWatch } from './prod-watch';
 
@@ -284,7 +287,12 @@ async function handleHands(request: Request, env: Env, path: string): Promise<Re
   if (path === '/hands/claim') {
     if ((await handsScope(request, env, null, brain)) !== 'mac') return denied();
     const max = Number.isInteger(body?.max) ? body.max : 5;
-    return json(await brain.claim('mac-local', max)); // the provider name is the token's, never the body's
+    if (body?.auth !== 'api') return json(await brain.claim('mac-local', max)); // the provider name is the token's, never the body's
+    // HANDS-REPAIR-1: read the open PRs again first (at most every 10 min): the hourly reading may be older than the switch, and a stale list costs money
+    const now = Date.now();
+    const ctx = { env, sink: brain, now, fetchImpl: boundFetch } as unknown as WatchCtx;
+    if ((await brain.handsReleased(now)) && (await due(ctx, 'pr-shepherd:claim', 10 * 60_000))) await watchPrShepherd(ctx).catch((e: Error) => console.error('pr reading before a claim failed', e.message));
+    return json(await brain.claim('mac-local', max, now, 'api'));
   }
   return json({ error: 'not found' }, 404);
 }

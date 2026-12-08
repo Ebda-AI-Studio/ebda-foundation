@@ -23,6 +23,8 @@ export interface Sink {
   lastPassAt(source: string, kind: string): Promise<number | null>;
   /** F-05: the footprint reading for the digest (optional: test sinks omit it) */
   recordFootprint?(f: Record<string, unknown>): Promise<void> | void;
+  /** HANDS-REPAIR-1: is `/fallback on --hands` live right now? (a sink without it means no) */
+  handsReleased?(now?: number): Promise<boolean> | boolean;
 }
 
 export interface WatchCtx {

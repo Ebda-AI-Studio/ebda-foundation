@@ -11,7 +11,7 @@ printf '#!/bin/sh\necho "node $*" >> "%s/node.log"\n' "$TMP" > "$TMP/bin/node"; 
 echo '{"repos":{}}' > "$TMP/hands.json"
 run() {  # $1 = services env content
   printf '%s\n' "$1" > "$TMP/services.env"; : > "$TMP/node.log"
-  env -i HOME="$TMP/home" PATH="$TMP/bin:/usr/bin:/bin" OS_SERVICES_ENV="$TMP/services.env" HANDS_CONFIG_FILE="$TMP/hands.json" OS_STATE_DIR="$TMP/state" EBDA_OS_LOCAL_ENV="$TMP/none.env" HANDS_MAC_TOKEN_KEYCHAIN_SERVICE="${KCSVC:-ebda-test-absent-service}" bash "$SH" >"$TMP/out" 2>&1; echo $?
+  env -i HOME="$TMP/home" PATH="$TMP/bin:/usr/bin:/bin" OS_SERVICES_ENV="$TMP/services.env" HANDS_CONFIG_FILE="$TMP/hands.json" OS_STATE_DIR="$TMP/state" EBDA_OS_LOCAL_ENV="$TMP/none.env" HANDS_MAC_TOKEN_KEYCHAIN_SERVICE="${KCSVC:-ebda-test-absent-service}" bash "$SH" ${ARG:+"$ARG"} >"$TMP/out" 2>&1; echo $?
 }
 CLEAN=$'BRAIN_URL=https://b.test\nHANDS_MAC_TOKEN=m\nGH_TOKEN=g\nHANDS_GIT_NAME=n\nHANDS_GIT_EMAIL=e@x'
 ok "clean env: node starts the claim (exit 0)"            "$(run "$CLEAN")" "0"
@@ -29,4 +29,30 @@ ok "no HANDS_MAC_TOKEN in the services env: the Keychain item supplies it, node 
 ok "  ...the lookup named the brain-token service" "$(grep -c 'find-generic-password -s ebda-os-brain-HANDS_MAC_TOKEN' "$TMP/security.args")" "1"
 ok "  ...the token value is not in the runner's output" "$(grep -c fake-keychain-bearer "$TMP/out")" "0"
 rm -f "$TMP/bin/security"
+# OS_BRAIN_URL is accepted like in fallback.sh; an unknown argument never starts a run
+ok "OS_BRAIN_URL instead of BRAIN_URL: node starts" "$(run $'OS_BRAIN_URL=https://b.test\nHANDS_MAC_TOKEN=m\nGH_TOKEN=g\nHANDS_GIT_NAME=n\nHANDS_GIT_EMAIL=e@x')$(wc -l < "$TMP/node.log" | tr -d ' ')" "01"
+ok "an unknown argument: exit 64" "$(ARG=--chekc run "$CLEAN")" "64"
+ok "  ...node never started" "$(wc -l < "$TMP/node.log" | tr -d ' ')" "0"
+# --check: claims nothing, names what is missing, prints no value
+for p in git gh python3 claude; do printf '#!/bin/sh\nexit 0\n' > "$TMP/bin/$p"; chmod +x "$TMP/bin/$p"; done
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/security.args"\nexit 0\n' "$TMP" > "$TMP/bin/security"; chmod +x "$TMP/bin/security"; : > "$TMP/security.args"
+ok "--check with everything there: exit 0" "$(ARG=--check run "$(sed 's/=g$/=gh-sentinel/' <<<"$CLEAN")")" "0"
+ok "  ...nothing is MISSING" "$(grep -c MISSING "$TMP/out")" "0"
+ok "  ...node never started" "$(wc -l < "$TMP/node.log" | tr -d ' ')" "0"
+ok "  ...no value is printed" "$(grep -c gh-sentinel "$TMP/out")" "0"
+ok "  ...the Keychain is only asked whether the item exists (no -w)" "$(grep -c -- '-w' "$TMP/security.args")" "0"
+ok "--check without GH_TOKEN: exit 3" "$(ARG=--check run $'BRAIN_URL=https://b.test\nHANDS_GIT_NAME=n\nHANDS_GIT_EMAIL=e@x')" "3"
+ok "  ...and says which one" "$(grep -c '^MISSING GH_TOKEN' "$TMP/out")" "1"
+ok "--check with a Claude variable in the services env: exit 3" "$(ARG=--check run "$CLEAN"$'\nANTHROPIC_BASE_URL=x')" "3"
+printf '#!/bin/sh\nexit 44\n' > "$TMP/bin/security"
+ok "--check without the API key item: exit 3" "$(ARG=--check run "$CLEAN")" "3"
+ok "  ...and names the Keychain item" "$(grep -c '^MISSING Claude API key: Keychain item ebda-anthropic-api-key' "$TMP/out")" "1"
+# a stop reaches node at once (bash would otherwise wait for a foreground child, and pay for the whole run)
+printf '#!/bin/sh\ntrap "echo stopped >> %s/node.log; exit 143" TERM\necho up >> %s/node.log\ni=0; while [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done\necho finished >> %s/node.log\n' "$TMP" "$TMP" "$TMP" > "$TMP/bin/node"
+printf '%s\n' "$CLEAN" > "$TMP/services.env"; : > "$TMP/node.log"
+env -i HOME="$TMP/home" PATH="$TMP/bin:/usr/bin:/bin" OS_SERVICES_ENV="$TMP/services.env" HANDS_CONFIG_FILE="$TMP/hands.json" OS_STATE_DIR="$TMP/state" EBDA_OS_LOCAL_ENV="$TMP/none.env" bash "$SH" >"$TMP/out" 2>&1 & rpid=$!
+i=0; until grep -q up "$TMP/node.log" || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i+1)); done
+kill -TERM "$rpid"; wait "$rpid"; rc=$?
+ok "TERM: the runner exits 143" "$rc" "143"
+ok "  ...and node was stopped, it did not finish" "$(tr '\n' ' ' < "$TMP/node.log")" "up stopped "
 echo "---"; echo "hands-mac-local: $pass passed, $fail failed"; [ "$fail" = 0 ]
