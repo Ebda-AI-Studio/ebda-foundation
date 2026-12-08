@@ -97,8 +97,10 @@ preflight() {
     cd "$VAULT" || return 1
     local head_email
     head_email=$(git log -1 --pretty='%ae' 2>/dev/null)
-    if [ "$head_email" != "ahmed0montaser@gmail.com" ]; then
-      echo "WARN[preflight]: vault HEAD author=$head_email (expected ahmed0montaser@gmail.com)"
+    local expected_email
+    expected_email="${OS_AUTHOR_EMAIL:-$(git config --global user.email 2>/dev/null)}"
+    if [ -n "$expected_email" ] && [ "$head_email" != "$expected_email" ]; then
+      echo "WARN[preflight]: vault HEAD author=$head_email (expected the owner's git email)"
     fi
     # Clean orphan lint-staged stashes from past failures (safe — only matches lint-staged stashes)
     local orphans
