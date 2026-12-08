@@ -233,7 +233,7 @@ async function runJobCore(job, ctx, acc) {
     // landed in between look like something Claude removed, so the push would have undone them.
     let mergeSha = null;
     const prPrepare = async (dir) => {
-      if (!prMode || (prState !== 'conflicting' && !repoCfg.prTest)) return null;
+      if (!prMode || (prState !== 'conflicting' && !repoCfg.prTest && !live)) return null;
       let m = await git(dir, ['fetch', 'origin', `+refs/heads/${base}:refs/remotes/origin/${base}`], { auth: true });
       if (m.code !== 0) return `fetch of ${base} failed: ${oneLine(m.stderr)}`;
       if (prState !== 'conflicting') return null;
@@ -276,6 +276,14 @@ async function runJobCore(job, ctx, acc) {
     if (prMode) {
       const reach = await secretsReach(join(W, '.github', 'workflows'));
       if (reach) return { status: 'could_not_fix', note: reach };
+      if (live) {
+        // CI runs the branch MERGED with the base, so an old branch with older workflows does not get past the check either
+        const M = join(jobDir, 'main-workflows');
+        await mkdir(M, { recursive: true });
+        r = await git(W, [`--work-tree=${M}`, 'restore', `--source=refs/remotes/origin/${base}`, '--worktree', '--', '.github/workflows']);
+        const baseReach = r.code === 0 ? await secretsReach(join(M, '.github', 'workflows')) : `question: could not read the workflows of ${base}; nothing pushed`;
+        if (baseReach) return { status: 'could_not_fix', note: baseReach };
+      }
       if (prState === 'conflicting') {
         const stages = new Map(); // path -> which sides exist: '2' ours, '3' theirs
         for (const l of (await git(W, ['ls-files', '-u', '-z'])).stdout.split('\0').filter(Boolean)) {

@@ -102,7 +102,7 @@ async function repair(w, { state = 'conflicting', claude, gh = {}, repo = {}, ex
     calls.push({ cmd, args, env: opts.env });
     if (cmd === 'git') return realExec(cmd, args, opts);
     if (cmd === 'gh') return fake.exec(cmd, args);
-    if (cmd === 'python3') return { code: 0, stdout: exposure, stderr: '', timedOut: false };
+    if (cmd === 'python3') return { code: 0, stdout: typeof exposure === 'function' ? exposure(await readFile(join(args.at(-1), 'ci.yml'), 'utf8')) : exposure, stderr: '', timedOut: false };
     if (cmd === 'claude') {
       await claude?.(opts.cwd);
       opts.onLine?.(JSON.stringify({ type: 'result', is_error: false, result: 'Kept both sides.', usage: cost }));
@@ -181,6 +181,10 @@ describe('a repair end to end (real git, stub Claude)', () => {
   it('$0: a repo whose workflows let PR code reach a secret is refused before Claude, and says so', async () => {
     await free(await world(), { exposure: '["ci.yml:guards:X"]' }, /^question: a PR-triggered workflow lets PR code reach repo secrets \(ci\.yml:guards:X\)/);
     await free(await world(), { exposure: 'not json' }, /could not check the repo workflows/);
+  });
+  it('$0: a red PR on an old branch does not get past the secrets check with its older workflows', async () => {
+    const w = await world({ main: { '.github/workflows/ci.yml': 'on: pull_request # NEWER\n' } });
+    await free(w, { state: 'failed-checks', exposure: (yml) => (yml.includes('NEWER') ? '["ci.yml:guards:X"]' : '[]') }, /lets PR code reach repo secrets \(ci\.yml:guards:X\)/);
   });
   it('$0: a conflict in a protected file or a manifest, a file one side deleted, a PR that merges cleanly', async () => {
     await free(await world({ feat: { 'package.json': '{"a":1}\n' }, main: { 'package.json': '{"a":2}\n' } }), {}, /conflict is in package\.json, which the hands never change/);
