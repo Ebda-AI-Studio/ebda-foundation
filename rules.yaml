@@ -26,6 +26,7 @@
   status: enforced
   enforcer: os/ops/always-loaded-cap.sh
   test: os/ops/tests/always-loaded-cap.test.sh
+  note: runs from os-selftest.sh and the memory pipeline (--notify)
 - id: M02
   n: 4
   rule: Red main stops the line
@@ -50,10 +51,10 @@
 - id: M05
   n: 7
   rule: Open-PR cap 15 per repo at worktree creation, max 2 builders
-  status: enforced
+  status: partial
   enforcer: os/ops/new-task-worktree.sh, os/ops/drain.sh
   test: os/tests/open-pr-cap.test.sh, os/tests/drain.test.sh
-  note: the cap is checked at worktree creation; the drain heals at most OS_MAX_BUILDERS (2) PRs per cycle
+  note: the open-PR cap of 15 is checked at worktree creation; the "max 2 builders" half is only the drain healing at most OS_MAX_BUILDERS (2) PRs per cycle, nothing counts running builder sessions
 - id: D05-002
   n: 8
   rule: The reviewer is never the author's session; Ahmad is final on money/auth/destructive
@@ -85,6 +86,7 @@
   status: enforced
   enforcer: loop/register-recount.mjs
   test: test/register-recount.test.ts
+  note: loop/exit-check.sh criterion 5a fails when the typed summary differs from the count
 - id: M15
   n: 13
   rule: Scope rulings are guards - Store + Chat only, CRM/ERP paused
