@@ -93,6 +93,20 @@ ps = evaluateProbeAlerts([{ ...up }, { ...up, name: 'web' }], { streaks: ps.stre
 assert.equal(ps.streaks.api, 0, 'a success resets the streak');
 const allDown = evaluateProbeAlerts([down('a'), down('b'), down('c')], { streaks: { a: 1, b: 1, c: 1 } });
 assert.deepEqual(allDown.alerts.map((x) => x.key), ['probe:all'], 'every host down = ONE probe:all alert');
+// a run that skipped a probe (hourly cadence on the brain) knows nothing about it: no "every host", and probe:all is not resolved
+{
+  const part = evaluateProbeAlerts([down('a'), down('b')], { streaks: { a: 1, b: 1, shop: 0 } }, 2, 0, ['shop']);
+  assert.deepEqual(part.alerts.map((x) => x.key), ['probe:a', 'probe:b'], 'not every host was looked at: name the failing ones');
+  const sent = { first: 0, last: 0, n: 1 };
+  const openAll = { open: ['probe:all', 'probe:shop'], sent: { 'probe:all': sent, 'probe:shop': sent } };
+  const partOk = evaluateProbeAlerts([{ ...up, name: 'a' }, { ...up, name: 'b' }], {}, 2, 0, ['shop']);
+  const kept = decide(partOk.alerts, openAll, 1, { unknownKeys: partOk.unknownKeys });
+  assert.deepEqual([kept.messages, kept.state.open], [[], ['probe:all', 'probe:shop']], 'a skipped probe keeps probe:all and its own key open');
+  const fullOk = evaluateProbeAlerts([{ ...up, name: 'a' }, { ...up, name: 'b' }, { ...up, name: 'shop' }], {}, 2, 0);
+  assert.deepEqual(decide(fullOk.alerts, openAll, 1, { unknownKeys: fullOk.unknownKeys }).state.open, [], 'a full healthy run resolves both');
+  const folded = decide(allDown.alerts, { open: ['probe:a'], sent: { 'probe:a': sent } }, 1, { unknownKeys: allDown.unknownKeys });
+  assert.ok(!folded.messages.some((m) => m.startsWith('resolved')), 'a single alert that folds into probe:all is still failing: not resolved');
+}
 
 // --- FX staleness watchdog (wa /health fxAgeHours): > 48 h alerts, null is "no data yet" until 2026-11-14T00:00Z, then alerts too
 const FX_CUT = Date.UTC(2026, 10, 14, 0, 0, 0);

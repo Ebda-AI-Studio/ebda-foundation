@@ -176,8 +176,9 @@ is `sources.prodWatchSeenAt` in `GET /api/state`. Kinds: `prod-outage` (probe), 
 
 **prod-watch on the brain cron (AIOS-7).** With `PROD_WATCH_ON_BRAIN=1` (committed) the 5-min tick runs the prod-watch probes every
 10 min (`src/prod-watch.ts`, KV-gated): same `os/config/prod-watch.json` list and `ebda-logs-core.mjs` rules as the GitHub run,
-P1s sent with the same dedupe/6-a-day policy, findings as source `prod-watch` (heartbeat `sources.prodWatchCfSeenAt`). The GitHub
-run is the secondary: R2 log rules, digest, and probe alerts only while this Worker's `/health` does not answer. Dead-man: brain-cron
+P1s sent with the same dedupe/6-a-day policy, findings as source `prod-watch` (heartbeat `sources.prodWatchCfSeenAt`). A probe with
+`everyMinutes` (the demo shop pages: 60) runs at that cadence while healthy and in every run once it has failed. A run that skipped a
+probe resolves neither its alert nor `probe:all`, and names the failing hosts instead of saying "every host". The GitHub run is the secondary: R2 log rules, digest, and probe alerts only while this Worker's `/health` does not answer. Dead-man: brain-cron
 run stale 30 min = one `monitor-silent` P1; GitHub run silent 24 h = a `monitor-stale` digest note.
 
 **Platform alert feed (AIOS-8).** `POST /alerts {source, level p0|p1|p2|info, title, text, url?, repo?, at?}` (Bearer `INGEST_TOKEN`,

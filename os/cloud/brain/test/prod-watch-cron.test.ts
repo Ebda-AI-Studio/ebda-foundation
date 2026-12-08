@@ -107,26 +107,98 @@ describe('prod-watch on the brain cron', () => {
     expect(shopHits()).toBe(3);
   });
 
-  it('a skipped hourly probe is unknown, not healthy: its open alert stays open until a run that really looked', async () => {
-    const brain = brainStub(env);
-    const tg: string[] = [];
-    const healthy = fakeFetch(new Set(), tg);
-    // only the Arabic shop page is down, so exactly one probe alerts
-    const arDown = ((input: RequestInfo | URL, init?: RequestInit) => {
+  // the shop pages of the config, the old address included
+  const isShop = (u: string) => new URL(u).host.startsWith('storedemo-souq');
+  /** fakeFetch with a switch per probe group; `said` collects the Telegram bodies, `shopLooks` counts the shop requests. */
+  const world = () => {
+    const w = { hostsDown: false, shopsDown: false, said: [] as string[], shopLooks: 0 };
+    const healthy = fakeFetch(new Set(), []);
+    const f = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const u = String(input instanceof Request ? input.url : input);
-      return u.startsWith('https://storedemo-souq.myebda.com/ar') ? Promise.resolve(new Response('down', { status: 503 })) : healthy(input, init);
+      if (new URL(u).host === 'api.telegram.org') { w.said.push(String(init?.body)); return healthy(input, init); }
+      if (isShop(u)) w.shopLooks++;
+      return (isShop(u) ? w.shopsDown : w.hostsDown) ? new Response('down', { status: 503 }) : healthy(input, init);
     }) as typeof fetch;
+    return { w, f };
+  };
+  const statusOf = async (title: string) => {
+    const found = (await brainStub(env).state()).findings.recent.find((f) => f.title.startsWith(title));
+    expect(found, `finding "${title}" exists`).toBeDefined();
+    return found!.status;
+  };
+  const clean = () => env.EVENTS.delete('pw:state'); // each case starts without the alerts and streaks of the one before
+
+  it('a skipped hourly probe is unknown: its open alert and the collected one stay open until a run that really looked', async () => {
+    const brain = brainStub(env);
+    const { w, f } = world();
+    await clean();
     let t = Date.now() + 1460 * 86_400_000;
-    await runProdWatch(on, brain, t, arDown); // streak 1
-    t += 60 * 60_000;
-    expect(await runProdWatch(on, brain, t, arDown)).toMatchObject({ failing: 1, messages: 1 }); // streak 2: P1 + finding
-    const open = async () => (await brain.state()).findings.recent.find((f) => f.title.startsWith('demo-store-ar down'))?.status;
-    expect(await open()).not.toBe('resolved');
+    await runProdWatch(on, brain, t, f); // healthy look: the shops are skipped for the next hour
+    // open alerts without a failing streak here: the GitHub run writes findings of the same source, and a KV read can be stale
+    const sent = { first: t, last: t, n: 1 };
+    await env.EVENTS.put('pw:state', JSON.stringify({ streaks: {}, open: ['probe:all', 'probe:demo-store-ar'], sent: { 'probe:all': sent, 'probe:demo-store-ar': sent } }));
+    await brain.ingestMany([
+      { source: 'prod-watch', kind: 'prod-outage', key: 'probe:all', title: 'collected alert of another run' },
+      { source: 'prod-watch', kind: 'prod-outage', key: 'probe:demo-store-ar', title: 'shop alert of another run' },
+    ], t);
+    w.shopLooks = 0;
     t += PROD_WATCH_INTERVAL_MS;
-    await runProdWatch(on, brain, t, healthy); // shop probes skipped this run, even though the fake shop is healthy
-    expect(await open()).not.toBe('resolved'); // fails when a skipped probe is treated as healthy
+    expect(await runProdWatch(on, brain, t, f)).toMatchObject({ failing: 0, messages: 0 }); // no "resolved"
+    expect(w.shopLooks).toBe(0);
+    expect(await statusOf('collected alert of another run')).not.toBe('resolved');
+    expect(await statusOf('shop alert of another run')).not.toBe('resolved');
     t += 50 * 60_000;
-    await runProdWatch(on, brain, t, healthy); // hourly probe looks again: healthy
-    expect(await open()).toBe('resolved');
+    expect(await runProdWatch(on, brain, t, f)).toMatchObject({ failing: 0, messages: 2 }); // looked at everything: both resolved
+    expect(await statusOf('collected alert of another run')).toBe('resolved');
+    expect(await statusOf('shop alert of another run')).toBe('resolved');
+  });
+
+  it('every fast host down while the shops were skipped: the failing hosts are named, never "every Ebda host"', async () => {
+    const brain = brainStub(env);
+    const { w, f } = world();
+    await clean();
+    let t = Date.now() + 1825 * 86_400_000;
+    await runProdWatch(on, brain, t, f);
+    w.hostsDown = true;
+    w.shopLooks = 0;
+    for (let i = 0; i < 2; i++) await runProdWatch(on, brain, (t += PROD_WATCH_INTERVAL_MS), f);
+    expect(w.shopLooks).toBe(0);
+    expect(w.said.filter((m) => m.includes('every Ebda host'))).toEqual([]);
+    expect(w.said.some((m) => m.includes('marketing down'))).toBe(true);
+  });
+
+  it('all down, then the hosts recover and the shops do not: the shops are looked at and named in that same run', async () => {
+    const brain = brainStub(env);
+    const { w, f } = world();
+    await clean();
+    // the old address is down too, so all configured probes fail
+    w.hostsDown = w.shopsDown = true;
+    let t = Date.now() + 2190 * 86_400_000;
+    await runProdWatch(on, brain, t, f);
+    await runProdWatch(on, brain, (t += PROD_WATCH_INTERVAL_MS), f);
+    expect(w.said).toHaveLength(1);
+    expect(w.said[0]).toContain('every Ebda host'); // all of them were looked at in this run
+    w.hostsDown = false;
+    expect(await runProdWatch(on, brain, (t += PROD_WATCH_INTERVAL_MS), f)).toMatchObject({ failing: 3 });
+    expect(w.said.some((m) => m.includes('demo-store-ar down'))).toBe(true);
+    expect(await statusOf('demo-store-ar down')).not.toBe('resolved');
+  });
+
+  it('a shop probe that failed is due in every run until it is healthy again, then hourly', async () => {
+    const brain = brainStub(env);
+    const { w, f } = world();
+    await clean();
+    const start = Date.now() + 2555 * 86_400_000;
+    let t = start;
+    await runProdWatch(on, brain, t, f); // healthy look
+    w.shopsDown = true; // right after it: the worst case
+    while (!w.said.length && t < start + 180 * 60_000) await runProdWatch(on, brain, (t += PROD_WATCH_INTERVAL_MS), f);
+    expect((t - start) / 60_000).toBe(70); // the hourly look at 60, the second look 10 min later (120 when it waits an hour)
+    w.shopsDown = false;
+    w.shopLooks = 0;
+    await runProdWatch(on, brain, (t += PROD_WATCH_INTERVAL_MS), f);
+    expect(w.shopLooks).toBe(3); // still due: the recovery is seen at once
+    await runProdWatch(on, brain, (t += PROD_WATCH_INTERVAL_MS), f);
+    expect(w.shopLooks).toBe(3); // healthy again: back to hourly
   });
 });

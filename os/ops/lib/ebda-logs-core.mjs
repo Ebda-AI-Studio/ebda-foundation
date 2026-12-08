@@ -269,8 +269,10 @@ export function judgeProbe(p, status, body, locationHeader) {
 /**
  * Probe results -> alerts. probes = [{name, url, ok, status, ms, error?, commit?}]. A probe alerts after `failBudget` consecutive fails
  * (streaks live in state.streaks). Every probe down at once = one 'probe:all' P1 instead of N messages.
+ * skipped = names of configured probes this run did NOT look at. Their keys and 'probe:all' are then unknown (never resolved), and
+ * "every host" is never claimed: the failing probes are named one by one. A key folded into 'probe:all' is still failing, so it is kept too.
  */
-export function evaluateProbeAlerts(probes, state, failBudget = 2, nowMs = Date.now()) {
+export function evaluateProbeAlerts(probes, state, failBudget = 2, nowMs = Date.now(), skipped = []) {
   const streaks = { ...(state.streaks || {}) };
   const failing = [];
   for (const p of probes) {
@@ -278,13 +280,14 @@ export function evaluateProbeAlerts(probes, state, failBudget = 2, nowMs = Date.
     if (!p.ok && streaks[p.name] >= failBudget) failing.push(p);
   }
   const alerts = [];
-  if (probes.length > 0 && failing.length === probes.length) {
+  const unknownKeys = skipped.length ? [...skipped.map((n) => `probe:${n}`), 'probe:all'] : [];
+  if (probes.length > 0 && skipped.length === 0 && failing.length === probes.length) {
+    unknownKeys.push(...failing.map((p) => `probe:${p.name}`));
     alerts.push({ key: 'probe:all', severity: 'P1', title: `every Ebda host is failing (${probes.length}/${probes.length}) from outside Cloudflare`, detail: failing.slice(0, 4).map((p) => `${p.name}: ${p.error || p.status}`).join('; ') });
   } else {
     for (const p of failing) alerts.push({ key: `probe:${p.name}`, severity: 'P1', title: `${p.name} down (${p.error || `HTTP ${p.status}`}, ${streaks[p.name]} checks in a row)`, detail: p.url });
   }
   // a failed probe says nothing about its FX age: that key is UNKNOWN (stays open, never "resolved"), like unknownPrefixes
-  const unknownKeys = [];
   for (const p of probes) {
     if (p.fx && !p.ok) { unknownKeys.push(`probe:${p.name}-fx`); continue; }
     const a = fxStaleAlert(p, nowMs);

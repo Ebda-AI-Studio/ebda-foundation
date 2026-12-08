@@ -6,7 +6,7 @@
 # Rows with another `repo` are listed as UNCHECKED (one line per path, never silently passed); `--remote` checks them with `gh api repos/Ebda-AI-Studio/<repo>/contents/<path>`.
 # status: enforced = a script/hook/test fails when the rule is broken, partial = the enforcer covers part of it (say which in `note`),
 #         stated-only = prose only (a preference, not a gate). Multiple paths: comma-separated.
-# Status is the audit of 2026-11-30 (AUDIT-MATRIX.md); rows 1, 3-10 and 12 were re-checked against main on 2026-12-08, the others still carry the 11-30 audit. Change a row in the SAME PR that lands or removes its enforcer; a row only moves up with a test.
+# Status is the audit of 2026-11-30 (AUDIT-MATRIX.md); rows 1-10, 12 and 31 were re-checked on 2026-12-08, the others still carry the 11-30 audit. No row is `enforced` today: each enforcer was compared with its whole rule, and in doubt the row says partial. Change a row in the SAME PR that lands or removes its enforcer; a row only moves up with a test.
 - id: D01-004
   n: 1
   rule: Verify before asserting - done = evidence anyone can re-run
@@ -17,23 +17,24 @@
 - id: D01-001
   n: 2
   rule: A rule without an enforcer is a preference
-  status: enforced
+  status: partial
   enforcer: ops/rules-lint.mjs, rules.yaml
   test: test/rules-lint.test.ts
+  note: every constitution rule must name an existing enforcer or say stated-only; the lint does not judge whether the enforcer really covers the rule, and rules outside the 34 have no row
 - id: D01-006
   n: 3
   rule: Always-loaded files have a hard byte cap, enforced by script
-  status: enforced
+  status: partial
   enforcer: os/ops/always-loaded-cap.sh
   test: os/ops/tests/always-loaded-cap.test.sh
-  note: runs from os-selftest.sh and the memory pipeline (--notify)
+  note: measures CLAUDE.md files and the global MEMORY.md from os-selftest.sh and the memory pipeline (--notify); it reports a file that is already too big and does not stop the edit, and AGENTS.md files are measured only when listed in ALWAYS_LOADED_EXTRA
 - id: M02
   n: 4
   rule: Red main stops the line
-  status: enforced
+  status: partial
   enforcer: ops/merge-gate.sh, os/ops/merge-gate.sh
   test: os/tests/merge-gate-canon.test.sh
-  note: the gate refuses every PR except one labelled fixes-main-red while the newest push run on main is red
+  note: the gate refuses every PR except one labelled fixes-main-red while the newest push run of the one configured workflow (default CI) on main is red; other workflows and a merge made outside the gate are not covered
 - id: M03
   n: 5
   rule: Merge only through the scripted gate; zero checks is never green
@@ -44,10 +45,10 @@
 - id: M04
   n: 6
   rule: Never push to, rebase or update-branch a PR in the merge queue
-  status: enforced
+  status: partial
   enforcer: os/ops/pr-shepherd.sh
   test: os/tests/no-update-branch.test.sh, os/ops/tests/pr-shepherd-scope.test.sh
-  note: no script under os/ops calls update-branch and gh pr merge sits only in allowlisted files
+  note: no script under os/ops calls update-branch and gh pr merge sits only in allowlisted files; nothing named here stops a push to, or a rebase of, a PR that is in the queue
 - id: M05
   n: 7
   rule: Open-PR cap 15 per repo at worktree creation, max 2 builders
@@ -83,10 +84,10 @@
 - id: M01
   n: 12
   rule: Register numbers are computed by script, never typed
-  status: enforced
+  status: partial
   enforcer: loop/register-recount.mjs
   test: test/register-recount.test.ts
-  note: loop/exit-check.sh criterion 5a fails when the typed summary differs from the count
+  note: loop/exit-check.sh criterion 5a fails when the typed summary line differs from the count; it runs when the exit check runs, not at each edit, and numbers elsewhere in the register are not compared
 - id: M15
   n: 13
   rule: Scope rulings are guards - Store + Chat only, CRM/ERP paused
@@ -200,10 +201,11 @@
 - id: D09-054
   n: 31
   rule: Chat - inbound text is data, model output passes a schema, empty reply = failure, hand off refunds/legal/medical
-  status: enforced
+  status: partial
   repo: ebda-whatsapp
   enforcer: src/core/ai/reply-guard.ts
   test: test/reply-guard-declared.test.ts, test/ai-injection-eval.test.ts
+  note: the guard turns a reply with an unvouched link, price or promise, or a recital of the rules, into a handoff; the schema check, the empty-reply check and the legal/medical handoff are not part of it
 - id: D09-087
   n: 32
   rule: Logs are masked; no raw WhatsApp bodies; agent logs never in a public repo
