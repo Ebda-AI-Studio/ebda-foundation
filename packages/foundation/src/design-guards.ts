@@ -696,13 +696,22 @@ export const COLOUR_VARS: Readonly<Record<string, string>> = {
 };
 const VAR_OF: Readonly<Record<string, string>> = { '#fafafa': '--ebda-cream-app', ...Object.fromEntries(Object.entries(COLOUR_VARS).map(([k, v]) => [v.toLowerCase(), k])) };
 
+/** The custom properties one line declares, as [name, value]. Plain splitting, no regex over the whole line: linear on a minified file. */
+function customProps(code: string): Array<[string, string]> {
+  return code.split(/[;{}]/).flatMap((d): Array<[string, string]> => {
+    const colon = d.indexOf(':');
+    const at = colon < 0 ? -1 : d.lastIndexOf('--', colon);
+    return at < 0 ? [] : [[d.slice(at, colon).trim(), d.slice(colon + 1).trim()]];
+  });
+}
+
 /** A surface uses the foundation's variables, never a copy of their values (SURFACE-TOKENS-1): flags a foundation colour or the retired grey canvas #FAFAFA as a hex
  *  literal, and a foundation colour variable declared again. Comments are ignored. Allow: `design-allow: token-copy - <why>` (an e-mail or an SVG file cannot read a variable). */
 export function tokenCopyIssues(src: string): Issue[] {
   const lines = src.split('\n');
   return lines.flatMap((text, i) => {
     const code = stripComments(text);
-    const again = [...code.matchAll(/(--ebda-[a-z-]+)\s*:/g)].filter((m) => m[1]! in COLOUR_VARS).map((m) => `${m[1]} is declared again: load tokens.css`);
+    const again = customProps(code).filter(([name]) => Object.hasOwn(COLOUR_VARS, name)).map(([name]) => `${name} is declared again: load tokens.css`);
     const copies = [...code.matchAll(/#(?:[0-9a-f]{6}|[0-9a-f]{3})(?![0-9a-z_-])/gi)].map((m) => [m[0], VAR_OF[hex6(m[0]).toLowerCase()]] as const).filter(([, v]) => v).map(([h, v]) => `${h}: use var(${v})`);
     return allowed(lines, i, 'token-copy') ? [] : [...again, ...copies].map((t) => ({ rule: 'token-copy', line: i + 1, text: t }));
   });
@@ -721,13 +730,13 @@ export function surfaceSourceIssues(files: Record<string, string>): Issue[] {
 /** `info` is steel (UIUX F2): a custom property named `info` must not hold a saturated blue, as a hex, hsl() or a bare `H S% L%` triplet. Allow: `design-allow: info-blue - <why>`. */
 export function infoIssues(src: string): Issue[] {
   const lines = src.split('\n');
-  return lines.flatMap((text, i) => [...stripComments(text).matchAll(/(--(?:[a-z]+-)*info(?:-[a-z]+)*)\s*:\s*([^;}]+)/g)].flatMap((m) => {
-    const v = m[2]!.trim();
+  return lines.flatMap((text, i) => customProps(stripComments(text)).flatMap(([name, v]) => {
+    if (!name.split('-').includes('info')) return [];
     const t = /^(?:hsla?\()?\s*([\d.]+)(?:deg)?[\s,]+([\d.]+)%[\s,]+([\d.]+)%/.exec(v);
     const hex = /^#(?:[0-9a-f]{6}|[0-9a-f]{3})$/i.test(v) ? hex6(v) : t ? hslToHex(deg(t[1]!), Number(t[2]) / 100, Number(t[3]) / 100) : undefined;
     if (!hex || allowed(lines, i, 'info-blue')) return [];
     const { hue, sat } = hueSat(hex);
-    return hue >= 180 && hue <= 260 && sat > 0.5 ? [{ rule: 'info-blue', line: i + 1, text: `${m[1]}: ${v} (steel: ${INFO.solid}, ink ${INFO.ink})` }] : [];
+    return hue >= 180 && hue <= 260 && sat > 0.5 ? [{ rule: 'info-blue', line: i + 1, text: `${name}: ${v} (steel: ${INFO.solid}, ink ${INFO.ink})` }] : [];
   }));
 }
 

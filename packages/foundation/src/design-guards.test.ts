@@ -109,6 +109,12 @@ describe('a surface uses the foundation (SURFACE-TOKENS-1)', () => {
     expect(tokenCopyIssues('a{color:var(--ebda-gold);background:#fff;--ebda-cookie-bar-h:72px}\n/* gold is #B08D57 */')).toEqual([]);
     expect(tokenCopyIssues('/* design-allow: token-copy - e-mail clients have no variables */\na{color:#B08D57}')).toEqual([]);
   });
+  it('a long hostile line stays fast', () => {
+    const t0 = performance.now();
+    tokenCopyIssues('--ebda-'.repeat(60_000));
+    infoIssues(`--${'info-'.repeat(60_000)}`);
+    expect(performance.now() - t0).toBeLessThan(1_000);
+  });
   it('token-source and font-source: naming the family is not loading it', () => {
     const named = 'body{font-family:"IBM Plex Sans Arabic",sans-serif}';
     expect(surfaceSourceIssues({ 'a.css': named }).map((i) => i.rule)).toEqual(['token-source', 'font-source']);
