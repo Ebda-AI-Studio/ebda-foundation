@@ -339,10 +339,15 @@ ${li(help + (lang === 'ar' ? '/' : '/en/'), c.links.help)}
 ${li(`https://${BRAND.domains.docs}/`, c.links.docs)}
 ${li(`mailto:${BRAND.supportEmail}`, c.contact)}
 ${li(wa, 'WhatsApp')}
-</ul></div>
+</ul></div>${
+    // no product is coming: no heading over an empty list
+    BRAND.comingProducts.length
+      ? `
 <div><h2>${esc(c.groups.next)}</h2><ul>
 ${BRAND.comingProducts.map(next).join('\n')}
-</ul></div>
+</ul></div>`
+      : ''
+  }
 </nav>
 </main>
 <footer>

@@ -51,6 +51,12 @@ describe('facts', () => {
       expect(p.blurbAr.length).toBeGreaterThan(0);
     }
   });
+  it('no blurb promises a time, and the Chat line cannot be read as "sell roses"', () => {
+    for (const p of FACTS.products) {
+      expect(p.blurbEn, p.id).not.toMatch(/minute|hour/i);
+      expect(p.blurbAr, p.id).not.toMatch(/دقايق|دقائق|دقيقة|ساعة|بيع ورد/);
+    }
+  });
   it('the three company-only service lines never appear in core', () => {
     expect(FACTS.services.core.map((s) => s.id)).toEqual(['software', 'ai', 'training']);
     expect(FACTS.services.lines.map((s) => s.id)).toEqual(['marketing', 'design', 'events']);

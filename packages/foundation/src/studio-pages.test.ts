@@ -51,6 +51,16 @@ describe('studio pages (shared 404 shell)', () => {
       expect(crm).not.toContain('typeahead.js');
     }
   });
+  it('the "coming soon" group is on the 404 only while a product is coming', () => {
+    const none = createStudioPages({ ...BRAND, comingProducts: [] }, mark);
+    const groups = (html: string) => main(html).match(/<h2>/g)?.length;
+    for (const lang of LANGS) {
+      expect(groups(studio.renderStudioPage({ lang, kind: 'not-found' }))).toBe(3);
+      const html = none.renderStudioPage({ lang, kind: 'not-found' });
+      expect(groups(html)).toBe(2);
+      expect(html).not.toMatch(/<ul>\s*<\/ul>/);
+    }
+  });
   it('the reserved page names no product and keeps the search', () => {
     const html = studio.renderStudioPage({ lang: 'en', kind: 'coming-soon', product: 'reserved' });
     expect(html).toContain('This address is reserved by Ebda AI Studio.');
