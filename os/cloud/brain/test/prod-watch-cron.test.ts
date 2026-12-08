@@ -90,7 +90,7 @@ describe('prod-watch on the brain cron', () => {
     const inner = fakeFetch(new Set(), []);
     const counting = ((input: RequestInfo | URL, init?: RequestInit) => {
       const u = String(input instanceof Request ? input.url : input);
-      if (!u.includes('api.telegram.org')) hits.push(new URL(u).host);
+      if (new URL(u).host !== 'api.telegram.org') hits.push(new URL(u).host);
       return inner(input, init);
     }) as typeof fetch;
     const shopHits = () => hits.filter((h) => h.startsWith('storedemo-souq')).length;
