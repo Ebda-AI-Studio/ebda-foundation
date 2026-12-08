@@ -168,6 +168,7 @@ describe('apply (local consumer, bare remote, fake gh)', () => {
       expect(g(bare, 'branch', '--list', 'chore/*')).toBe('');
       expect(readFileSync(process.env.FAKE_LOG, 'utf8')).not.toContain('pr create');
     } finally {
+      for (const d of [src, bare, store]) rmSync(d, { recursive: true, force: true });
       delete process.env.EBDA_BUMP_GH;
       delete process.env.FAKE_LOG;
     }
