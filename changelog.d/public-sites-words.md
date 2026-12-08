@@ -1,1 +1,0 @@
-- PUBLIC-SITES-WORDS-1 (packages/foundation/src/facts.ts, studio-pages.ts, tech.css): the Store line promises no time, the Arabic Chat line reads clearly, the 404 shows "Coming soon" only while a product is coming, a hero notice never leaves its visual
