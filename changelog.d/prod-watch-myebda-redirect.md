@@ -1,1 +1,0 @@
-- PROD-WATCH-MYEBDA-1 (os/config/prod-watch.json, os/config/brain-watchers.json, os/ops/lib/ebda-logs-core.mjs, os/ops/lib/isp-188-hosts.json): shop probes go to storedemo-souq.myebda.com; one probe checks the old address forwards (301 or 302) to the same shop and path; expect may be a list and a probe may check the Location
