@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## v0.4.16
+- ACTION-TABLE-READONLY-1 (os/ops/hooks/action-table.sh, os/config/action-table.json, os/ops/tests/action-table.test.sh): the action table no longer denies read-only work (input redirects, data files after a script, single-quoted backticks, inline code that cannot run anything, heredoc shell scripts, find/du with substituted args); gh pr merge reached by variable, xargs, find -exec or inline code is queued; Ahmad merges and installs.
+- FALLBACK-FLAKE-1 (os/ops/tests/fallback.test.sh, os/ops/run-tests.sh, .github/workflows/fallback-stress.yml): the fallback suite prints its own evidence on a failure and a change to it must pass 20 runs in CI
+- FALLBACK-ISSUE-LOOKUP-1 (ops/merge-gate.sh, os/ops/merge-gate.sh, os/ops/fallback.sh, os/tests/merge-gate-canon.test.sh): the gate issue lookup is time-bounded (fail closed on a timeout); fallback waits up to 5 s for a started drain loop to show (CI main red after #327)
+- OPEN-MAIN-RED-1 (ops/merge-gate.sh, os/ops/merge-gate.sh, os/tests/merge-gate-canon.test.sh, os/tests/merge-gate-queue.test.sh, os/standard/merge-gate.md): the merge gate also refuses non-fixes-main-red PRs while an open ci-main-red issue exists (fail closed on a lookup error, refusal prints the ci.yml dispatch that closes it); on a merge-queue repo it enqueues with the full sha and no --delete-branch and confirms isInMergeQueue
+- SURFACE-CSS-1 (packages/foundation/src/tokens.ts): `surfaceCss(fontBaseUrl)` is the ONE CSS string for code-built pages (accounts, status): colour roles + font variable from the tokens, the self-hosted Plex @font-face block, and the Arabic letter-spacing reset (registers 687, 688)
+
 ## v0.4.15
 - NOTICE-ONE-LOOK-1 (packages/foundation/src/tech.css, tech.ts, design/DESIGN.md): one notification look for every site, the light banner of a phone with the real app icon; `.ebda-notices` shows them one after the other.
 
