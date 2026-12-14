@@ -16,7 +16,10 @@ git -C "$T/proj/Biz/internal-projects/widget" remote add origin "file://$T/Acme/
 cat > "$T/bin/gh" <<'STUB'
 #!/bin/bash
 [ -n "${GH_FAIL:-}" ] && exit 1
-[ "$1 $2" = "pr list" ] && { echo "$*" > "$T/gh.args"; echo "${OPEN_N:-0}"; exit 0; }
+if [ "$1 $2" = "pr list" ]; then
+  case " $* " in *" --head "*) [ -n "${HEAD_FAIL:-}" ] && exit 1; echo "${HEAD_PR:-}"; exit 0 ;; esac
+  echo "$*" > "$T/gh.args"; echo "${OPEN_N:-0}"; exit 0
+fi
 exit 1
 STUB
 chmod +x "$T/bin/gh"
@@ -34,6 +37,13 @@ out="$(run OPEN_N=40 WT_FORCE=1)"; rc=$?
 [ "$rc" != 4 ] && ok "WT_FORCE=1 overrides" || no "WT_FORCE ignored"
 out="$(run GH_FAIL=1)"; rc=$?
 [ "$rc" != 4 ] && ! grep -q "above the cap" <<<"$out" && ok "unreadable GitHub does not block (WIP limit, not a safety gate)" || no "GH failure blocked (rc=$rc)"
+# PR-CAP-EXISTING-1: above the cap, a branch that already has an open PR is allowed; a new branch / failed lookup is refused.
+out="$(run OPEN_N=16)"; rc=$?
+[ "$rc" = 4 ] && grep -q "above the cap of 15" <<<"$out" && ok "above cap + new branch (no open PR): still refused (exit 4)" || no "new branch over cap not refused (rc=$rc)"
+out="$(run OPEN_N=16 HEAD_PR=77)"; rc=$?
+[ "$rc" != 4 ] && ! grep -q "REFUSING" <<<"$out" && grep -q "PR #77 " <<<"$out" && ok "above cap + branch with open PR #77: allowed, says why" || no "existing-PR branch refused/unannounced (rc=$rc): $out"
+out="$(run OPEN_N=16 HEAD_FAIL=1)"; rc=$?
+[ "$rc" = 4 ] && grep -q "above the cap of 15" <<<"$out" && ok "above cap + head lookup error: refused (exit 4)" || no "lookup error not refused (rc=$rc)"
 grep -q 'OS_OPEN_PR_CAP="${OS_OPEN_PR_CAP:-15}"' "$ROOT/os/config/os.env" && ok "cap lives in os/config/os.env (default 15)" || no "os.env lacks OS_OPEN_PR_CAP=15"
 
 echo "open-pr-cap: $p passed, $f failed"
