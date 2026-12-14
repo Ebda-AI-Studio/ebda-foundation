@@ -94,6 +94,10 @@ def main():
     # inline code is DATA (a string, a markdown edit) unless it can run a program or open a connection: only then is a queued name or a payment
     # host inside it judged. Anything that executes, spawns, evals or talks to the network (python, node, perl, ruby, php, awk) counts.
     EXEC = re.compile(r"subprocess|os\.(system|exec\w*|popen|spawn\w*)|popen|\bpty\b|child_process|worker_threads|\bexec(?!ut)|\beval\b|spawn|check_output|\bfetch\b|urllib|requests|httpx|aiohttp|http\.client|httplib|socket|smtplib|nodemailer|sendmail|ftplib|telnetlib|xmlrpc|websocket|Net::|LWP|HTTP::|IO::|readpipe|\bopen\b[^;\n]*\||\b(read|readlines|foreach|binread|new|load)\s*\(?\s*[\x22\x27]\s*\||open-uri|\bssl\b|\bconnect\s*\(|\bsystem\s*[(\x22\x27]|\bqx[\s{(/]|%x|passthru|proc_open|Open3|file_get_contents|fopen\s*\(|curl|wget|axios|undici|node-fetch|XMLHttp|__import__|importlib|\x60|\|\s*getline|\|&|print[^;\n]*\|\s*[\x22\x27]|\b(import|require|from)\b[^;\n]{0,40}\b(https?|net|tls|ssl|dgram|http2|child_process|open-uri)\b", re.I)
+    PIPE_STR = re.compile(r"[\x22\x27]\s*\|")
+    def can_exec(prog, argv):
+        # Ruby and Perl open a pipe from ANY string literal that starts with `|` (IO.read/write/send, open, a variable passed later); Python keeps the narrow EXEC reading
+        return EXEC.search(argv) is not None or (prog in ("ruby", "perl") and PIPE_STR.search(argv) is not None)
     def bash_match(spec, prog, argv, ind=False):
         progs = ref(spec.get("prog"))
         if progs is not None and prog not in progs:
@@ -104,7 +108,7 @@ def main():
         # a name inside inline code text (python -c, a heredoc body) is DATA unless the code can shell out or send mail itself
         if spec.get("inline_needs_shellout") and INLINE_ARG.match(argv) and not SHELLOUT.search(argv):
             return False
-        if spec.get("inline_needs_exec") and not EXEC.search(argv):
+        if spec.get("inline_needs_exec") and not can_exec(prog, argv):
             return False
         if not search(spec.get("argv_re", ""), argv):
             return False
@@ -556,7 +560,7 @@ def main():
                 if "bash" in r and bash_match(r["bash"], prog, argv, seg_ind):
                     hit, action = r, redact_tokens(seg)
                     break
-            if not hit and prog in INTERP and EXEC.search(argv):
+            if not hit and prog in INTERP and can_exec(prog, argv):
                 # inline code (perl -e / ruby -e / awk system() / python -c / node -e) that CAN run a program or open a connection: judge the code text as if it were the argv of
                 # each named program it mentions. Code that cannot (a string edit, a markdown rewrite that says refund or gh) is data and is not judged here.
                 for r in cfg["queued"]:
