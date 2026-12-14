@@ -104,6 +104,10 @@ fi
 # Reuse the branch if it already exists (e.g. resuming), else create off fresh default.
 if git -C "$ROOT" show-ref --verify --quiet "refs/heads/$BRANCH"; then
   git -C "$ROOT" worktree add "$WT" "$BRANCH"
+elif git -C "$ROOT" show-ref --verify --quiet "refs/remotes/origin/$BRANCH"; then
+  # PR-CAP-EXISTING-1: the branch exists only on origin (an open PR's branch): track it, never start a new branch off $DEF
+  # (pushing that would diverge from / clobber the PR). No start commit: the branch already has its own commits.
+  git -C "$ROOT" worktree add --track -b "$BRANCH" "$WT" "origin/$BRANCH"
 else
   git -C "$ROOT" worktree add "$WT" -b "$BRANCH" "origin/$DEF"
   # Empty start commit (2026-10-25): a brand-new branch sits at origin/$DEF, 0 commits ahead - indistinguishable from

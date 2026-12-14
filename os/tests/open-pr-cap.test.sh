@@ -24,7 +24,7 @@ exit 1
 STUB
 chmod +x "$T/bin/gh"
 run() { env -i HOME="$T/home" PATH="$T/bin:/usr/bin:/bin:/usr/sbin:/sbin" T="$T" OS_PROJECTS_DIR="$T/proj" PROJECTS_ROOT="$T/proj" OS_WORKTREE_ROOT="$T/wt" \
-  WT_MIN_FREE_GB=0 WT_SKIP_DEPS=1 EBDA_OS_LOCAL_ENV="$T/none.env" "$@" bash "$NTW" widget feat/x 2>&1; }
+  WT_MIN_FREE_GB=0 WT_SKIP_DEPS=1 EBDA_OS_LOCAL_ENV="$T/none.env" "$@" bash "$NTW" widget "${BR:-feat/x}" 2>&1; }
 
 out="$(OPEN_N=16 run OPEN_N=16)"; rc=$?
 [ "$rc" = 4 ] && grep -q "16 open PRs, above the cap of 15" <<<"$out" && ok "16 open PRs: refused (exit 4), message names the cap" || no "16 open not refused (rc=$rc): $out"
@@ -44,6 +44,14 @@ out="$(run OPEN_N=16 HEAD_PR=77)"; rc=$?
 [ "$rc" != 4 ] && ! grep -q "REFUSING" <<<"$out" && grep -q "PR #77 " <<<"$out" && ok "above cap + branch with open PR #77: allowed, says why" || no "existing-PR branch refused/unannounced (rc=$rc): $out"
 out="$(run OPEN_N=16 HEAD_FAIL=1)"; rc=$?
 [ "$rc" = 4 ] && grep -q "above the cap of 15" <<<"$out" && ok "above cap + head lookup error: refused (exit 4)" || no "lookup error not refused (rc=$rc)"
+# remote-only PR branch: the allowed worktree must be that branch (HEAD == origin sha, no start commit), not a new branch off main
+W="$T/proj/Biz/internal-projects/widget"
+git -C "$W" checkout -q -b main; git -C "$W" -c user.email=t@t -c user.name=t commit -q --allow-empty -m base; git -C "$W" push -q origin main
+git -C "$W" checkout -q -b feat/pr1; git -C "$W" -c user.email=t@t -c user.name=t commit -q --allow-empty -m "pr work"; git -C "$W" push -q origin feat/pr1
+PRSHA="$(git -C "$W" rev-parse HEAD)"; git -C "$W" checkout -q main; git -C "$W" branch -q -D feat/pr1; git -C "$W" fetch -q origin
+BR=feat/pr1; out="$(run OPEN_N=16 HEAD_PR=9)"; rc=$?; unset BR
+WTD="$(ls -d "$T"/wt/widget__feat-pr1 2>/dev/null)"
+[ "$rc" = 0 ] && [ -n "$WTD" ] && [ "$(git -C "$WTD" rev-parse HEAD)" = "$PRSHA" ] && [ "$(git -C "$WTD" rev-parse --abbrev-ref HEAD)" = feat/pr1 ] && ok "allow path, remote-only branch: worktree HEAD == origin/feat/pr1, no start commit" || no "remote-only branch not tracked (rc=$rc head=$( [ -n "$WTD" ] && git -C "$WTD" rev-parse HEAD) want=$PRSHA): $out"
 grep -q 'OS_OPEN_PR_CAP="${OS_OPEN_PR_CAP:-15}"' "$ROOT/os/config/os.env" && ok "cap lives in os/config/os.env (default 15)" || no "os.env lacks OS_OPEN_PR_CAP=15"
 
 echo "open-pr-cap: $p passed, $f failed"

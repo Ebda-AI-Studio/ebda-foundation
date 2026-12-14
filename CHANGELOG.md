@@ -1,7 +1,6 @@
 # Changelog
 
 ## Unreleased
-- PR-CAP-EXISTING-1 (os/ops/new-task-worktree.sh, os/tests/open-pr-cap.test.sh, os/config/os.env, rules.yaml): above OS_OPEN_PR_CAP a new branch is still refused (exit 4), but a branch that already has an open PR in the repo is allowed (prints the PR number); a failed head lookup refuses as before; WT_FORCE unchanged
 
 ## v0.4.16
 - ACTION-TABLE-READONLY-1 (os/ops/hooks/action-table.sh, os/config/action-table.json, os/ops/tests/action-table.test.sh): the action table no longer denies read-only work (input redirects, data files after a script, single-quoted backticks, inline code that cannot run anything, heredoc shell scripts, find/du with substituted args); gh pr merge reached by variable, xargs, find -exec or inline code is queued; Ahmad merges and installs.
