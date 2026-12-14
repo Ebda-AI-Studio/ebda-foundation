@@ -206,13 +206,13 @@ dh=(); [ "$defer" = 1 ] && dh=(--defer-heavy)
 # Merge. On a repo whose main has a merge_queue rule GitHub refuses --delete-branch and wants the FULL 40-char sha: enqueue without -d and
 # exit 0 only when the PR is really queued (or already merged). No queue: today's behaviour. MERGE_GATE_MQ_ON (true|false) is the test seam.
 merge_pr() { # merge_pr <method>
-  local m="$1" mq full q="" i
+  local m="$1" mq full q=""
   mq="${MERGE_GATE_MQ_ON:-$(gh api "repos/$repo/rules/branches/main" --jq 'any(.[]; .type=="merge_queue")' 2>/dev/null)}"
   if [ "$mq" != true ]; then gh pr merge "$pr" --repo "$repo" "--$m" --delete-branch --match-head-commit "$sha"; return $?; fi
   full="$(gh pr view "$pr" --repo "$repo" --json headRefOid --jq .headRefOid 2>/dev/null)"
   [[ "$full" =~ ^[0-9a-f]{40}$ ]] || { echo "merge-gate: merge queue repo: could not resolve the full 40-char head sha of PR $pr; not merging" >&2; return 2; }
   gh pr merge "$pr" --repo "$repo" "--$m" --match-head-commit "$full" || return $?
-  for i in 1 2 3 4 5; do
+  for _ in 1 2 3 4 5; do
     q="$(gh api graphql -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){isInMergeQueue state}}}' -f o="${repo%%/*}" -f r="${repo#*/}" -F n="$pr" --jq '.data.repository.pullRequest | "\(.isInMergeQueue) \(.state)"' 2>/dev/null)"
     case "$q" in "true "*) echo "merge-gate: PR $pr is in the merge queue"; return 0 ;; *" MERGED") echo "merge-gate: PR $pr already merged by the queue"; return 0 ;; esac
     sleep "${MERGE_GATE_MQ_SLEEP:-3}"
