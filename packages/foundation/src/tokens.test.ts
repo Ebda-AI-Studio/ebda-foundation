@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { EBDA } from './brand';
-import { CONTROL, Z, FLUID, FONT, INFO, MOTION, RADIUS, ROLES, TOKENS, TYPE, fontFaceCss, hueSat, isOrange } from './tokens';
+import { CONTROL, Z, FLUID, FONT, INFO, MOTION, RADIUS, ROLES, TOKENS, TYPE, fontFaceCss, surfaceCss, hueSat, isOrange } from './tokens';
 
 const css = readFileSync(new URL('./tokens.css', import.meta.url), 'utf8');
 const cssVar = (name: string) => new RegExp(`--ebda-${name}:\\s*(#[0-9A-Fa-f]{6})`).exec(css)?.[1];
@@ -94,6 +94,19 @@ describe('tokens', () => {
     expect(f.match(/@font-face/g)).toHaveLength(6);
     expect(f).toContain('url("/fonts/ibm-plex-sans-arabic-arabic-500-normal.woff2")');
     expect(f).toContain('font-display:swap');
+  });
+  it('surfaceCss: one string whose colours equal tokens.css, with the font block and the Arabic reset (SURFACE-CSS-1)', async () => {
+    const out = surfaceCss('/fonts');
+    const declared = [...out.matchAll(/--ebda-([a-z-]+):(#[0-9A-Fa-f]{6});/g)];
+    expect(declared.length).toBeGreaterThanOrEqual(17);
+    for (const m of declared) expect(cssVar(m[1] === 'cream-app' ? 'cream' : m[1]!), m[1]).toBe(m[2]); // every colour role equals tokens.css
+    expect(out).toContain('--ebda-font-ui:"IBM Plex Sans Arabic", "IBM Plex Sans"');
+    expect(out.match(/@font-face/g)).toHaveLength(6);
+    const { arabicSpacingIssues, fontFamilyIssues, orangeIssues } = await import('./design-guards');
+    expect(arabicSpacingIssues(out)).toEqual([]);
+    expect(fontFamilyIssues(out)).toEqual([]);
+    expect(orangeIssues(out)).toEqual([]);
+    expect(out).toMatch(/html:lang\(ar\)[^{]*\{letter-spacing:0\}/);
   });
   it('components.css has no banned backgrounds or Arabic spacing', async () => {
     const { cssIssues, arabicSpacingIssues } = await import('./design-guards');
