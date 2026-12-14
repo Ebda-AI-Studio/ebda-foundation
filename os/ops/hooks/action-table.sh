@@ -96,8 +96,9 @@ def main():
     EXEC = re.compile(r"subprocess|os\.(system|exec\w*|popen|spawn\w*)|popen|\bpty\b|child_process|worker_threads|\bexec(?!ut)|\beval\b|spawn|check_output|\bfetch\b|urllib|requests|httpx|aiohttp|http\.client|httplib|socket|smtplib|nodemailer|sendmail|ftplib|telnetlib|xmlrpc|websocket|Net::|LWP|HTTP::|IO::|readpipe|\bopen\b[^;\n]*\||\b(read|readlines|foreach|binread|new|load)\s*\(?\s*[\x22\x27]\s*\||open-uri|\bssl\b|\bconnect\s*\(|\bsystem\s*[(\x22\x27]|\bqx[\s{(/]|%x|passthru|proc_open|Open3|file_get_contents|fopen\s*\(|curl|wget|axios|undici|node-fetch|XMLHttp|__import__|importlib|\x60|\|\s*getline|\|&|print[^;\n]*\|\s*[\x22\x27]|\b(import|require|from)\b[^;\n]{0,40}\b(https?|net|tls|ssl|dgram|http2|child_process|open-uri)\b", re.I)
     PIPE_STR = re.compile(r"[\x22\x27]\s*\|")
     def can_exec(prog, argv):
-        # Ruby and Perl open a pipe from ANY string literal that starts with `|` (IO.read/write/send, open, a variable passed later); Python keeps the narrow EXEC reading
-        return EXEC.search(argv) is not None or (prog in ("ruby", "perl") and PIPE_STR.search(argv) is not None)
+        # Ruby, Perl and PHP can run a command from too many string shapes (a leading pipe, %q(), a variable) to list: their inline text is always judged, as on main.
+        # Only python, node and awk (the register-edit false positive) are data unless the EXEC pattern shows they can run or connect.
+        return prog in ("ruby", "perl", "php") or EXEC.search(argv) is not None
     def bash_match(spec, prog, argv, ind=False):
         progs = ref(spec.get("prog"))
         if progs is not None and prog not in progs:
