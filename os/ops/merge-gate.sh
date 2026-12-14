@@ -82,7 +82,7 @@ case "$required" in "[]"|"") echo "merge-gate: the repo has no always-run PR che
 # Canon guards evaluated on every poll that is otherwise green: prints "" (pass), "refuse:<why>" or "wait:<why>".
 #   M02 red main: the newest completed push run of workflow $MERGE_GATE_MAIN_WORKFLOW (default CI; "none" disables) on main failed or timed out
 #       => only a PR labelled fixes-main-red (the ONE canonical name, same as the Store gate) may merge. An unreadable run list waits (fail closed),
-#       an absent workflow passes. The old name `fixes-main` is accepted nowhere.
+#       an absent workflow passes. ALSO red: an OPEN issue labelled ci-main-red or titled "...red on main" (the scheduled full lane is not a push run; an erroring lookup refuses). The old name `fixes-main` is accepted nowhere.
 #   D05-002 Ahmad-final: a PR touching money/auth paths or a DESTRUCTIVE migration needs (a) the `needs-ahmad` label AND (b) a PR comment from an
 #       allowlisted login ($MERGE_GATE_APPROVAL_LOGINS, comma separated; default voidengineer-911 in ops/, OS_PERSONAL_OWNER from os.env in os/ops/) of the form
 #       `Approval-Entry: <REG-, DEC-, RULING- or STAMP- id, e.g. STAMP-RULINGS-1> quote: "<Ahmad's words, 12+ chars>" head=<first 7 of the head sha>` on its own line, so a later push needs a fresh approval (the id names a register / DECISIONS entry that quotes him; the gate cannot read the
@@ -97,7 +97,7 @@ case "$required" in "[]"|"") echo "merge-gate: the repo has no always-run PR che
 #       sensitive PR a missing review status waits. A non-sensitive PR with no artifact passes (the money/risky gates demand a review where it matters).
 # test seams: MERGE_GATE_FILES_CMD (changed paths, one per line), MERGE_GATE_DIFF_CMD (the PR diff), MERGE_GATE_COMMENTS_CMD (JSON array of {login,body}),
 #             MERGE_GATE_AUTHOR_SESSION_CMD (head commit message), MERGE_GATE_REVIEW_SESSION_CMD (the review artifact description); with MERGE_GATE_VIEW_CMD
-#             set an unset seam reads as empty. MERGE_GATE_LABELS_CMD (PR label names, one per line), MERGE_GATE_MAIN_RUNS_CMD (the main run list JSON).
+#             set an unset seam reads as empty. MERGE_GATE_LABELS_CMD (PR label names, one per line), MERGE_GATE_MAIN_RUNS_CMD (the main run list JSON), MERGE_GATE_MAIN_ISSUES_CMD (open issues JSON: number,title,labels).
 canon_labels() {
   if [ -n "${MERGE_GATE_LABELS_CMD:-}" ]; then eval "$MERGE_GATE_LABELS_CMD"
   else gh pr view "$pr" --repo "$repo" --json labels --jq '.labels[].name'; fi
@@ -107,7 +107,7 @@ canon_run() { # canon_run <seam var> <gh command...>: the seam if set, empty in 
   if [ -n "${!sv:-}" ]; then eval "${!sv}"; elif [ -n "${MERGE_GATE_VIEW_CMD:-}" ]; then return 0; else "$@"; fi
 }
 canon_verdict() {
-  local labels mwf runs last
+  local labels mwf runs last issues
   # test mode: a faked PR view (MERGE_GATE_VIEW_CMD) with neither canon seam has no gh to ask; production never sets MERGE_GATE_VIEW_CMD.
   [ -z "${MERGE_GATE_VIEW_CMD:-}" ] || [ -n "${MERGE_GATE_LABELS_CMD:-}" ] || return 0
   labels="$(canon_labels 2>/dev/null)" || { echo "wait:could not read the PR labels"; return 0; }
@@ -121,6 +121,15 @@ canon_verdict() {
     case "$last" in
       failure*|timed_out*) echo "refuse:main is red ($mwf ${last%% *} at ${last#* }); only PRs labelled fixes-main-red may merge (canon M02)"; return 0 ;;
     esac
+    # the scheduled full lane / nightly are not push runs: ci.yml notify-failure opens ONE issue labelled ci-main-red (title "CI full lane is red on main")
+    # while main is red there, so an OPEN such issue also makes main red. A lookup that errors refuses (fail closed, never assume green).
+    if [ -n "${MERGE_GATE_MAIN_ISSUES_CMD:-}" ]; then issues="$(eval "$MERGE_GATE_MAIN_ISSUES_CMD" 2>/dev/null)" || issues="__ERR__"
+    elif [ -n "${MERGE_GATE_VIEW_CMD:-}" ]; then issues="[]"
+    else issues="$(gh issue list --repo "$repo" --state open --limit 100 --json number,title,labels 2>/dev/null)" || issues="__ERR__"; fi
+    [ "$issues" != "__ERR__" ] || { echo "refuse:could not read the open main-red issues (lookup failed; fails closed); only PRs labelled fixes-main-red may merge (canon M02)"; return 0; }
+    last="$(jq -r '[.[] | select(((.labels // []) | map(.name // .) | index("ci-main-red")) or ((.title // "") | test("red on main"; "i")))] | first // empty | "#\(.number)"' <<<"$issues" 2>/dev/null)" \
+      || { echo "refuse:could not parse the open main-red issues (fails closed); only PRs labelled fixes-main-red may merge (canon M02)"; return 0; }
+    [ -z "$last" ] || { echo "refuse:main is red (open main-red issue $last); only PRs labelled fixes-main-red may merge (canon M02)"; return 0; }
   fi
   # D05-002 Ahmad-final on money/auth paths and destructive migrations
   local files cand excl mig sens diff comments logins
