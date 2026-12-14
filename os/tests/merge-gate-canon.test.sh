@@ -44,6 +44,27 @@ for script in "$ROOT/ops/merge-gate.sh" "$ROOT/os/ops/merge-gate.sh"; do
   out="$(run_label "$script" "$T/labels-none" "cat $T/main-red.json" MERGE_GATE_MAIN_WORKFLOW=none)"; rc=$?
   [ "$rc" = 0 ] && ok "$n: MERGE_GATE_MAIN_WORKFLOW=none disables the check" || no "$n: none did not disable (rc=$rc)"
 done
+# ---- an OPEN main-red issue (scheduled full lane is not a push run) makes main red even when the newest push CI run is green
+echo '[{"number":1427,"title":"CI full lane is red on main","labels":[{"name":"ci-main-red"}]}]' > "$T/issue-label.json"
+echo '[{"number":9,"title":"CI full lane is red on main","labels":[]}]' > "$T/issue-title.json"
+echo '[{"number":5,"title":"unrelated bug","labels":[{"name":"bug"}]}]' > "$T/issue-other.json"
+for script in "$ROOT/ops/merge-gate.sh" "$ROOT/os/ops/merge-gate.sh"; do
+  n="${script#"$ROOT"/}"
+  out="$(run_label "$script" "$T/labels-none" "cat $T/main-green.json" MERGE_GATE_MAIN_ISSUES_CMD="cat $T/issue-label.json")"; rc=$?
+  [ "$rc" = 1 ] && grep -q "open main-red issue #1427" <<<"$out" && grep -q "fixes-main-red" <<<"$out" && grep -qF "gh workflow run ci.yml --repo Acme/widget --ref main -f mutation=true" <<<"$out" && ok "$n: open ci-main-red issue + green push run refuses a normal PR and prints the unblock command" || no "$n: open main-red issue did not refuse (rc=$rc): $out"
+  out="$(run_label "$script" "$T/labels-none" "cat $T/main-green.json" MERGE_GATE_MAIN_ISSUES_CMD="cat $T/issue-title.json")"; rc=$?
+  [ "$rc" = 1 ] && grep -q "#9" <<<"$out" && ok "$n: an open issue titled 'red on main' (no label) refuses too" || no "$n: title match did not refuse (rc=$rc): $out"
+  out="$(run_label "$script" "$T/labels-fix" "cat $T/main-green.json" MERGE_GATE_MAIN_ISSUES_CMD="cat $T/issue-label.json")"; rc=$?
+  [ "$rc" = 0 ] && grep -q "DRY RUN, would merge" <<<"$out" && ok "$n: fixes-main-red PR still merges with the issue open" || no "$n: fix PR refused (rc=$rc): $out"
+  out="$(run_label "$script" "$T/labels-none" "cat $T/main-green.json" MERGE_GATE_MAIN_ISSUES_CMD="cat $T/issue-other.json")"; rc=$?
+  [ "$rc" = 0 ] && ok "$n: an unrelated open issue does not block" || no "$n: unrelated issue blocked (rc=$rc): $out"
+  out="$(run_label "$script" "$T/labels-none" "cat $T/main-green.json" MERGE_GATE_MAIN_ISSUES_CMD="echo '[]'")"; rc=$?
+  [ "$rc" = 0 ] && ok "$n: no open issue + green push run merges" || no "$n: clean main refused (rc=$rc): $out"
+  out="$(run_label "$script" "$T/labels-none" "cat $T/main-green.json" MERGE_GATE_MAIN_ISSUES_CMD="false")"; rc=$?
+  [ "$rc" = 1 ] && grep -q "lookup failed; fails closed" <<<"$out" && ok "$n: an erroring issue lookup refuses (fail closed, says so)" || no "$n: lookup error did not refuse (rc=$rc): $out"
+  out="$(run_label "$script" "$T/labels-fix" "cat $T/main-green.json" MERGE_GATE_MAIN_ISSUES_CMD="false")"; rc=$?
+  [ "$rc" = 0 ] && ok "$n: fixes-main-red PR is not blocked by a failing issue lookup" || no "$n: fix PR blocked by lookup error (rc=$rc)"
+done
 # ---- the old red-main label is accepted nowhere
 echo fixes-main > "$T/labels-old"
 for script in "$ROOT/ops/merge-gate.sh" "$ROOT/os/ops/merge-gate.sh"; do
