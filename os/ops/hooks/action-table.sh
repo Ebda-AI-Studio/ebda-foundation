@@ -272,7 +272,7 @@ def main():
         # a backtick inside SINGLE quotes is plain text for the shell (a grep regex, a markdown snippet); it is read as a command substitution only when the
         # command word of that segment could run it itself (perl, ruby, php, a shell, eval) - see MASK_OK
         # (not when the command has a `#` comment or a $'..' string: a quote inside those would desync the quote tracking and hide a live backtick)
-        mcmd = mask_bt(cmd) if (mask and "`" in cmd and "#" not in cmd and "$" + chr(39) not in cmd) else cmd
+        mcmd = mask_bt(cmd) if (mask and "`" in cmd and not re.search(r"#|\$" + chr(39) + r"|\$\(|\$\{|[<>]\(", cmd)) else cmd
         toks, segs, cur = lex(mcmd), [], []
         created, pending, pend_in = set(), False, False  # names this command writes (> >> tee cp mv ln install): running one in the same command is denied
         redir_at, redir_segs = {}, set()  # `< file` targets are data read by the command before them, never a command word of their own: judged right after that command

@@ -1,0 +1,1 @@
+grep '`a`' f; cat <(stripe refunds create --charge ch_1)
