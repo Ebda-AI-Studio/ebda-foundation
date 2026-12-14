@@ -46,6 +46,7 @@ out="$(run OPEN_N=16 HEAD_FAIL=1)"; rc=$?
 [ "$rc" = 4 ] && grep -q "above the cap of 15" <<<"$out" && ok "above cap + head lookup error: refused (exit 4)" || no "lookup error not refused (rc=$rc)"
 # remote-only PR branch: the allowed worktree must be that branch (HEAD == origin sha, no start commit), not a new branch off main
 W="$T/proj/Biz/internal-projects/widget"
+git -C "$T/Acme/widget" symbolic-ref HEAD refs/heads/main  # CI git defaults to master: without a main HEAD the script cannot resolve the default branch
 git -C "$W" checkout -q -b main; git -C "$W" -c user.email=t@t -c user.name=t commit -q --allow-empty -m base; git -C "$W" push -q origin main
 git -C "$W" checkout -q -b feat/pr1; git -C "$W" -c user.email=t@t -c user.name=t commit -q --allow-empty -m "pr work"; git -C "$W" push -q origin feat/pr1
 PRSHA="$(git -C "$W" rev-parse HEAD)"; git -C "$W" checkout -q main; git -C "$W" branch -q -D feat/pr1; git -C "$W" fetch -q origin
