@@ -1,0 +1,1 @@
+find . -exec gh pr merge 1 \;

@@ -91,12 +91,20 @@ def main():
         return re.search(p, s) is not None if p else True
     SHELLOUT = re.compile(r"subprocess|\bsystem\b|popen|\bexec|spawn|check_output|%x|`|\bshell\b|smtplib|nodemailer|sendmail", re.I)
     INLINE_ARG = re.compile(r"^(-c|-e|-p|--eval|--print)\s")
-    def bash_match(spec, prog, argv):
+    # inline code is DATA (a string, a markdown edit) unless it can run a program or open a connection: only then is a queued name or a payment
+    # host inside it judged. Anything that executes, spawns, evals or talks to the network (python, node, perl, ruby, php, awk) counts.
+    EXEC = re.compile(r"subprocess|os\.(system|exec\w*|popen|spawn\w*)|popen|\bpty\b|child_process|worker_threads|\bexec(?!ut)|\beval\b|spawn|check_output|\bfetch\b|urllib|requests|httpx|aiohttp|http\.client|httplib|socket|smtplib|nodemailer|sendmail|ftplib|telnetlib|xmlrpc|websocket|Net::|LWP|open-uri|\bssl\b|\bconnect\s*\(|\bsystem\s*[(\x22\x27]|\bqx[\s{(/]|%x|passthru|proc_open|Open3|file_get_contents|fopen\s*\(|curl|wget|axios|undici|node-fetch|XMLHttp|__import__|importlib|\x60|\|\s*getline|\|&|print[^;\n]*\|\s*[\x22\x27]|\b(import|require|from)\b[^;\n]{0,40}\b(https?|net|tls|ssl|dgram|http2|child_process|open-uri)\b", re.I)
+    def bash_match(spec, prog, argv, ind=False):
         progs = ref(spec.get("prog"))
         if progs is not None and prog not in progs:
             return False
+        # a rule that only applies when the program was reached indirectly (variable command word, xargs, find -exec, named inside inline code)
+        if spec.get("indirect_only") and not ind:
+            return False
         # a name inside inline code text (python -c, a heredoc body) is DATA unless the code can shell out or send mail itself
         if spec.get("inline_needs_shellout") and INLINE_ARG.match(argv) and not SHELLOUT.search(argv):
+            return False
+        if spec.get("inline_needs_exec") and not EXEC.search(argv):
             return False
         if not search(spec.get("argv_re", ""), argv):
             return False
@@ -118,7 +126,15 @@ def main():
     PURE = {"stripe", "sendmail", "mail", "mutt", "msmtp", "swaks", "wacli"}  # programs whose every use is a queued class: data-driven args are denied
     DATA_ONLY = {"git", "echo", "printf", "grep", "egrep", "fgrep", "rg", "ag", "cat", "ls", "head", "tail", "wc", "sed", "diff", "cp", "mv", "rm", "mkdir",
                  "touch", "jq", "gh", "sort", "uniq", "tee", "test", "[", "[[", "true", "false", "cd", "pwd", "open", "say", "tr", "cut", "brain-send",
-                 "brain-send.sh", "notify.sh", "vitest", "tsc", "prettier", "shellcheck"}
+                 "brain-send.sh", "notify.sh", "vitest", "tsc", "prettier", "shellcheck",
+                 # read-only measuring tools: a name or a $VAR / $(cat file) / glob among their arguments is data, not a command. NOT awk: its program can system() a queued
+                 # program, so awk text keeps being judged. find -exec / -execdir / -ok are still unwrapped below and judged as commands.
+                 "find", "du", "df", "cut", "comm", "stat", "date", "basename", "dirname", "realpath", "readlink", "column", "paste", "seq", "file", "nl", "rev", "tac"}
+    # programs whose single-quoted arguments may hold a literal backtick as plain text (a regex, a markdown snippet): the shell does NOT run it there.
+    # perl / ruby / php / shells / eval are excluded: they run backticks in their own code text, so those keep the old split-on-backtick reading.
+    MASK_OK = DATA_ONLY | {"awk", "gawk", "python", "python3", "node", "deno", "bun", "tsx", "lua"}
+    class Seg(list):
+        ind = False  # reached indirectly: variable command word, xargs, find -exec, a program named inside inline code
     QPROGS = set()
     for _r in cfg["queued"]:
         _p = ref(_r.get("bash", {}).get("prog"))
@@ -166,10 +182,73 @@ def main():
     def expand(tok, env):
         return re.sub(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?", lambda m: env.get(m.group(1), m.group(0)), tok)
 
-    def simple_commands(cmd, env, depth=0):
+    def unmask(t):
+        return t.replace("\x01", "`")
+
+    def mask_bt(s):
+        """replace a backtick that sits inside single quotes with \x01 (the shell never runs it there); everything else is untouched."""
+        SQ, DQ = chr(39), chr(34)
+        out, q, i = [], "", 0
+        while i < len(s):
+            c = s[i]
+            if q == SQ:
+                out.append("\x01" if c == "`" else c)
+                if c == SQ:
+                    q = ""
+            elif c == "\\" and i + 1 < len(s):
+                out.append(c + s[i + 1])
+                i += 2
+                continue
+            else:
+                if c == SQ and q == "":
+                    q = SQ
+                elif c == DQ:
+                    q = "" if q == DQ else (DQ if q == "" else q)
+                out.append(c)
+            i += 1
+        return "".join(out)
+
+    def first_word(s):
+        for t in s:
+            b = t.rsplit("/", 1)[-1]
+            if ASSIGN.match(t) or b in KEYWORDS or b in WRAP_ARG or t.startswith("-"):
+                continue
+            return b
+        return ""
+
+    SCRIPT_EXT = re.compile(r"\.(py|js|mjs|cjs|ts|tsx|rb|pl|php|lua|awk|sh|bash|zsh|ksh)$")
+    CODEOPT = re.compile(r"^(--(file|require|import|include|load|eval|exec|loader|print)\b|-[A-Za-z]*[cmefrpilsxE][A-Za-z]*$)")  # -c -m -e -f -r ...: code or a module, so a file named later may be RUN
+
+    def script_args(prog, seg):
+        """the arguments of an interpreter or shell that can name a file it RUNS. Names after the script file (or an awk program) are data it reads."""
+        a = seg[1:]
+        if any(CODEOPT.match(t) for t in a):
+            return a
+        if prog in ("awk", "gawk"):
+            return []  # without -f the program is the first argument as text; later names are data files
+        for i, t in enumerate(a):
+            if SCRIPT_EXT.search(t):
+                return a[:i + 1]
+        return a  # no script file with a known extension: an option may take a value, so which argument is the run file is a guess - every name counts
+
+    FILE_READERS = {"cat", "ls", "wc", "head", "tail", "stat", "file", "chmod", "test", "[", "[[", "diff", "grep", "cmp"}
+
+    def only_written_and_run(base, segs):
+        """a heredoc-written file may be judged by its text only when every other mention of its name is a plain run (a shell or interpreter with the name as an
+        argument) or a plain read; `sed -i`, `python -c open(..).write`, `mv`, `dd` ... over it would change what runs after the text was judged."""
+        for s in segs:
+            for t in s:
+                if base in t:
+                    fw = first_word(s)
+                    if not (t.rsplit("/", 1)[-1] == base and (fw in SHELLS or fw in INTERP or fw in FILE_READERS)):
+                        return False
+        return True
+
+    def simple_commands(cmd, env, depth=0, mask=True, ind=False):
         """yield (prog, argv_string, tokens) for every simple command, recursively; raises ValueError on an unbalanced quote."""
         if depth > 6:
             raise ValueError("nesting too deep")
+        cmd0 = cmd
         extra, hd_interps, hd_files = [], set(), {}
         for m in HEREDOC.finditer(cmd):
             line_start = cmd.rfind("\n", 0, m.start()) + 1
@@ -190,28 +269,53 @@ def main():
                     extra.append(("code", b, m.group(4)))
         has_heredoc = bool(HEREDOC.search(cmd))
         cmd = HEREDOC.sub(lambda m: m.group(3), cmd)
-        for bt in re.findall(r"`([^`]*)`", cmd):
-            yield from simple_commands(bt, env, depth + 1)
-        toks, segs, cur = lex(cmd), [], []
-        created, pending = set(), False  # names this command writes (> >> tee cp mv ln install): running one in the same command is denied
+        # a backtick inside SINGLE quotes is plain text for the shell (a grep regex, a markdown snippet); it is read as a command substitution only when the
+        # command word of that segment could run it itself (perl, ruby, php, a shell, eval) - see MASK_OK
+        # (not when the command has a `#` comment or a $'..' string: a quote inside those would desync the quote tracking and hide a live backtick)
+        mcmd = mask_bt(cmd) if (mask and "`" in cmd and "#" not in cmd and "$" + chr(39) not in cmd) else cmd
+        toks, segs, cur = lex(mcmd), [], []
+        created, pending, pend_in = set(), False, False  # names this command writes (> >> tee cp mv ln install): running one in the same command is denied
+        redir_at, redir_segs = {}, set()  # `< file` targets are data read by the command before them, never a command word of their own: judged right after that command
         for t in toks:
             if t and set(t) <= PUNCT:
-                if cur: segs.append(cur)
+                if cur:
+                    segs.append(cur)
+                    if t == "<":
+                        redir_segs.add(len(segs) - 1)
                 cur = []
                 pending = t in (">", ">>", ">|")
+                pend_in = t == "<"
             elif pending:
-                created.add(t)
-                created.add(t.rsplit("/", 1)[-1])
+                created.add(unmask(t))
+                created.add(unmask(t).rsplit("/", 1)[-1])
                 pending = False
+            elif pend_in:
+                redir_at.setdefault(len(segs) - 1, []).append(unmask(t))
+                pend_in = False
             else:
                 cur.append(t)
         if cur: segs.append(cur)
+        if mcmd != cmd and any(any("\x01" in t for t in s) and first_word(s) not in MASK_OK for s in segs):
+            yield from simple_commands(cmd0, env, depth, False, ind)  # a segment that may run its own backticks: the old, strict reading of the WHOLE command
+            return
+        segs = [[unmask(t) for t in s] for s in segs]
+        for bt in re.findall(r"`([^`]*)`", mcmd):
+            yield from simple_commands(bt, env, depth + 1)
+        def emit_redir(idx):
+            for t in redir_at.get(idx, []):
+                for inner in substs(t):
+                    yield from simple_commands(inner, env, depth + 1)
+                if re.search(r"[*?\[{]", t):
+                    yield ("$dyn", "input redirect target contains a glob or brace expansion", Seg(["<", t]))  # which file(s) it reads is decided at run time
+                    continue
+                yield ("<redir", t, Seg(["<redir", t]))  # still visible to the approval-store guard (every word of every command is checked there)
         for e in extra:
             if e[0] == "sh":
                 yield from simple_commands(e[1], env, depth + 1)
             else:
                 yield (e[1], "-c " + e[2], [e[1], "-c", e[2]])
-        for seg in segs:
+        for si, seg in enumerate(segs):
+            yield from emit_redir(si - 1)
             for t in seg:
                 for inner in substs(t):
                     yield from simple_commands(inner, env, depth + 1)
@@ -245,16 +349,24 @@ def main():
             if not seg:
                 env.update(assigns)  # `VAR=stripe;` alone sets a shell variable for later commands
                 continue
+            raw_seg = seg  # as typed, before $VAR expansion: the heredoc file below is keyed by what the command wrote
+            seg_ind = ind or via_xargs or bool(re.search(r"\$|`", raw_seg[0]))  # a variable command word or xargs: the program is reached indirectly
             seg = [expand(t, env) for t in seg]
             if re.search(r"\s", seg[0]):  # e.g. `env -S "stripe refunds create"`: the command word is a whole command string
-                yield from simple_commands(" ".join(seg), dict(env), depth + 1)
+                yield from simple_commands(" ".join(seg), dict(env), depth + 1, True, True)
                 continue
             prog = seg[0].rsplit("/", 1)[-1]
-            if prog in INTERP and len(seg) > 1 and seg[1] in hd_files and len(re.findall(r"(?:>\s*|\btee\s+(?:-a\s+)?|\b(?:cp|mv|ln|install|rsync|ditto|dd)\b[^\n;&|]*?\s)" + re.escape(seg[1]) + r"(?![\w./-])", cmd)) == 1 and not re.search(r">>\s*" + re.escape(seg[1]), cmd):
-                # the file is written exactly once, by the quoted heredoc (never appended, copied or linked over), and may be run any number of times: judge its text as inline code of this interpreter
-                yield (prog, "-c " + hd_files[seg[1]], [prog, "-c", hd_files[seg[1]]])
+            hk = next((k for k in hd_files if k == raw_seg[1] or expand(k, env) == seg[1]), None) if len(seg) > 1 else None
+            WR = r"(?:>\s*|\btee\s+(?:-a\s+)?|\b(?:cp|mv|ln|install|rsync|ditto|dd)\b[^\n;&|]*?\s)[^\s;&|<>]*"
+            if (prog in INTERP or prog in SHELLS) and hk is not None and only_written_and_run(hk.rsplit("/", 1)[-1], segs) and len(re.findall(WR + re.escape(hk.rsplit("/", 1)[-1]) + r"(?![\w./-])", cmd)) == 1 and not re.search(r">>\s*[^\s;&|<>]*" + re.escape(hk.rsplit("/", 1)[-1]), cmd):
+                # the file is written exactly once (matched by name, so a second write through another spelling of the path counts), by the quoted heredoc (never appended, copied or linked over),
+                # and may be run any number of times: judge its text like the heredoc itself - as inline code of this interpreter, or as a shell script
+                if prog in SHELLS:
+                    yield from simple_commands(hd_files[hk], dict(env), depth + 1, True, ind)
+                else:
+                    yield (prog, "-c " + hd_files[hk], Seg([prog, "-c", hd_files[hk]]))
                 continue
-            if prog in created or seg[0] in created or (prog in SHELLS | INTERP and any(t in created or t.rsplit("/", 1)[-1] in created for t in seg[1:])):
+            if prog in created or seg[0] in created or (prog in SHELLS | INTERP and any(t in created or t.rsplit("/", 1)[-1] in created for t in script_args(prog, seg))):
                 yield ("$dyn", "runs a file this same command wrote, copied or linked", seg)
                 continue
             if prog in ("cp", "ln", "mv", "install", "rsync", "ditto", "tee"):
@@ -287,6 +399,8 @@ def main():
                 if cut is not None:
                     scan = scan[:cut + 1]
             stdin_flag = any(t in ("-", "-s") or t.startswith("/dev/") for t in scan)
+            if prog in SHELLS | INTERP and si in redir_segs and prog not in hd_interps and not any(SCRIPT_EXT.search(t) or CODEOPT.match(t) for t in seg[1:]):
+                stdin_flag = True  # `python3 < file` / `bash -o x < file`: the code comes from the redirect, which is not judged (a script FILE argument makes it plain data)
             if prog in ("source", ".") and (not seg[1:] or any(t.startswith("/dev/") for t in seg[1:])):
                 yield ("$dyn", "source from stdin or process substitution", seg)
                 continue
@@ -339,7 +453,7 @@ def main():
                 for t in seg[i + 1:]:
                     if t in (";", "+"): break
                     sub.append(t)
-                yield from simple_commands(" ".join(shlex.quote(x) for x in sub), dict(env), depth + 1)
+                yield from simple_commands(" ".join(shlex.quote(x) for x in sub), dict(env), depth + 1, True, True)
             # generic fallback: a program that wraps another (watch, flock, su -c, tmux, script -c, env -S, command -p, exec -a ...) is judged by the queued
             # programs its arguments name; data-only programs (git, echo, grep, ...) are skipped so a commit message that mentions a command is not a command
             flat = list(seg)
@@ -352,7 +466,7 @@ def main():
             for i, t in enumerate(flat):
                 p = t.rsplit("/", 1)[-1]
                 p = re.sub(r"^(npm|jsr):", "", p)       # deno run npm:stripe
-                p = re.split(r"[:@]", p, 1)[0] or p     # image/package tags and digests: stripe/stripe-cli:latest, stripe@1.2.3
+                p = re.split(r"[:@]", p, maxsplit=1)[0] or p  # image/package tags and digests: stripe/stripe-cli:latest, stripe@1.2.3
                 if p == "stripe-cli":  # docker run ... stripe/stripe-cli refunds create
                     p = "stripe"
                 rest = flat[i + 1:]
@@ -360,8 +474,13 @@ def main():
                     yield ("$dyn", "queued program with data-driven arguments (xargs, substitution, glob)", seg)
                     break
                 if i > 0 and prog not in DATA_ONLY and p in QPROGS:
-                    yield (p, " ".join(rest), [p] + rest)
-            yield (prog, " ".join(seg[1:]), seg)
+                    wrapped = Seg([p] + rest)
+                    wrapped.ind = True
+                    yield (p, " ".join(rest), wrapped)
+            final = Seg(seg)
+            final.ind = seg_ind
+            yield (prog, " ".join(seg[1:]), final)
+        yield from emit_redir(len(segs) - 1)
 
     def redact_tokens(seg):
         out, prev = [], ""
@@ -414,19 +533,26 @@ def main():
                 break
             if any("bash" in a and bash_match(a["bash"], prog, argv) for a in cfg["auto"]):
                 continue
+            seg_ind = bool(getattr(seg, "ind", False))
             for r in cfg["queued"]:
-                if "bash" in r and bash_match(r["bash"], prog, argv):
+                if "bash" in r and bash_match(r["bash"], prog, argv, seg_ind):
                     hit, action = r, redact_tokens(seg)
                     break
-            if not hit and prog in INTERP:
-                # inline code (perl -e / ruby -e / awk system() / python -c / node -e): judge the code text as if it were the argv of each named program it mentions
+            if not hit and prog in INTERP and EXEC.search(argv):
+                # inline code (perl -e / ruby -e / awk system() / python -c / node -e) that CAN run a program or open a connection: judge the code text as if it were the argv of
+                # each named program it mentions. Code that cannot (a string edit, a markdown rewrite that says refund or gh) is data and is not judged here.
                 for r in cfg["queued"]:
                     progs = ref(r.get("bash", {}).get("prog"))
                     if not isinstance(progs, list) or set(progs) & (SHELLS | INTERP):
                         continue
                     for p in progs:
-                        if re.search(r"(?<![\w-])" + re.escape(p) + r"(?![\w-])", argv) and bash_match(r["bash"], p, argv):
-                            hit, action = r, "%s (inline code) %s" % (prog, redact_tokens(seg))
+                        for m in re.finditer(r"(?<![\w-])" + re.escape(p) + r"(?![\w-])", argv):
+                            # the text from the name onward, quotes / commas / brackets blanked: subprocess.run(["gh","pr","merge"]) and system("gh pr merge --admin") read as `gh pr merge ...`
+                            tail = re.sub(r"[\x22\x27,\[\]()]", " ", argv[m.end():]).strip()
+                            if bash_match(r["bash"], p, argv, True) or bash_match(r["bash"], p, tail, True):
+                                hit, action = r, "%s (inline code) %s" % (prog, redact_tokens(seg))
+                                break
+                        if hit:
                             break
                     if hit:
                         break

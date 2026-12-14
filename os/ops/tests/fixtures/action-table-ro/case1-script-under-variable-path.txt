@@ -1,0 +1,5 @@
+S=@SCR@
+cat > $S/closed.sh <<'EOF'
+for n in 12 13 14; do gh pr view $n --json state --jq .state; done
+EOF
+bash $S/closed.sh 2
