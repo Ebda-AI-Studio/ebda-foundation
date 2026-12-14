@@ -62,6 +62,8 @@ for script in "$ROOT/ops/merge-gate.sh" "$ROOT/os/ops/merge-gate.sh"; do
   [ "$rc" = 0 ] && ok "$n: no open issue + green push run merges" || no "$n: clean main refused (rc=$rc): $out"
   out="$(run_label "$script" "$T/labels-none" "cat $T/main-green.json" MERGE_GATE_MAIN_ISSUES_CMD="false")"; rc=$?
   [ "$rc" = 1 ] && grep -q "lookup failed; fails closed" <<<"$out" && ok "$n: an erroring issue lookup refuses (fail closed, says so)" || no "$n: lookup error did not refuse (rc=$rc): $out"
+  t0=$SECONDS; out="$(run_label "$script" "$T/labels-none" "cat $T/main-green.json" MERGE_GATE_MAIN_ISSUES_CMD="sleep 30" MERGE_GATE_LOOKUP_TIMEOUT_S=1)"; rc=$?
+  [ "$rc" = 1 ] && [ $((SECONDS - t0)) -lt 15 ] && grep -q "lookup failed; fails closed" <<<"$out" && ok "$n: a HUNG issue lookup is cut off by the timeout and refuses (fail closed), never stalls" || no "$n: hung lookup not bounded (rc=$rc, $((SECONDS - t0))s): $out"
   out="$(run_label "$script" "$T/labels-fix" "cat $T/main-green.json" MERGE_GATE_MAIN_ISSUES_CMD="false")"; rc=$?
   [ "$rc" = 0 ] && ok "$n: fixes-main-red PR is not blocked by a failing issue lookup" || no "$n: fix PR blocked by lookup error (rc=$rc)"
 done

@@ -76,6 +76,12 @@ fi
 # test seams: MERGE_GATE_FILES_CMD (changed paths, one per line), MERGE_GATE_DIFF_CMD (the PR diff), MERGE_GATE_COMMENTS_CMD (JSON array of {login,body}),
 #             MERGE_GATE_AUTHOR_SESSION_CMD (head commit message), MERGE_GATE_REVIEW_SESSION_CMD (the review artifact description); with MERGE_GATE_VIEW_CMD
 #             set an unset seam reads as empty. MERGE_GATE_LABELS_CMD (PR label names, one per line), MERGE_GATE_MAIN_RUNS_CMD (the main run list JSON), MERGE_GATE_MAIN_ISSUES_CMD (open issues JSON: number,title,labels).
+bounded() { # bounded <cmd...>: run with a wall-clock limit (timeout, else perl alarm, else unbounded); a timeout is a non-zero exit
+  local s="${MERGE_GATE_LOOKUP_TIMEOUT_S:-30}"
+  if command -v timeout >/dev/null 2>&1; then timeout "$s" "$@"
+  elif command -v perl >/dev/null 2>&1; then perl -e 'alarm shift; exec @ARGV' "$s" "$@"
+  else "$@"; fi
+}
 canon_labels() {
   if [ -n "${MERGE_GATE_LABELS_CMD:-}" ]; then eval "$MERGE_GATE_LABELS_CMD"
   else gh pr view "$pr" --repo "$repo" --json labels --jq '.labels[].name'; fi
@@ -101,9 +107,10 @@ canon_verdict() {
     esac
     # the scheduled full lane / nightly are not push runs: ci.yml notify-failure opens ONE issue labelled ci-main-red (title "CI full lane is red on main")
     # while main is red there, so an OPEN such issue also makes main red. A lookup that errors refuses (fail closed, never assume green).
-    if [ -n "${MERGE_GATE_MAIN_ISSUES_CMD:-}" ]; then issues="$(eval "$MERGE_GATE_MAIN_ISSUES_CMD" 2>/dev/null)" || issues="__ERR__"
+    # time-bounded (MERGE_GATE_LOOKUP_TIMEOUT_S, default 30): a hung `gh` can never stall the gate; a timeout is an error, so it refuses (fail closed)
+    if [ -n "${MERGE_GATE_MAIN_ISSUES_CMD:-}" ]; then issues="$(bounded bash -c "$MERGE_GATE_MAIN_ISSUES_CMD" 2>/dev/null)" || issues="__ERR__"
     elif [ -n "${MERGE_GATE_VIEW_CMD:-}" ]; then issues="[]"
-    else issues="$(gh issue list --repo "$repo" --state open --limit 100 --json number,title,labels 2>/dev/null)" || issues="__ERR__"; fi
+    else issues="$(bounded gh issue list --repo "$repo" --state open --limit 100 --json number,title,labels 2>/dev/null)" || issues="__ERR__"; fi
     [ "$issues" != "__ERR__" ] || { echo "refuse:could not read the open main-red issues (lookup failed; fails closed); only PRs labelled fixes-main-red may merge (canon M02)"; return 0; }
     last="$(jq -r '[.[] | select(((.labels // []) | map(.name // .) | index("ci-main-red")) or ((.title // "") | test("red on main"; "i")))] | first // empty | "#\(.number)"' <<<"$issues" 2>/dev/null)" \
       || { echo "refuse:could not parse the open main-red issues (fails closed); only PRs labelled fixes-main-red may merge (canon M02)"; return 0; }

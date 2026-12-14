@@ -1,0 +1,1 @@
+- FALLBACK-ISSUE-LOOKUP-1 (ops/merge-gate.sh, os/ops/merge-gate.sh, os/ops/fallback.sh, os/tests/merge-gate-canon.test.sh): the gate issue lookup is time-bounded (fail closed on a timeout); fallback waits up to 5 s for a started drain loop to show (CI main red after #327)
