@@ -12,8 +12,12 @@ T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 export HOME="$T/home"; mkdir -p "$HOME/.claude/handoff" "$T/bin"
 FULL=aaaaaaa1bbbbbbb2cccccccc3ddddddd4eeeeeee
 SHORT=aaaaaaa1bbbbbbb2
+MOVED=aaaaaaa1bbbbbbb2ffffffff9999999988888888
 cat > "$T/view.json" <<J
 {"state":"OPEN","headRefOid":"$FULL","mergeable":"MERGEABLE","statusCheckRollup":[{"__typename":"CheckRun","name":"Gate","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-11-30T08:00:00Z","completedAt":"2026-11-30T08:01:00Z"}]}
+J
+cat > "$T/view-short.json" <<J
+{"state":"OPEN","headRefOid":"$SHORT","mergeable":"MERGEABLE","statusCheckRollup":[{"__typename":"CheckRun","name":"Gate","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-11-30T08:00:00Z","completedAt":"2026-11-30T08:01:00Z"}]}
 J
 echo '[{"workflowName":"CI","conclusion":"success","headSha":"greengreen00","createdAt":"2026-11-30T07:00:00Z"}]' > "$T/main-green.json"
 : > "$T/labels-none"
@@ -33,7 +37,7 @@ run() { # run <script> <mq true|false> [extra env...]
   local script="$1" mq="$2"; shift 2
   : > "$T/gh.log"
   env "$@" PATH="$T/bin:$PATH" FAKE_LOG="$T/gh.log" MERGE_GATE_MQ_ON="$mq" MERGE_GATE_MQ_SLEEP=0 \
-    MERGE_GATE_VIEW_CMD="cat $T/view.json" MERGE_GATE_REQUIRED_JSON='["Gate"]' MERGE_GATE_LABELS_CMD="cat $T/labels-none" \
+    MERGE_GATE_VIEW_CMD="cat ${VIEW:-$T/view.json}" MERGE_GATE_REQUIRED_JSON='["Gate"]' MERGE_GATE_LABELS_CMD="cat $T/labels-none" \
     MERGE_GATE_MAIN_RUNS_CMD="cat $T/main-green.json" MERGE_GATE_MAX_TICKS=2 \
     bash "$script" 7 "$SHORT" --repo Acme/widget --workflows "$T" --polls 1 --interval 0 2>&1
 }
@@ -51,8 +55,12 @@ for script in "$ROOT/ops/merge-gate.sh" "$ROOT/os/ops/merge-gate.sh"; do
   out="$(run "$script" true FAKE_FULL=$FULL FAKE_GQL="false MERGED")"; rc=$?
   [ "$rc" = 0 ] && ok "$n: queue repo, already merged by the queue -> exit 0" || no "$n: merged exit $rc: $out"
 
-  out="$(run "$script" true FAKE_FULL=$SHORT FAKE_GQL="true OPEN")"; rc=$?; log="$(cat "$T/gh.log")"
-  [ "$rc" != 0 ] && ! grep -q "pr merge" <<<"$log" && ok "$n: queue repo, no full 40-char sha -> nothing merged" || no "$n: merged on a short sha (rc=$rc): $log"
+  # TOCTOU: the head moved after the green polls (a fresh `pr view` would answer MOVED). The merge must stay pinned to the EVALUATED sha.
+  out="$(run "$script" true FAKE_FULL=$MOVED FAKE_GQL="true OPEN")"; rc=$?; log="$(cat "$T/gh.log")"
+  [ "$rc" = 0 ] && grep -q -- "--match-head-commit $FULL" <<<"$log" && ! grep -q -- "$MOVED" <<<"$log" && ok "$n: queue repo pins the merge to the evaluated sha, never a re-read (moved) head" || no "$n: merge not pinned to the evaluated sha (rc=$rc): $log"
+
+  out="$(VIEW="$T/view-short.json" run "$script" true FAKE_FULL=$FULL FAKE_GQL="true OPEN")"; rc=$?; log="$(cat "$T/gh.log")"
+  [ "$rc" != 0 ] && ! grep -q "pr merge" <<<"$log" && ok "$n: queue repo, evaluated sha not a full 40-char oid -> nothing merged" || no "$n: merged on a short evaluated sha (rc=$rc): $log"
 
   out="$(run "$script" true FAKE_FULL=$FULL FAKE_GQL="true OPEN" FAKE_MERGE_RC=1)"; rc=$?
   [ "$rc" = 1 ] && ok "$n: queue repo, gh pr merge failing propagates" || no "$n: merge failure swallowed (rc=$rc)"

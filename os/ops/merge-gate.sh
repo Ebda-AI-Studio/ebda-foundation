@@ -216,8 +216,10 @@ merge_pr() { # merge_pr <method>
   local m="$1" mq full q=""
   mq="${MERGE_GATE_MQ_ON:-$(gh api "repos/$repo/rules/branches/main" --jq 'any(.[]; .type=="merge_queue")' 2>/dev/null)}"
   if [ "$mq" != true ]; then gh pr merge "$pr" --repo "$repo" "--$m" --delete-branch --match-head-commit "$sha"; return $?; fi
-  full="$(gh pr view "$pr" --repo "$repo" --json headRefOid --jq .headRefOid 2>/dev/null)"
-  [[ "$full" =~ ^[0-9a-f]{40}$ ]] || { echo "merge-gate: merge queue repo: could not resolve the full 40-char head sha of PR $pr; not merging" >&2; return 2; }
+  # Pin to the EVALUATED commit ($sha comes from the same PR read the checks were judged on, already the full oid). Never re-read the head
+  # here: a push between the green polls and this call would be merged unreviewed (TOCTOU). A non-40-hex $sha refuses.
+  full="$sha"
+  [[ "$full" =~ ^[0-9a-f]{40}$ ]] || { echo "merge-gate: merge queue repo: the evaluated head sha of PR $pr is not a full 40-char oid; not merging" >&2; return 2; }
   gh pr merge "$pr" --repo "$repo" "--$m" --match-head-commit "$full" || return $?
   for _ in 1 2 3 4 5; do
     q="$(gh api graphql -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){isInMergeQueue state}}}' -f o="${repo%%/*}" -f r="${repo#*/}" -F n="$pr" --jq '.data.repository.pullRequest | "\(.isInMergeQueue) \(.state)"' 2>/dev/null)"
