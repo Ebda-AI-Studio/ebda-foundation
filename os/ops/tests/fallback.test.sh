@@ -11,6 +11,15 @@ _pass=0; _fail=0
 pass() { echo "PASS: $1"; _pass=$((_pass+1)); }
 fail() { echo "FAIL: $1"; _fail=$((_fail+1)); }
 alive() { ps -p "$1" >/dev/null 2>&1; }
+# Evidence for a failure that only shows on a loaded Linux runner (main red 2026-12-14: on state / pid not live / status / duplicate): what `on` said, what
+# the drain stub logged, every process that looks like a drain with its state and parents, the recorded pids. Every line starts with `Error:` so the OS
+# suites summary (which keeps only FAIL/Error lines) prints it.
+diag() {
+  { echo "--- on.out"; cat "$T/on.out" 2>/dev/null; echo "--- drain.args"; cat "$T/drain.args" 2>/dev/null
+    echo "--- fallback state"; ls -la "$T/state/fallback" "$T/state/drain" 2>&1; for f in "$T"/state/fallback/*.pid; do echo "$f: $(cat "$f" 2>/dev/null)"; done
+    echo "--- fallback logs"; tail -5 "$T"/state/fallback/*.log 2>&1
+    echo "--- processes"; ps -eo pid,ppid,pgid,sid,stat,etimes,command 2>/dev/null | grep -E 'drain|perl|sleep 300|PID' | grep -v grep; } 2>&1 | sed 's/^/Error: diag /'
+}
 mkdir -p "$T/home/.claude/handoff" "$T/state" "$T/proj/biz/store/scripts/ci" "$T/proj/biz/wa" "$T/proj/biz/fdn/ops" "$T/bin"
 echo '#!/bin/sh' > "$T/proj/biz/store/scripts/ci/merge-gate.sh"; echo '#!/bin/sh' > "$T/proj/biz/fdn/ops/merge-gate.sh"   # wa has NO gate file on purpose
 cat > "$T/repos.json" <<EOF
@@ -71,17 +80,17 @@ sleep 1
 { [ "$(wc -l < "$T/drain.args" | tr -d ' ')" = 2 ] && grep -q 't-wa: refused, its gate' "$T/on.out"; } && pass "a repo whose gate file is missing is refused (no drain, no default gate)" || { fail "wa refusal"; cat "$T/on.out"; }
 grep -q '"A check", "B check"' "$T/drain.req" && pass "the foundation's required-checks JSON reaches drain as DRAIN_REQUIRED_JSON" || { fail "required json"; cat "$T/drain.req"; }
 grep -q -- '--freeze' "$T/drain.args" && fail "freeze present" || pass "no --freeze (fallback only merges)"
-{ [ -f "$T/state/drain/t-store.enabled" ] && [ ! -f "$T/state/drain/t-store.stop" ] && [ "$(cat "$T/state/fallback/mode")" = on ]; } && pass "on: enabled file touched, stop file absent, mode=on" || fail "on state"
-P1="$(cat "$T/state/fallback/t-store.pid")"; alive "$P1" && pass "recorded pid is live" || fail "pid not live"
+{ [ -f "$T/state/drain/t-store.enabled" ] && [ ! -f "$T/state/drain/t-store.stop" ] && [ "$(cat "$T/state/fallback/mode")" = on ]; } && pass "on: enabled file touched, stop file absent, mode=on" || { fail "on state"; diag; }
+P1="$(cat "$T/state/fallback/t-store.pid")"; alive "$P1" && pass "recorded pid is live" || { fail "pid not live"; diag; }
 [ "$rc" = 0 ] && pass "on exits 0 when at least one loop runs" || fail "on rc=$rc"
 
 # --- 2. status
 FB bash "$OPS/fallback.sh" status > "$T/st.out" 2>&1
-{ grep -q 'fallback: on' "$T/st.out" && grep -q "t-store: running (pid $P1, ours)" "$T/st.out" && grep -q 'last merge: #7' "$T/st.out" && grep -q 'lease: free' "$T/st.out" && grep -q 't-wa: not running' "$T/st.out" && grep -q 'hands: not armed' "$T/st.out"; } && pass "status reports loops, lease, last merge, hands mode" || { fail "status"; cat "$T/st.out"; }
+{ grep -q 'fallback: on' "$T/st.out" && grep -q "t-store: running (pid $P1, ours)" "$T/st.out" && grep -q 'last merge: #7' "$T/st.out" && grep -q 'lease: free' "$T/st.out" && grep -q 't-wa: not running' "$T/st.out" && grep -q 'hands: not armed' "$T/st.out"; } && pass "status reports loops, lease, last merge, hands mode" || { fail "status"; cat "$T/st.out"; diag; }
 
 # --- 3. second on does not start a duplicate
 FB bash "$OPS/fallback.sh" on > "$T/on2.out" 2>&1; sleep 1
-{ [ "$(wc -l < "$T/drain.args" | tr -d ' ')" = 2 ] && grep -q 'already running' "$T/on2.out"; } && pass "on twice does not start a second loop" || { fail "duplicate"; cat "$T/on2.out"; }
+{ [ "$(wc -l < "$T/drain.args" | tr -d ' ')" = 2 ] && grep -q 'already running' "$T/on2.out"; } && pass "on twice does not start a second loop" || { fail "duplicate"; cat "$T/on2.out"; diag; }
 
 # --- 4. off: stop file written, enabled removed, ONLY the recorded drain pid is signalled; an unrelated process with a recorded pid is not
 sleep 300 & DECOY=$!
