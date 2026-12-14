@@ -129,7 +129,7 @@ canon_verdict() {
     [ "$issues" != "__ERR__" ] || { echo "refuse:could not read the open main-red issues (lookup failed; fails closed); only PRs labelled fixes-main-red may merge (canon M02)"; return 0; }
     last="$(jq -r '[.[] | select(((.labels // []) | map(.name // .) | index("ci-main-red")) or ((.title // "") | test("red on main"; "i")))] | first // empty | "#\(.number)"' <<<"$issues" 2>/dev/null)" \
       || { echo "refuse:could not parse the open main-red issues (fails closed); only PRs labelled fixes-main-red may merge (canon M02)"; return 0; }
-    [ -z "$last" ] || { echo "refuse:main is red (open main-red issue $last); only PRs labelled fixes-main-red may merge (canon M02)"; return 0; }
+    [ -z "$last" ] || { echo "refuse:main is red (open main-red issue $last); only PRs labelled fixes-main-red may merge (canon M02). After the fix merges, a green full run closes the issue: gh workflow run ci.yml --repo $repo --ref main -f mutation=true"; return 0; }
   fi
   # D05-002 Ahmad-final on money/auth paths and destructive migrations
   local files cand excl mig sens diff comments logins
@@ -203,6 +203,22 @@ view() {
   else gh pr view "$pr" --repo "$repo" --json headRefOid,mergeable,statusCheckRollup; fi
 }
 dh=(); [ "$defer" = 1 ] && dh=(--defer-heavy)
+# Merge. On a repo whose main has a merge_queue rule GitHub refuses --delete-branch and wants the FULL 40-char sha: enqueue without -d and
+# exit 0 only when the PR is really queued (or already merged). No queue: today's behaviour. MERGE_GATE_MQ_ON (true|false) is the test seam.
+merge_pr() { # merge_pr <method>
+  local m="$1" mq full q="" i
+  mq="${MERGE_GATE_MQ_ON:-$(gh api "repos/$repo/rules/branches/main" --jq 'any(.[]; .type=="merge_queue")' 2>/dev/null)}"
+  if [ "$mq" != true ]; then gh pr merge "$pr" --repo "$repo" "--$m" --delete-branch --match-head-commit "$sha"; return $?; fi
+  full="$(gh pr view "$pr" --repo "$repo" --json headRefOid --jq .headRefOid 2>/dev/null)"
+  [[ "$full" =~ ^[0-9a-f]{40}$ ]] || { echo "merge-gate: merge queue repo: could not resolve the full 40-char head sha of PR $pr; not merging" >&2; return 2; }
+  gh pr merge "$pr" --repo "$repo" "--$m" --match-head-commit "$full" || return $?
+  for i in 1 2 3 4 5; do
+    q="$(gh api graphql -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){isInMergeQueue state}}}' -f o="${repo%%/*}" -f r="${repo#*/}" -F n="$pr" --jq '.data.repository.pullRequest | "\(.isInMergeQueue) \(.state)"' 2>/dev/null)"
+    case "$q" in "true "*) echo "merge-gate: PR $pr is in the merge queue"; return 0 ;; *" MERGED") echo "merge-gate: PR $pr already merged by the queue"; return 0 ;; esac
+    sleep "${MERGE_GATE_MQ_SLEEP:-3}"
+  done
+  echo "merge-gate: PR $pr was NOT confirmed in the merge queue (last: ${q:-unreadable}); treat as not merged" >&2; return 2
+}
 deadline=$((SECONDS + ${MERGE_GATE_MAX_WAIT_S:-$((maxmin * 60))})); streak=0; sha=""; ticks=0
 while :; do
   json="$(view 2>/dev/null)" || json=""
@@ -218,7 +234,7 @@ while :; do
           if [ "$defer" = 1 ]; then echo "$(date -u +%FT%TZ) DEFER-HEAVY used: $repo#$pr at $sha" >> "${MERGE_GATE_DEFER_LOG:-$HOME/.claude/handoff/merge-gate-defer.log}"; fi
           if [ "$dry" = 1 ]; then echo "merge-gate: DRY RUN, would merge $pr at $sha"; exit 0; fi
           if [ -n "${MERGE_GATE_MERGE_CMD:-}" ]; then eval "$MERGE_GATE_MERGE_CMD"; exit $?; fi
-          gh pr merge "$pr" --repo "$repo" "--$method" --delete-branch --match-head-commit "$sha"; exit $?
+          merge_pr "$method"; exit $?
         fi ;;
     refuse:*) echo "merge-gate: REFUSED PR $pr: ${v#refuse:}" >&2; exit 1 ;;
     *) streak=0; echo "merge-gate: waiting (${v#wait:})" ;;

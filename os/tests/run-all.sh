@@ -28,6 +28,7 @@ echo "== cutover-gate =="; T0=$SECONDS; bash "$ROOT/os/tests/cutover-gate.test.s
 echo "== force-purge-check =="; T0=$SECONDS; bash "$ROOT/os/tests/force-purge-check.test.sh" || rc=1; slow "force-purge-check"
 echo "== drain =="; T0=$SECONDS; bash "$ROOT/os/tests/drain.test.sh" || rc=1; slow "drain"
 echo "== merge-gate-canon =="; T0=$SECONDS; bash "$ROOT/os/tests/merge-gate-canon.test.sh" || rc=1; slow "merge-gate-canon"
+echo "== merge-gate-queue =="; T0=$SECONDS; bash "$ROOT/os/tests/merge-gate-queue.test.sh" || rc=1; slow "merge-gate-queue"
 echo "== ops suites ==";       T0=$SECONDS; bash "$ROOT/os/ops/run-tests.sh" "$@" || rc=1; slow "ops suites"
 echo "== linux-smoke ==";      T0=$SECONDS; bash "$ROOT/os/tests/linux-smoke.test.sh" || rc=1; slow "linux-smoke"
 [ "$rc" -eq 0 ] && echo "os run-all: PASS" || echo "os run-all: FAIL"

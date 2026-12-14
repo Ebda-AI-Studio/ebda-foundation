@@ -51,7 +51,7 @@ echo '[{"number":5,"title":"unrelated bug","labels":[{"name":"bug"}]}]' > "$T/is
 for script in "$ROOT/ops/merge-gate.sh" "$ROOT/os/ops/merge-gate.sh"; do
   n="${script#"$ROOT"/}"
   out="$(run_label "$script" "$T/labels-none" "cat $T/main-green.json" MERGE_GATE_MAIN_ISSUES_CMD="cat $T/issue-label.json")"; rc=$?
-  [ "$rc" = 1 ] && grep -q "open main-red issue #1427" <<<"$out" && grep -q "fixes-main-red" <<<"$out" && ok "$n: open ci-main-red issue + green push run refuses a normal PR" || no "$n: open main-red issue did not refuse (rc=$rc): $out"
+  [ "$rc" = 1 ] && grep -q "open main-red issue #1427" <<<"$out" && grep -q "fixes-main-red" <<<"$out" && grep -qF "gh workflow run ci.yml --repo Acme/widget --ref main -f mutation=true" <<<"$out" && ok "$n: open ci-main-red issue + green push run refuses a normal PR and prints the unblock command" || no "$n: open main-red issue did not refuse (rc=$rc): $out"
   out="$(run_label "$script" "$T/labels-none" "cat $T/main-green.json" MERGE_GATE_MAIN_ISSUES_CMD="cat $T/issue-title.json")"; rc=$?
   [ "$rc" = 1 ] && grep -q "#9" <<<"$out" && ok "$n: an open issue titled 'red on main' (no label) refuses too" || no "$n: title match did not refuse (rc=$rc): $out"
   out="$(run_label "$script" "$T/labels-fix" "cat $T/main-green.json" MERGE_GATE_MAIN_ISSUES_CMD="cat $T/issue-label.json")"; rc=$?
