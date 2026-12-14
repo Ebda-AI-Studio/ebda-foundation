@@ -93,7 +93,7 @@ def main():
     INLINE_ARG = re.compile(r"^(-c|-e|-p|--eval|--print)\s")
     # inline code is DATA (a string, a markdown edit) unless it can run a program or open a connection: only then is a queued name or a payment
     # host inside it judged. Anything that executes, spawns, evals or talks to the network (python, node, perl, ruby, php, awk) counts.
-    EXEC = re.compile(r"subprocess|os\.(system|exec\w*|popen|spawn\w*)|popen|\bpty\b|child_process|worker_threads|\bexec(?!ut)|\beval\b|spawn|check_output|\bfetch\b|urllib|requests|httpx|aiohttp|http\.client|httplib|socket|smtplib|nodemailer|sendmail|ftplib|telnetlib|xmlrpc|websocket|Net::|LWP|open-uri|\bssl\b|\bconnect\s*\(|\bsystem\s*[(\x22\x27]|\bqx[\s{(/]|%x|passthru|proc_open|Open3|file_get_contents|fopen\s*\(|curl|wget|axios|undici|node-fetch|XMLHttp|__import__|importlib|\x60|\|\s*getline|\|&|print[^;\n]*\|\s*[\x22\x27]|\b(import|require|from)\b[^;\n]{0,40}\b(https?|net|tls|ssl|dgram|http2|child_process|open-uri)\b", re.I)
+    EXEC = re.compile(r"subprocess|os\.(system|exec\w*|popen|spawn\w*)|popen|\bpty\b|child_process|worker_threads|\bexec(?!ut)|\beval\b|spawn|check_output|\bfetch\b|urllib|requests|httpx|aiohttp|http\.client|httplib|socket|smtplib|nodemailer|sendmail|ftplib|telnetlib|xmlrpc|websocket|Net::|LWP|HTTP::|IO::|readpipe|\bopen\b[^;\n]{0,40}\||open-uri|\bssl\b|\bconnect\s*\(|\bsystem\s*[(\x22\x27]|\bqx[\s{(/]|%x|passthru|proc_open|Open3|file_get_contents|fopen\s*\(|curl|wget|axios|undici|node-fetch|XMLHttp|__import__|importlib|\x60|\|\s*getline|\|&|print[^;\n]*\|\s*[\x22\x27]|\b(import|require|from)\b[^;\n]{0,40}\b(https?|net|tls|ssl|dgram|http2|child_process|open-uri)\b", re.I)
     def bash_match(spec, prog, argv, ind=False):
         progs = ref(spec.get("prog"))
         if progs is not None and prog not in progs:
@@ -244,6 +244,18 @@ def main():
                         return False
         return True
 
+    DYN_CH = re.compile(r"[$\x22\x27*?\[{\\`~]")
+
+    def dynamic_write(hk, cmd):
+        """true when the script name itself is not plain text, or ANY write in the command (redirect, tee, cp, mv, ln, install, dd ...) has a target whose file
+        name part is built at run time ($X, quotes, glob, brace, backslash): it could be the same file spelled another way, so the heredoc text cannot be trusted."""
+        if DYN_CH.search(hk.rsplit("/", 1)[-1]):
+            return True
+        targets = re.findall(r">>?\|?[ \t]*([^\s;&|<>]+)", cmd)
+        for m in re.finditer(r"\b(?:tee|cp|mv|ln|install|rsync|ditto|dd)\b([^\n;&|]*)", cmd):
+            targets += [t for t in m.group(1).split() if not t.startswith("-")]
+        return any(DYN_CH.search(t.rsplit("/", 1)[-1]) for t in targets)
+
     def simple_commands(cmd, env, depth=0, mask=True, ind=False):
         """yield (prog, argv_string, tokens) for every simple command, recursively; raises ValueError on an unbalanced quote."""
         if depth > 6:
@@ -267,12 +279,18 @@ def main():
                     extra.append(("sh", m.group(4)))
                 elif b in INTERP:
                     extra.append(("code", b, m.group(4)))
+        for m in HEREDOC.finditer(cmd):
+            if not m.group(1):  # an UNQUOTED delimiter: the shell expands $(...) and backticks in the body, so those commands run
+                for inner in substs(m.group(4)) + re.findall(r"`([^`]*)`", m.group(4)):
+                    extra.append(("sh", inner))
         has_heredoc = bool(HEREDOC.search(cmd))
         cmd = HEREDOC.sub(lambda m: m.group(3), cmd)
         # a backtick inside SINGLE quotes is plain text for the shell (a grep regex, a markdown snippet); it is read as a command substitution only when the
         # command word of that segment could run it itself (perl, ruby, php, a shell, eval) - see MASK_OK
         # (not when the command has a `#` comment or a $'..' string: a quote inside those would desync the quote tracking and hide a live backtick)
         mcmd = mask_bt(cmd) if (mask and "`" in cmd and not re.search(r"#|\$" + chr(39) + r"|\$\(|\$\{|[<>]\(", cmd)) else cmd
+        if "`" in mcmd and mcmd != cmd:
+            mcmd = cmd  # a backtick left OUTSIDE the single quotes means the quote tracking cannot be trusted (a real substitution can open a quote): strict reading of the raw text
         toks, segs, cur = lex(mcmd), [], []
         created, pending, pend_in = set(), False, False  # names this command writes (> >> tee cp mv ln install): running one in the same command is denied
         redir_at, redir_segs = {}, set()  # `< file` targets are data read by the command before them, never a command word of their own: judged right after that command
@@ -358,7 +376,7 @@ def main():
             prog = seg[0].rsplit("/", 1)[-1]
             hk = next((k for k in hd_files if k == raw_seg[1] or expand(k, env) == seg[1]), None) if len(seg) > 1 else None
             WR = r"(?:>\s*|\btee\s+(?:-a\s+)?|\b(?:cp|mv|ln|install|rsync|ditto|dd)\b[^\n;&|]*?\s)[^\s;&|<>]*"
-            if (prog in INTERP or prog in SHELLS) and hk is not None and only_written_and_run(hk.rsplit("/", 1)[-1], segs) and len(re.findall(WR + re.escape(hk.rsplit("/", 1)[-1]) + r"(?![\w./-])", cmd)) == 1 and not re.search(r">>\s*[^\s;&|<>]*" + re.escape(hk.rsplit("/", 1)[-1]), cmd):
+            if (prog in INTERP or prog in SHELLS) and hk is not None and only_written_and_run(hk.rsplit("/", 1)[-1], segs) and not dynamic_write(hk, cmd) and len(re.findall(WR + re.escape(hk.rsplit("/", 1)[-1]) + r"(?![\w./-])", cmd)) == 1 and not re.search(r">>\s*[^\s;&|<>]*" + re.escape(hk.rsplit("/", 1)[-1]), cmd):
                 # the file is written exactly once (matched by name, so a second write through another spelling of the path counts), by the quoted heredoc (never appended, copied or linked over),
                 # and may be run any number of times: judge its text like the heredoc itself - as inline code of this interpreter, or as a shell script
                 if prog in SHELLS:
