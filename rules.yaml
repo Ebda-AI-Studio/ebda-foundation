@@ -55,7 +55,7 @@
   status: partial
   enforcer: os/ops/new-task-worktree.sh, os/ops/drain.sh
   test: os/tests/open-pr-cap.test.sh, os/tests/drain.test.sh
-  note: the open-PR cap of 15 is checked at worktree creation; the "max 2 builders" half is only the drain healing at most OS_MAX_BUILDERS (2) PRs per cycle, nothing counts running builder sessions
+  note: the open-PR cap of 15 is checked at worktree creation (a new branch is refused above it; a branch that already has an open PR is allowed); the "max 2 builders" half is only the drain healing at most OS_MAX_BUILDERS (2) PRs per cycle, nothing counts running builder sessions
 - id: D05-002
   n: 8
   rule: The reviewer is never the author's session; Ahmad is final on money/auth/destructive
