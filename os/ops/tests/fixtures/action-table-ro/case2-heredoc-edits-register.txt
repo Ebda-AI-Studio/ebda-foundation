@@ -1,0 +1,7 @@
+python3 -I - <<'EOF'
+p = '/Users/a/register/EBDA-PROGRAM-REGISTER.md'
+s = open(p).read()
+s = s.replace('| gh 2026-12-14 | merged |', '| gh 2026-12-14 | merged, refund row noted (Paymob, Kashier, Fawry, InstaPay) |')
+open(p, 'w').write(s)
+print('edited')
+EOF

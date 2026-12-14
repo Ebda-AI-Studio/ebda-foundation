@@ -1,0 +1,1 @@
+grep -rn 'Merged' notes/ | awk -F'|' '{ print $1 "|" $2 }' > @SCR@/list.txt; wc -l < @SCR@/list.txt; cp @SCR@/list.txt handoff/list.txt
