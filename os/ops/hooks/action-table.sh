@@ -526,11 +526,10 @@ def main():
         return s
 
     # --- LOCAL-ONLY (HOOK-NARROW-1215): a command whose only effect is local is allowed whatever words it contains. Local = a plain read-only / file-only tool
-    # (cat, ls, grep, sed -n ...) or inline python (`python3 -c`, first argument) that the hook can READ and that can run NOTHING: a small stdlib import set, no
-    # eval/exec/getattr/dunder, every file it opens a literal path under cfg.local.roots. Everything else falls through to the unchanged rules below, so this only
-    # ever turns a deny into an allow for code that cannot start a program or reach a network.
+    # (cat, ls, grep, head, tail, wc, diff, sed -n Np): they cannot start a program or open a connection whatever words their arguments hold. No interpreter is ever
+    # judged local; python, node, shells, scripts and git all go to the unchanged rules. Everything else falls through to the unchanged rules below, so this only
+    # ever turns a deny into an allow for a command that cannot start a program or reach a network.
     LOC = cfg.get("local") if isinstance(cfg.get("local"), dict) else None
-    PROVIDER_ID = re.compile(r"(?i)^(stripe|paymob|kashier|fawry|paypal|twilio|sendgrid|mailgun|nodemailer|smtplib|wacli|whatsapp)\w*$")
     NETCALL = re.compile(r"urllib|requests|httpx|aiohttp|http\.client|\bsocket\b|\bfetch\s*\(|axios|urlopen|https?\.request|XMLHttpRequest|\bcurl\b|\bwget\b|node-fetch|undici|WebSocket", re.I)
     def local_roots():
         rs = list(LOC.get("roots", [])) + [x for x in os.environ.get("ACTION_TABLE_LOCAL_ROOTS", "").split(":") if x]
@@ -540,87 +539,15 @@ def main():
         if rp == GR or rp.startswith(GR + os.sep):
             return False
         return any(rp == r or rp.startswith(r + os.sep) for r in local_roots())
-    # Local code may run NOTHING: no import that can start a process, open a socket or reach the OS, no eval/exec/getattr, no dunder, and every file it opens is a
-    # literal path under the roots. Everything else (script files, git, shells, node, subprocess) goes back to the unchanged rules.
-    PY_NAME_BAD = {"eval", "exec", "compile", "__import__", "getattr", "setattr", "delattr", "globals", "locals", "vars", "breakpoint", "input", "help", "builtins", "importlib",
-                   "system", "popen", "spawn", "memoryview"}
-    PY_ATTR_BAD = {"system", "popen", "modules", "environ", "environb", "getenv", "putenv", "startfile", "kill", "killpg", "load_module", "import_module", "os", "subprocess",
-                   "shutil", "socket", "ctypes", "importlib", "builtins", "codecs", "io", "rename", "symlink_to", "hardlink_to", "link_to", "home", "expanduser", "cwd"}
-    PY_PATHS = {"Path", "PurePath", "PosixPath", "PurePosixPath"}
     LOCAL_SED = re.compile(r"^[0-9$,]*p$")
-    def py_local(code, cwd):
-        import ast
-        try:
-            tree = ast.parse(code)
-        except Exception:
-            return False
-        mods = set(LOC.get("py_modules", []))
-        stores = {}
-        for n in ast.walk(tree):
-            if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del)):
-                stores[n.id] = stores.get(n.id, 0) + 1
-        consts = {}
-        for n in tree.body:
-            if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name) and isinstance(n.value, ast.Constant) and isinstance(n.value.value, str):
-                if stores.get(n.targets[0].id) == 1:
-                    consts[n.targets[0].id] = n.value.value
-        def lit(node):
-            if isinstance(node, ast.Constant) and isinstance(node.value, str):
-                return node.value
-            if isinstance(node, ast.Name):
-                return consts.get(node.id)
-            return None
-        def path_of(node):
-            """the literal path an expression stands for (a str, a name bound once to a str, Path(literal...), or those joined with /), else None"""
-            v = lit(node)
-            if v is not None:
-                return v
-            if isinstance(node, ast.Call) and getattr(node.func, "id", getattr(node.func, "attr", "")) in PY_PATHS and not node.keywords and node.args:
-                parts = [lit(x) for x in node.args]
-                return None if any(x is None for x in parts) else os.path.join(*parts)
-            if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
-                l, r = path_of(node.left), lit(node.right)
-                return None if l is None or r is None else os.path.join(l, r)
-            return None
-        def ok_path(v):
-            return v is not None and ".." not in v.split("/") and not re.search(r"[$*?\[{~]", v) and under_roots(os.path.join(cwd, v))
-        for n in ast.walk(tree):
-            if isinstance(n, ast.Import):
-                if any(a.name not in mods for a in n.names):
-                    return False
-            elif isinstance(n, ast.ImportFrom):
-                if n.level or (n.module or "") not in mods or any(a.name == "*" for a in n.names):
-                    return False
-            elif isinstance(n, ast.Name):
-                if n.id in PY_NAME_BAD or PROVIDER_ID.match(n.id) or (n.id.startswith("__") and n.id != "__name__"):
-                    return False
-            elif isinstance(n, ast.Attribute):
-                if n.attr in PY_ATTR_BAD or n.attr.startswith(("__", "spawn", "posix_spawn", "exec", "fork")):
-                    return False
-            elif isinstance(n, ast.Call):
-                fname = getattr(n.func, "id", getattr(n.func, "attr", ""))
-                if fname == "open":
-                    mode = n.args[1] if len(n.args) > 1 else next((k.value for k in n.keywords if k.arg == "mode"), None)
-                    m = "r" if mode is None else lit(mode)
-                    if m is None or "x" in m:
-                        return False
-                    if isinstance(n.func, ast.Name) and (not n.args or not ok_path(path_of(n.args[0]))):
-                        return False
-                elif fname in PY_PATHS:
-                    if not ok_path(path_of(n)):
-                        return False
-            elif isinstance(n, ast.BinOp) and isinstance(n.op, ast.Div):
-                if not ok_path(path_of(n)):
-                    return False
-        return True
     def seg_local(prog, argv, seg, cwd, depth):
         if LOC is None or prog == "$dyn":
             return False
         a = list(seg[1:])
         if prog == "<redir":
             return True
-        if prog in ("python", "python3"):
-            return a[:1] == ["-c"] and len(a) >= 2 and py_local(a[1], cwd)
+        if any(".." in t.split("/") or re.search(r"[$\x60]", t) for t in a):
+            return False  # a parent-directory step or a variable in an argument: the path is not a literal
         if prog == "sed":
             return a[:1] == ["-n"] and len(a) >= 3 and LOCAL_SED.match(a[1]) is not None
         return prog in set(LOC.get("progs", [])) and (seg[0] == prog or seg[0] in ("/bin/" + prog, "/usr/bin/" + prog))

@@ -79,11 +79,12 @@ printf '%s\n' 'import "./pay.mjs";' > "$LROOT/refund-side.mjs"
 printf '%s\n' 'export * from"./pay.mjs";' > "$LROOT/refund-reexport.mjs"
 lx_rc() { python3 -c 'import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":open(sys.argv[1]).read().replace("@SCR@", sys.argv[2]).replace("@OUT@", sys.argv[3])}}))' "$1" "$LROOT" "$OUT" | (cd "$LROOT" && ACTION_TABLE_LOCAL_ROOTS="$LROOT" bash "$HOOK" >/dev/null 2>&1); echo $?; }
 for f in "$HERE"/fixtures/action-table-local/case*.txt; do ok "local only $(basename "$f" .txt): allow" "$(lx_rc "$f")" 0; done
+for f in "$HERE"/fixtures/action-table-local-python-old-rule/case*.txt; do ok "python is never local, the old rules decide $(basename "$f" .txt): DENY" "$(lx_rc "$f")" 2; done
 for f in "$HERE"/fixtures/action-table-local-deny/case*.txt; do ok "can reach a provider $(basename "$f" .txt): DENY" "$(lx_rc "$f")" 2; done
 echo "  -- the same local shapes are DENIED when the feature has no roots to trust (no local block in the config)"
 python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); c.pop("local",None); json.dump(c,open(sys.argv[2],"w"))' "$CFG" "$T/nolocal.json"
 nl_rc() { python3 -c 'import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":open(sys.argv[1]).read().replace("@SCR@", sys.argv[2])}}))' "$1" "$LROOT" | ACTION_TABLE_CONFIG="$T/nolocal.json" bash "$HOOK" >/dev/null 2>&1; echo $?; }
-ok "without the local block the inline-python payment-word edit is DENIED again (the narrowing is the new block)" "$(nl_rc "$HERE/fixtures/action-table-local/case1-inline-python-edit-with-payment-words.txt")" 2
+ok "without the local block the inline-python payment-word edit is DENIED again (the narrowing is the new block)" "$(nl_rc "$HERE/fixtures/action-table-local-python-old-rule/case1-inline-python-edit-with-payment-words.txt")" 2
 echo "  -- hard lines unchanged"
 ok "the approval store is still unreachable (plain path)"                 "$(bash_rc 'cat ~/.claude/action-table/approved.tsv')" 2
 ok "approval store through a substitution naming action: DENY"            "$(bash_rc 'cat "$(echo ~/.claude/action-table/x)"')" 2

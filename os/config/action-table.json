@@ -428,9 +428,8 @@
   ],
   "payment_hosts": "(?i)(api\\.stripe\\.com|stripe\\.com|paymob|kashier|fawry|instapay|graph\\.facebook\\.com|api\\.whatsapp|whatsapp\\.net|api\\.paypal)",
   "local": {
-    "_doc": "HOOK-NARROW-1215 (Ahmad): a command whose only effect is local is allowed whatever words it contains, and local code may run NOTHING. Local = a plain read-only / file-only tool in progs (sed only as sed -n <N>p), or inline python as the interpreter's FIRST argument (-c) whose imports are inside py_modules, which uses no eval/exec/getattr/dunder/os/subprocess name, and whose every opened file or Path is a literal under roots. Script files, git, shells, node, npx/npm and subprocess are never local: they go to the queued rules unchanged, so money-out / refund / dispute fire wherever a command might reach a provider, production or a customer. The approval store, merge-gate, kill-by-pattern, stamps and real sends are untouched. Env ACTION_TABLE_LOCAL_ROOTS adds roots (tests).",
+    "_doc": "HOOK-NARROW-1215 (Ahmad): the safe core. A command segment is allowed whatever words it contains ONLY when it is a plain read-only tool in progs (cat, ls, head, tail, wc, grep, egrep, fgrep, diff, cmp, or sed -n Np) with literal arguments (no .. step, no variable). No interpreter is ever judged local: python, node, shells, script files, git, npx/npm all go to the queued rules unchanged (inline python could not be proven inert across four review rounds). The approval store, merge-gate, kill-by-pattern, stamps and real sends are untouched. Env ACTION_TABLE_LOCAL_ROOTS adds roots for the script-reaches-provider deny (tests).",
     "roots": ["/Volumes/Ebda/_worktrees", "~/Desktop/projects", "/private/tmp/claude-501"],
-    "py_modules": ["re", "json", "sys", "pathlib", "collections", "itertools", "functools", "textwrap", "datetime", "math", "string", "difflib", "csv", "unicodedata", "hashlib", "base64"],
-    "progs": ["cat", "ls", "head", "tail", "wc", "grep", "egrep", "fgrep", "diff", "cmp", "echo", "printf", "true", "false", "pwd", "test", "[", "[[", "basename", "dirname", "uniq", "cut", "tr", "jq", "stat", "seq", "nl", "rev", "tac", "comm", "column", "paste", "file", "cd"]
+    "progs": ["cat", "ls", "head", "tail", "wc", "grep", "egrep", "fgrep", "diff", "cmp"]
   }
 }

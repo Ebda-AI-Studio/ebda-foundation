@@ -1,0 +1,1 @@
+sed -n 1,5p @SCR@/refund-notes.md; diff @SCR@/refund-a.txt @SCR@/refund-b.txt; ls -la @SCR@ | head
