@@ -525,6 +525,51 @@ def main():
         s = re.sub(r"\b[A-Za-z0-9_-]{32,}\b", "***", s)
         return s
 
+    # --- LOCAL-ONLY (HOOK-NARROW-1215): a command whose only effect is local is allowed whatever words it contains. Local = a plain read-only / file-only tool
+    # (cat, ls, grep, head, tail, wc, diff, sed -n Np): they cannot start a program or open a connection whatever words their arguments hold. No interpreter is ever
+    # judged local; python, node, shells, scripts and git all go to the unchanged rules. Everything else falls through to the unchanged rules below, so this only
+    # ever turns a deny into an allow for a command that cannot start a program or reach a network.
+    LOC = cfg.get("local") if isinstance(cfg.get("local"), dict) else None
+    NETCALL = re.compile(r"urllib|requests|httpx|aiohttp|http\.client|\bsocket\b|\bfetch\s*\(|axios|urlopen|https?\.request|XMLHttpRequest|\bcurl\b|\bwget\b|node-fetch|undici|WebSocket", re.I)
+    def local_roots():
+        rs = list(LOC.get("roots", [])) + [x for x in os.environ.get("ACTION_TABLE_LOCAL_ROOTS", "").split(":") if x]
+        return [os.path.realpath(os.path.expanduser(x)) for x in rs]
+    def under_roots(p):
+        rp = os.path.realpath(p)
+        if rp == GR or rp.startswith(GR + os.sep):
+            return False
+        return any(rp == r or rp.startswith(r + os.sep) for r in local_roots())
+    LOCAL_SED = re.compile(r"^[0-9$,]*p$")
+    def seg_local(prog, argv, seg, cwd, depth):
+        if LOC is None or prog == "$dyn":
+            return False
+        a = list(seg[1:])
+        if prog == "<redir":
+            return True
+        if any(".." in t.split("/") or re.search(r"[$\x60]", t) for t in a):
+            return False  # a parent-directory step or a variable in an argument: the path is not a literal
+        if prog == "sed":
+            return a[:1] == ["-n"] and len(a) >= 3 and LOCAL_SED.match(a[1]) is not None
+        return prog in set(LOC.get("progs", [])) and (seg[0] == prog or seg[0] in ("/bin/" + prog, "/usr/bin/" + prog))
+    def script_reaches_provider(prog, seg, cwd):
+        """a script FILE under the local roots that both names a payment/production host and can open a connection: not local, and a money-out class of its own.
+        Test files are exempt (their fixtures name hosts as data); they fall through to the rules below exactly as before."""
+        if LOC is None or prog not in (SHELLS | {"python", "python3", "node", "tsx"}):
+            return False
+        f = next((t for t in seg[1:] if re.search(r"\.(py|m?js|cjs|ts|sh|bash|zsh)$", t)), None)
+        if f is None or re.search(r"\$|\*|\?|\[|\{", f):
+            return False
+        p = os.path.join(cwd, os.path.expanduser(f))
+        try:
+            if not (os.path.isfile(p) and under_roots(p)) or os.path.getsize(p) > int(LOC.get("max_bytes", 400000)):
+                return False
+            txt = open(p, encoding="utf-8", errors="replace").read()
+        except OSError:
+            return False
+        if re.search(r"(^|/)(tests?|__tests__|fixtures)/|\.(test|spec)\.|[-_.]test\.", p):
+            return False
+        return re.search(cfg.get("payment_hosts", "$^") + r"|api\.ebda\.app", txt) is not None and NETCALL.search(txt) is not None
+
     hit, action = None, ""
     if name == "Bash":
         cmd = inp.get("command") or ""
@@ -543,6 +588,11 @@ def main():
             for t in seg:
                 if re.search(r"\$\(|\$\{|`", t) and re.search(r"claude|action", t):
                     deny("a substitution that mentions claude/action could reach the approval store (%s)" % guard_dir)
+            for t in seg:  # a path under the Claude dir that spells part of itself at run time ($ * ? [ ..) could build the approval store name: deny (HOOK-NARROW-1215)
+                for pth in re.findall(r"[^\s\x22\x27=:;,()<>|&]*\.claude[^\s\x22\x27=:;,()<>|&]*", t):
+                    rest = pth.split(".claude", 1)[1]
+                    if re.search(r"[$*?\[]|\.\.", rest) and not (re.match(r"^/(projects|handoff|scripts|config|plans|skills|agents|todos|logs)/", rest) and ".." not in rest):
+                        deny("a path that spells part of itself at run time ($ * ? [ ..) under the Claude dir could reach the approval store (%s)" % guard_dir)
             for t in seg:  # every word, the command word and redirect / process-substitution targets included
                 for cand in {t, t.split("=", 1)[-1]}:
                     if cand and not cand.startswith("-") and touches(cand, cwd, prog in RECURSIVE):
@@ -556,7 +606,12 @@ def main():
                 break
             if any("bash" in a and bash_match(a["bash"], prog, argv) for a in cfg["auto"]):
                 continue
-            seg_ind = bool(getattr(seg, "ind", False))
+            if LOC is not None and script_reaches_provider(prog, seg, cwd):
+                hit, action = {"id": "script-reaches-provider", "class": "money-out"}, "%s (a script that names a payment or production host and can connect) %s" % (prog, redact_tokens(seg))
+                break
+            if LOC is not None and seg_local(prog, argv, seg, cwd, 0):
+                continue
+            seg_ind =bool(getattr(seg, "ind", False))
             for r in cfg["queued"]:
                 if "bash" in r and bash_match(r["bash"], prog, argv, seg_ind):
                     hit, action = r, redact_tokens(seg)

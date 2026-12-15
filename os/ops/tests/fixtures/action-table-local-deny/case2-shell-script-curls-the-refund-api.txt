@@ -1,0 +1,1 @@
+bash @SCR@/pay.sh o1

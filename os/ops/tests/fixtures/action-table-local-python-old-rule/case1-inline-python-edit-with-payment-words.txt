@@ -1,0 +1,1 @@
+python3 -c "import re; s = open('@SCR@/a.ts').read(); s = s.replace('x', 'refund ' + 'fetch http api.stripe.com payout'); open('@SCR@/a.ts', 'w').write(s)"

