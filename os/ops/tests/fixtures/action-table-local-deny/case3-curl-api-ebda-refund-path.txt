@@ -1,0 +1,1 @@
+curl -s -X POST https://api.ebda.app/admin/orders/o1/refund -H "content-type: application/json" -d '{"amount":100}'

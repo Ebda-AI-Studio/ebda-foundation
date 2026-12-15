@@ -1,0 +1,3 @@
+cat <<EOF
+$(stripe refunds create --charge ch_1)
+EOF

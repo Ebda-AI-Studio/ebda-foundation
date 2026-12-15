@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
@@ -21,8 +22,34 @@ describe('cf-brain-deploy keeps its safety properties (rules D07-008, D02-013)',
     expect(body).toMatch(/if: failure\(\) && steps\.deploy\.outcome == 'success' && steps\.verify\.outcome == 'failure'/);
     expect(body).toMatch(/wrangler rollback --name ebda-os-brain/);
   });
-  it('skips (does not fail) when a secret is missing, and the token only comes from secrets', () => {
-    expect(body).toMatch(/::notice title=brain deploy skipped/);
+  // the shell of the named step, run for real: a regex cannot tell a red step from a green one
+  const stepScript = (name: string) => {
+    const after = wf.split(`- name: ${name}`)[1]!.split('        run: |\n')[1]!;
+    const lines = after.split('\n');
+    const end = lines.findIndex((l) => l.trim() !== '' && !l.startsWith('          '));
+    return lines.slice(0, end).map((l) => l.slice(10)).join('\n');
+  };
+  const runStep = (env: Record<string, string>) => spawnSync('bash', ['-e', '-c', stepScript('A deploy is needed, are the deploy secrets configured? (missing = red)')], { encoding: 'utf8', env: { PATH: process.env.PATH!, GITHUB_STEP_SUMMARY: '/dev/null', ...env } });
+  const ALL = { CLOUDFLARE_API_TOKEN: 'x', CLOUDFLARE_ACCOUNT_ID: 'x', OS_BRAIN_KV_ID: 'x', OS_BRAIN_HOST: 'x' };
+  it('a needed deploy with a missing secret is red and names it; with all of them it goes on', () => {
+    expect(runStep(ALL).status).toBe(0);
+    for (const k of Object.keys(ALL)) {
+      const r = runStep({ ...ALL, [k]: '' });
+      expect(r.status, k).toBe(1);
+      expect(r.stdout).toContain(k);
+    }
+  });
+  it('asks the live brain before the secrets, so missing secrets cannot skip the question; and once a day', () => {
+    const at = (s: string) => body.indexOf(s);
+    expect(at('id: live')).toBeGreaterThan(0);
+    expect(at('id: live')).toBeLessThan(at('are the deploy secrets configured?'));
+    expect(body).not.toMatch(/steps\.cfg\./);
+    expect(body).toMatch(/id: gate\s*\n\s*run:/);
+    expect(body).toMatch(/schedule:\s*\n\s*- cron:/);
+    expect(body).toMatch(/- run: node ops\/brain-drift\.mjs --health-url https:\/\/os\.ebda\.app\/health\s*$/m);
+    expect(body).not.toMatch(/continue-on-error/);
+  });
+  it('the token only comes from secrets', () => {
     expect(body).toMatch(/CLOUDFLARE_API_TOKEN: \$\{\{ secrets\.CLOUDFLARE_API_TOKEN \}\}/);
     expect(body).not.toMatch(/CLOUDFLARE_API_TOKEN:\s*['"]?[A-Za-z0-9_-]{20,}/);
   });

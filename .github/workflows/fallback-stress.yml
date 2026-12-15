@@ -1,0 +1,42 @@
+name: Fallback suite stress
+# Main went red twice on `ops-shell/fallback` (49 passed, 4 failed: on state / pid not live / status / duplicate) with the suite green on neighbouring
+# commits, i.e. a race that one run cannot prove away. A change to the fallback script or its suite must pass the suite 20 times in a row on the
+# hosted Linux runner, two at a time (the OS suites run two suites in parallel, as CI does). A failure prints the suite's own diagnostics.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'os/ops/fallback.sh'
+      - 'os/ops/tests/fallback.test.sh'
+      - '.github/workflows/fallback-stress.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: fallback-stress-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  stress:
+    name: fallback suite x20
+    # short-job: 10 rounds of a 25 s suite, two at a time, about 5 min; the same runner the OS suites use (repo var, ubuntu-24.04 there), no secret held
+    runs-on: ${{ fromJSON(vars.EBDA_ANY_RUNS_ON || vars.EBDA_RUNS_ON || '["ebda-mac-light"]') }}
+    timeout-minutes: 30
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run the suite 20 times, two at a time
+        run: |
+          fail=0
+          for round in $(seq 1 10); do
+            for k in a b; do
+              ( bash os/ops/tests/fallback.test.sh > "/tmp/fb-$round-$k.out" 2>&1; echo $? > "/tmp/fb-$round-$k.rc" ) &
+            done
+            wait
+            for k in a b; do
+              if [ "$(cat "/tmp/fb-$round-$k.rc")" != 0 ]; then
+                fail=$((fail + 1)); echo "::error::round $round run $k FAILED"; grep -E 'FAIL|Error|passed' "/tmp/fb-$round-$k.out" | head -80
+              fi
+            done
+          done
+          echo "failed runs: $fail of 20"
+          [ "$fail" = 0 ]

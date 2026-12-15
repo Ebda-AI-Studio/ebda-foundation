@@ -9,7 +9,7 @@
 		<key>PATH</key>
 		<string>__PATH__</string>
 		<key>DRAIN_REQUIRED_JSON</key>
-		<string>["Typecheck, test, lint workflows","Dependency audit","OS layer (shellcheck, guards, suites, Linux smoke)","OS brain Worker (typecheck, workerd tests, audit)","OS hands (tests, dry-run, Dockerfile checks, audit)","Scan for leaked secrets"]</string>
+		<string>["Typecheck, test, lint workflows","Dependency audit","OS layer (shellcheck, guards, suites, Linux smoke)","OS brain Worker (typecheck, workerd tests, audit)","OS hands (tests, dry-run, Dockerfile checks, audit)","Scan for leaked secrets","PR sanity"]</string>
 	</dict>
 	<key>Label</key>
 	<string>com.ebda.os.drain-ebda-foundation</string>

@@ -319,6 +319,18 @@
       "why": "a read-only gh api GET that merely names auto_merge or merge in a jq filter is not a merge (approval of 2026-12-01 15:38Z); any write method, -f/-F field or --input stays queued"
     },
     {
+      "id": "merge-indirect",
+      "class": "merge-bypass",
+      "bash": {
+        "prog": [
+          "gh"
+        ],
+        "argv_re": "^pr\\s+merge\\b",
+        "indirect_only": true
+      },
+      "why": "a gh pr merge reached through a variable command word, xargs, find -exec or code text (subprocess, system()) cannot be seen by a reviewer as the merge it is; the plain typed command stays allowed (the gate script is the path), the indirect forms are queued"
+    },
+    {
       "id": "inline-api-call",
       "class": "money-out",
       "bash": {
@@ -326,8 +338,10 @@
         "argv_all": [
           "(^|\\s)(-c|-e|-p|-r|--eval|--print)(\\s|=)",
           "(?i)(api\\.stripe\\.com|paymob|kashier|fawry|instapay|graph\\.facebook\\.com|api\\.whatsapp|api\\.paypal)"
-        ]
-      }
+        ],
+        "inline_needs_exec": true
+      },
+      "why": "a payment host named in inline code text (a register edit that lists Paymob, Kashier, Fawry) is data; it is judged only when the code can run a program or open a connection"
     },
     {
       "id": "http-config-file",
@@ -412,5 +426,10 @@
     "awk",
     "gawk"
   ],
-  "payment_hosts": "(?i)(api\\.stripe\\.com|stripe\\.com|paymob|kashier|fawry|instapay|graph\\.facebook\\.com|api\\.whatsapp|whatsapp\\.net|api\\.paypal)"
+  "payment_hosts": "(?i)(api\\.stripe\\.com|stripe\\.com|paymob|kashier|fawry|instapay|graph\\.facebook\\.com|api\\.whatsapp|whatsapp\\.net|api\\.paypal)",
+  "local": {
+    "_doc": "HOOK-NARROW-1215 (Ahmad): the safe core. A command segment is allowed whatever words it contains ONLY when it is a plain read-only tool in progs (cat, ls, head, tail, wc, grep, egrep, fgrep, diff, cmp, or sed -n Np) with literal arguments (no .. step, no variable). No interpreter is ever judged local: python, node, shells, script files, git, npx/npm all go to the queued rules unchanged (inline python could not be proven inert across four review rounds). The approval store, merge-gate, kill-by-pattern, stamps and real sends are untouched. Env ACTION_TABLE_LOCAL_ROOTS adds roots for the script-reaches-provider deny (tests).",
+    "roots": ["/Volumes/Ebda/_worktrees", "~/Desktop/projects", "/private/tmp/claude-501"],
+    "progs": ["cat", "ls", "head", "tail", "wc", "grep", "egrep", "fgrep", "diff", "cmp"]
+  }
 }

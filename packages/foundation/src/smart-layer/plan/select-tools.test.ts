@@ -76,4 +76,65 @@ describe('selectTools', () => {
     const out = selectTools('qqq', tools, view(base), { ...o, vectorScores: new Map([['bulk_price', 0.9]]) }).map((t) => t.name);
     expect(out[0]).toBe('bulk_price');
   });
+
+  describe('follow-up replies and paired tools', () => {
+    const ask = ['عايز اغير سعر المنتج'];
+    const named = (q: string, extra: Partial<Parameters<typeof selectTools>[3]> = {}) => selectTools(q, tools, view(base), { ...o, ...extra }).map((t) => t.name);
+    for (const reply of ['الاول', 'the first one', 'el awel', '2', 'خاتم سادة']) {
+      it(`"${reply}" after the question still gets the tools of the question it answers`, () => {
+        expect(named(reply)).not.toContain('bulk_price');
+        expect(named(reply, { context: ask })).toContain('bulk_price');
+      });
+    }
+    it('without earlier merchant messages a short reply gets no change tool: nothing offered before is renewed', () => {
+      expect(named('الاول')).not.toContain('bulk_price');
+      expect(named('الاول', { context: [] })).not.toContain('bulk_price');
+    });
+    it('the current message outranks the earlier ones', () => {
+      const out = named('خصم كوبون', { context: ['عايز اغير سعر كل المنتجات'] }).filter((n) => !['help_search', 'show_me_where'].includes(n));
+      expect(out[0]).toBe('create_coupon');
+    });
+    it('context never lifts the limits: policy classes, kill list, answer-only and the 15 cap all stay', () => {
+      const ctxo = { context: ['عايز اغير سعر كل المنتجات'] };
+      expect(named('الاول', { ...ctxo, killed: new Set(['bulk_price']) })).not.toContain('bulk_price');
+      expect(named('الاول', { ...ctxo, mode: 'answer-only' })).not.toContain('bulk_price');
+      expect(named('الاول', { ...ctxo, untrustedInContext: true })).not.toContain('bulk_price');
+      const caps = Array.from({ length: 60 }, (_, i) => cap(`a.c${i}`, `منتج ${i}`, `Product ${i}`, ['خصم منتج']));
+      const many = caps.map((c, i) => tool(`t${i}`, c.id, 'product discount'));
+      expect(selectTools('الاول', many, view(caps), { ...o, max: 99, context: ['خصم منتج'] }).length).toBeLessThanOrEqual(15);
+    });
+    const pair = (): ToolSpec[] => [
+      { ...tool('find_product', 'orders.list', 'Find a product by name', 'free'), pairsWith: ['change_price'] },
+      tool('change_price', 'catalog.bulk-price', 'Change the price of one product'),
+      tool('help_search', 'assistant.help', 'Search help articles', 'free'),
+      tool('show_me_where', 'assistant.where', 'Link to a screen', 'free'),
+    ];
+    it('a find tool and the change tool it serves are offered together, whichever one matched', () => {
+      expect(selectTools('فين طلباتي', pair(), view(base), o).map((t) => t.name)).toContain('change_price');
+      expect(selectTools('Change the price', pair(), view(base), o).map((t) => t.name)).toContain('find_product');
+    });
+    it('pairing never offers a tool the policy filters drop', () => {
+      expect(selectTools('فين طلباتي', pair(), view(base), { ...o, mode: 'answer-only' }).map((t) => t.name)).not.toContain('change_price');
+      expect(selectTools('فين طلباتي', pair(), view(base), { ...o, killed: new Set(['change_price']) }).map((t) => t.name)).not.toContain('change_price');
+      expect(selectTools('فين طلباتي', pair(), view(base), { ...o, untrustedInContext: true }).map((t) => t.name)).not.toContain('change_price');
+    });
+    it('a group that does not fit whole is cut down to the matched tool while a slot is free, never dropped', () => {
+      const names = ['a0', 'a1', 'a2', 'b0', 'b1', 'b2', 'c0'];
+      const caps = names.map((n) => cap(`h.${n}`, `منتج ${n}`, `Product ${n}`, ['خصم منتج']));
+      const pairs: Record<string, string[]> = { a0: ['a1', 'a2'], b0: ['b1', 'b2'] };
+      const set: ToolSpec[] = names.map((n, i) => ({ ...tool(n, caps[i]!.id, 'product discount'), ...(pairs[n] ? { pairsWith: pairs[n] } : {}) }));
+      const out = selectTools('خصم منتج', set, view(caps), { ...o, max: 4, always: [] }).map((t) => t.name);
+      expect(out).toHaveLength(4);
+      expect(out).toContain('b0'); // its group of three does not fit after the first group, so it comes alone
+      expect(out).not.toContain('c0');
+    });
+    it('paired groups keep the cap: never more than max, and a pair that fits travels together', () => {
+      const caps = Array.from({ length: 20 }, (_, i) => cap(`g.c${i}`, `منتج ${i}`, `Product ${i}`, ['خصم منتج']));
+      const many = caps.map((c, i) => ({ ...tool(`t${i}`, c.id, 'product discount'), ...(i % 2 === 0 ? { pairsWith: [`t${i + 1}`] } : {}) }));
+      const out = selectTools('خصم منتج', many, view(caps), o).map((t) => t.name);
+      expect(out.length).toBeLessThanOrEqual(15);
+      const alone = out.filter((n) => { const i = Number(n.slice(1)); return !out.includes(`t${i % 2 ? i - 1 : i + 1}`); });
+      expect(alone.length).toBeLessThanOrEqual(1); // only the last free slot may take a tool without its partner
+    });
+  });
 });

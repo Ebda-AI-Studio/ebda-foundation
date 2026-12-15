@@ -1,0 +1,8 @@
+python3 -c "
+import re
+from pathlib import Path
+p = '@SCR@/en.json'
+s = open(p).read()
+s = re.sub('refund', 'refund payout stripe paymob ' + 'send-template', s)
+Path('@SCR@/out.txt').write_text(s)
+"

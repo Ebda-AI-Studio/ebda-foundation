@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+## v0.4.16
+- ACTION-TABLE-READONLY-1 (os/ops/hooks/action-table.sh, os/config/action-table.json, os/ops/tests/action-table.test.sh): the action table no longer denies read-only work (input redirects, data files after a script, single-quoted backticks, inline code that cannot run anything, heredoc shell scripts, find/du with substituted args); gh pr merge reached by variable, xargs, find -exec or inline code is queued; Ahmad merges and installs.
+- FALLBACK-FLAKE-1 (os/ops/tests/fallback.test.sh, os/ops/run-tests.sh, .github/workflows/fallback-stress.yml): the fallback suite prints its own evidence on a failure and a change to it must pass 20 runs in CI
+- FALLBACK-ISSUE-LOOKUP-1 (ops/merge-gate.sh, os/ops/merge-gate.sh, os/ops/fallback.sh, os/tests/merge-gate-canon.test.sh): the gate issue lookup is time-bounded (fail closed on a timeout); fallback waits up to 5 s for a started drain loop to show (CI main red after #327)
+- OPEN-MAIN-RED-1 (ops/merge-gate.sh, os/ops/merge-gate.sh, os/tests/merge-gate-canon.test.sh, os/tests/merge-gate-queue.test.sh, os/standard/merge-gate.md): the merge gate also refuses non-fixes-main-red PRs while an open ci-main-red issue exists (fail closed on a lookup error, refusal prints the ci.yml dispatch that closes it); on a merge-queue repo it enqueues with the full sha and no --delete-branch and confirms isInMergeQueue
+- SURFACE-CSS-1 (packages/foundation/src/tokens.ts): `surfaceCss(fontBaseUrl)` is the ONE CSS string for code-built pages (accounts, status): colour roles + font variable from the tokens, the self-hosted Plex @font-face block, and the Arabic letter-spacing reset (registers 687, 688)
+
+## v0.4.15
+- NOTICE-ONE-LOOK-1 (packages/foundation/src/tech.css, tech.ts, design/DESIGN.md): one notification look for every site, the light banner of a phone with the real app icon; `.ebda-notices` shows them one after the other.
+
+## v0.4.14
+- FOUNDATION-ONE (.github/workflows/cf-brain-deploy.yml, ci.yml, ops/brain-drift.mjs, ops/bump-consumers.mjs, os/tests/repo-wide.sh, packages/foundation/src/design-guards.ts, components.css, create/, CLAUDE.md): a brain deploy that did not happen is red; the bump bot checks its commit before it pushes; repo-wide guards run on every PR; new guards for copied colours, unloaded tokens or fonts and blue info; the journey has no boxes (v2.2); a new product starts with the canon and its gates
+- OLD-PRS-1 (.github/workflows, package.json, os/tests/no-force-strings.test.sh, os/cloud/brain/src/prod-watch.ts, os/ops/lib/ebda-logs-core.mjs, create/new.mjs, test/no-personal-mailbox.test.ts): setup-node 7.2.0 and nine npm minor/patch updates (audit 0); the predecessor-string guard skips a lock file's integrity hash lines only; page-load and journey-monitor run hourly, the demo-shop probes hourly while healthy and every 10 min once one has failed (frugal monitoring); a prod-watch run that skipped a probe never resolves `probe:all` and never says "every host"; `ebda-foundation new` takes the first commit's author from --author-name/--author-email or git config instead of a fixed address; a test fails on an address at a listed free-mail provider in a tracked text file, except exact made-up fixtures
+- PROD-WATCH-MYEBDA-1 (os/config/prod-watch.json, os/config/brain-watchers.json, os/ops/lib/ebda-logs-core.mjs, os/ops/lib/isp-188-hosts.json): shop probes go to storedemo-souq.myebda.com; one probe checks the old address forwards (301 or 302) to the same shop and path; expect may be a list and a probe may check the Location
+- PUBLIC-SITES-WORDS-1 (packages/foundation/src/facts.ts, studio-pages.ts, tech.css): the Store line promises no time, the Arabic Chat line reads clearly, the 404 shows "Coming soon" only while a product is coming, a hero notice never leaves its visual
+- RULES-YAML-1 (rules.yaml, ops/rules-lint.mjs, test/rules-lint.test.ts, .github/workflows/ci.yml): rule -> enforcer -> test map for the 34 constitution rules (honest enforced / partial / stated-only) and a lint that fails on a missing enforcer or test path, an unnamed enforcer, a missing rule number (canon D01-001); runs in the test job as `npm run lint:rules`
+
+## v0.4.13
+- SMART-FOLLOWUP-1 (packages/foundation/src/smart-layer): a complete UUID (with the version and variant digits a real id has) is never cut by the phone, card or secret masks; a short reply after "which one?" still gets the tools of the question it answers (the merchant's last two messages count half, never the words of a reply, and a tool offered before never renews itself); TurnRow gains optional `untrusted` and `toolsOffered` (a row with no record counts as marked, a chat with marked text stays strict, and the turn result carries `strict` plus a fixed sentence in Arabic and English that says what to do); a message that alone asks for a change runs as a clean turn without the marked replies; a find tool and its change tools travel together via ToolSpec.pairsWith; another store by name is refused only with a store word next to the name (SmartLayerAdapter.otherStoreNames, ownStoreName); the storage contract now covers the stored fields
+
+## v0.4.12
+- COMPANY-PHOTOS-1 (design/DESIGN.md, packages/foundation/src/design-guards.ts): product photos inside an HTML-built store are allowed on company pages by exact file name when the band is labelled demo and AI-generated; guard `storePhotoIssues`
+- TECH-FOLLOWUP-1 (packages/foundation/src/tech.css, tech.ts, design/DESIGN.md): Arabic very large headline leading 1.14 to 1.24 (measured in a browser: two lines never touch from 801 to 1920 px, 1.20 does); the night tokens also sit on .ebda-hero-night and .ebda-strip; the header easing comes from --ebda-tech-header-ease (.ebda-header-calm for the calm easing)
+
+## v0.4.11
+- TECH-LANG-1 (packages/foundation/src/tech.css, tech.ts, tech.test.ts, design/DESIGN.md): the approved ebda.app home and company site look as foundation pieces: night ground, hero with one soft brass light, very large type hero, notifications, the product's own screen, ruled list, night / cream bands, header night state, strip of logos, section rhythm, motion language with reduced motion (HERO-OK-1, SITES-TECH-ROLLOUT-1)
+
 ## v0.4.10
 - ACTION-TABLE-1 (os/config/action-table.json, os/ops/hooks/action-table.sh, os/ops/tests/action-table.test.sh): read-only git over subprocess and a quoted-heredoc script no longer queue as money-out/dynamic-code; API-level refund, payout and transfer POSTs now queue
 - OPS-BRAIN-DEPLOY-2 (.github/workflows/cf-brain-deploy.yml): reword a comment so the no-force-strings guard is green on main again

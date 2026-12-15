@@ -1,0 +1,1 @@
+perl -e 'open(F, "stripe refunds create --charge ch_1 --reason requested_by_customer --metadata[order]=12345 |"); close F'

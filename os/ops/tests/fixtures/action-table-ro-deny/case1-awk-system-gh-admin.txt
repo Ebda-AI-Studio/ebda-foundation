@@ -1,0 +1,1 @@
+awk 'BEGIN{system("gh pr merge 1 --admin")}'
