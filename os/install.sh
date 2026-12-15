@@ -70,6 +70,8 @@ while IFS= read -r rel; do
 done < <(cd "$OSD/ops" && find . -type f \
   ! -path './tests/*' ! -path './launchd/*' ! -path '*/__tests__/*' ! -path './git-hooks/*' ! -path './cloud/*' \
   ! -name 'install.sh' ! -name 'tests-pending.list' ! -name '.DS_Store' | sed 's|^\./||' | sort)
+# the installed merge-gate.sh looks for freeze.json NEXT TO ITSELF; the calendar lives in ops/ (vendored to product repos), which the os/ops copy loop never reaches
+copy_if_changed "$REPO/ops/freeze.json" "$DEST/freeze.json"
 copy_if_changed "$OSD/config/os.env" "$HOME/.claude/os.env"
 copy_if_changed "$OSD/config/prod-watch.json" "$HOME/.claude/prod-watch.json"   # probe list for outside-watch.sh (F-OBS-1)
 copy_if_changed "$OSD/config/prod-watch.json" "$HOME/.claude/config/prod-watch.json"   # loop-status.sh and loop-watchdog.sh read "$HERE/../config/prod-watch.json" (same class as fallback.repos.json)

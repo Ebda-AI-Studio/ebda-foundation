@@ -47,6 +47,7 @@ done
 # ---- D07-023 freeze calendar (main-CI check off so only the calendar decides)
 cp "$ROOT/ops/freeze.json" "$T/freeze.json"; echo hotfix > "$T/labels-hot"; echo '{ not json' > "$T/freeze-bad.json"
 echo '{"bypassLabels":["fixes-main-red","hotfix"],"windows":[{"name":"Test Sale","from":"2026-12-10","to":"2026-12-12"}]}' > "$T/freeze-t.json"
+: > "$T/freeze-empty.json"; echo '{"windows":[{"name":"X","from":"2026-12-10"}]}' > "$T/freeze-noto.json"; echo '{}' > "$T/freeze-nowin.json"
 fz() { run_label "$1" "$2" "" MERGE_GATE_MAIN_WORKFLOW=none MERGE_GATE_FREEZE_FILE="$3" MERGE_GATE_NOW="$4"; }
 for script in "$ROOT/ops/merge-gate.sh" "$ROOT/os/ops/merge-gate.sh"; do
   n="${script#"$ROOT"/}"
@@ -62,6 +63,12 @@ for script in "$ROOT/ops/merge-gate.sh" "$ROOT/os/ops/merge-gate.sh"; do
   [ "$rc" = 0 ] && ok "$n: day after the window merges" || no "$n: refused outside the window (rc=$rc)"
   out="$(fz "$script" "$T/labels-none" "$T/freeze-bad.json" 2026-12-11)"; rc=$?
   [ "$rc" = 2 ] && grep -q "cannot be parsed" <<<"$out" && ok "$n: unparseable calendar fails closed (exit 2, nothing merged)" || no "$n: bad calendar did not fail closed (rc=$rc): $out"
+  out="$(fz "$script" "$T/labels-none" "$T/freeze-empty.json" 2026-06-15)"; rc=$?
+  [ "$rc" = 2 ] && ok "$n: a zero-byte calendar fails closed (exit 2)" || no "$n: zero-byte calendar passed (rc=$rc): $out"
+  out="$(fz "$script" "$T/labels-none" "$T/freeze-noto.json" 2026-12-11)"; rc=$?
+  [ "$rc" = 2 ] && grep -q "without a valid name/from/to" <<<"$out" && ok "$n: a window without 'to' fails loudly (exit 2), never skipped" || no "$n: window without to was skipped (rc=$rc): $out"
+  out="$(fz "$script" "$T/labels-none" "$T/freeze-nowin.json" 2026-06-15)"; rc=$?
+  [ "$rc" = 2 ] && ok "$n: a calendar with no windows array fails closed" || no "$n: calendar without windows passed (rc=$rc)"
   out="$(fz "$script" "$T/labels-none" "$T/freeze.json" 2026-11-27)"; rc=$?
   [ "$rc" = 1 ] && grep -q "White Friday 2026" <<<"$out" && ok "$n: shipped ops/freeze.json freezes White Friday 2026" || no "$n: shipped calendar missed White Friday (rc=$rc)"
   out="$(fz "$script" "$T/labels-none" "$T/freeze.json" 2026-06-15)"; rc=$?

@@ -36,7 +36,8 @@ chmod +x "$T/bin/gh"
 run() { # run <script> <mq true|false> [extra env...]
   local script="$1" mq="$2"; shift 2
   : > "$T/gh.log"
-  env "$@" PATH="$T/bin:$PATH" FAKE_LOG="$T/gh.log" MERGE_GATE_MQ_ON="$mq" MERGE_GATE_MQ_SLEEP=0 \
+  # a fixed ordinary day, never the real date: inside a peak-freeze window the real date made this suite red
+  env MERGE_GATE_NOW=2026-06-15 "$@" PATH="$T/bin:$PATH" FAKE_LOG="$T/gh.log" MERGE_GATE_MQ_ON="$mq" MERGE_GATE_MQ_SLEEP=0 \
     MERGE_GATE_VIEW_CMD="cat ${VIEW:-$T/view.json}" MERGE_GATE_REQUIRED_JSON='["Gate"]' MERGE_GATE_LABELS_CMD="cat $T/labels-none" \
     MERGE_GATE_MAIN_RUNS_CMD="cat $T/main-green.json" MERGE_GATE_MAX_TICKS=2 \
     bash "$script" 7 "$SHORT" --repo Acme/widget --workflows "$T" --polls 1 --interval 0 2>&1

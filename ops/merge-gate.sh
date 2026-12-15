@@ -189,6 +189,9 @@ canon_verdict() {
   done
   if [ -n "$ff" ]; then
     today="${MERGE_GATE_NOW:-$(date -u +%F)}"
+    # jq exits 0 on a zero-byte file and a window without "to" never matches: both would read as "no freeze". The calendar must be complete or nothing merges.
+    jq -e '(.windows | type == "array") and all(.windows[]; (.name | type == "string") and ((.from // "") | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")) and ((.to // "") | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")))' "$ff" >/dev/null 2>&1 \
+      || { echo "wait:the freeze calendar $ff cannot be parsed or has a window without a valid name/from/to (fails closed)"; return 0; }
     win="$(jq -r --arg d "$today" '[.windows[] | select(.from <= $d and $d <= .to)] | first // empty | "\(.name) until \(.to)"' "$ff" 2>/dev/null)" \
       || { echo "wait:the freeze calendar $ff cannot be parsed (fails closed)"; return 0; }
     if [ -n "$win" ]; then

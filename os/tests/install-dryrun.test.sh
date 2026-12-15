@@ -43,6 +43,8 @@ OS_LINK_ANY_CHECKOUT=1 bash "$INSTALL" --home "$H2" >/dev/null 2>&1; rc=$?
 cnt="$(ls "$H2/Library/LaunchAgents"/com.ebda.os.*.plist 2>/dev/null | wc -l | tr -d ' ')"
 [ "$cnt" = "$want" ] && ok "installed plist count $cnt = Mac-local set" || no "plist count $cnt != $want"
 grep -q . < <(grep -rl '__HOME__\|__PATH__\|__OS_HOME__' "$H2/Library/LaunchAgents" 2>/dev/null) && no "unrendered tokens left" || ok "all plist tokens rendered"
+# the installed merge-gate.sh reads its peak-freeze calendar from next to itself
+cmp -s "$ROOT/ops/freeze.json" "$H2/.claude/scripts/freeze.json" && ok "installer puts ops/freeze.json next to the installed merge-gate.sh" || no "freeze.json not installed beside the gate"
 # 2026-12-01 rehearsal: fallback.sh reads "$HERE/../config/<file>" (= ~/.claude/config) but the installer never copied it, so `/fallback on` answered "repo list missing".
 # Guard: every os/config file that a script under os/ops names as "../config/<file>" is installed into ~/.claude/config, byte for byte.
 miss=0; refs="$(grep -rhoE '\.\./config/[A-Za-z0-9._-]+\.json' "$ROOT/os/ops"/*.sh 2>/dev/null | sed 's|.*/config/||' | sort -u)"
