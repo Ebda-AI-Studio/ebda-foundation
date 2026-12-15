@@ -18,8 +18,9 @@
 | Read orders, products, sales | instant |
 | Reversible everyday change (product, stock, order status, small price change) | instant, journaled, undo in the product for 24 hours |
 | Large price drop (above the product's price threshold), large coupon, delete, cancel, refund | waits for the merchant's approval inside the product |
+| A change to more than 20 items, any message to a customer, any checkout-visible change, any money action beyond a refund | waits for the merchant's approval inside the product (rule 192.7, unchanged) |
 
-A small price change by an agent applies instantly, with the 24-hour undo (rule 192.7, FDN-293-ALIGN-192-7); only a price change past the threshold waits for the merchant. A price change never waits merely because it is a price change.
+The only exception to rule 192.7 is the small price change: by Ahmad's decision AGENT-MERCHANT-RULE-1 (2026-12-07) the merchant's own assistant applies it instantly, with the 24-hour undo; a price change past the threshold waits for the merchant. Every other gate of 192.7 (more than 20 items, customer messaging, checkout-visible changes, money actions, deletion) stays as written in `os/standard/ai-native-self-service.md`.
 
 - Approval happens in the product, signed in as the merchant. A token returned to the calling assistant is a guard against accidents, not an approval.
 - Undo restores the record, not the sales made meanwhile. That is why the price threshold exists: a change within it is small enough to apply instantly with undo, and a change beyond it, or any other change whose loss undo cannot repair (delete, cancel, refund, a large coupon), waits for the merchant.
