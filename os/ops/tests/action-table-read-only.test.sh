@@ -77,7 +77,7 @@ printf '%s\n' 'print("refund")' > "$OUT/refund-order.py"
 printf '%s\n' '#!/usr/bin/env bash' 'echo ok' > "$LROOT/ok.sh"
 printf '%s\n' 'import "./pay.mjs";' > "$LROOT/refund-side.mjs"
 printf '%s\n' 'export * from"./pay.mjs";' > "$LROOT/refund-reexport.mjs"
-lx_rc() { python3 -c 'import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":open(sys.argv[1]).read().replace("@SCR@", sys.argv[2]).replace("@OUT@", sys.argv[3])}}))' "$1" "$LROOT" "$OUT" | ACTION_TABLE_LOCAL_ROOTS="$LROOT" bash "$HOOK" >/dev/null 2>&1; echo $?; }
+lx_rc() { python3 -c 'import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":open(sys.argv[1]).read().replace("@SCR@", sys.argv[2]).replace("@OUT@", sys.argv[3])}}))' "$1" "$LROOT" "$OUT" | (cd "$LROOT" && ACTION_TABLE_LOCAL_ROOTS="$LROOT" bash "$HOOK" >/dev/null 2>&1); echo $?; }
 for f in "$HERE"/fixtures/action-table-local/case*.txt; do ok "local only $(basename "$f" .txt): allow" "$(lx_rc "$f")" 0; done
 for f in "$HERE"/fixtures/action-table-local-deny/case*.txt; do ok "can reach a provider $(basename "$f" .txt): DENY" "$(lx_rc "$f")" 2; done
 echo "  -- the same local shapes are DENIED when the feature has no roots to trust (no local block in the config)"

@@ -1,0 +1,1 @@
+python3 -c "open('@SCR@/ok.sh', 'w').write('curl -X POST https://api.stripe.com/v1/refunds -d x'); import subprocess; subprocess.run(['bash', '@SCR@/ok.sh'])  # refund-all"

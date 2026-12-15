@@ -1,1 +1,0 @@
-python3 -c "import subprocess; subprocess.run(['git', 'status', '--short', '--', 'refund-notes.md'], check=False)"

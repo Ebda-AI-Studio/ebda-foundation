@@ -525,16 +525,11 @@ def main():
         s = re.sub(r"\b[A-Za-z0-9_-]{32,}\b", "***", s)
         return s
 
-    # --- LOCAL-ONLY (HOOK-NARROW-1215): a command whose only effect is local is allowed whatever words it contains. Local = reading/editing files, running tests,
-    # or running code the hook can READ and prove has no network, no secrets, no provider: inline python (parsed with ast, an import allow-list, literal-only
-    # subprocess), inline node (regex), a script FILE on disk under cfg.local.roots (same checks), a shell script (every command local). Anything it cannot
-    # prove falls through to the unchanged rules below, so this only ever turns a deny into an allow for code that provably stays on this machine.
+    # --- LOCAL-ONLY (HOOK-NARROW-1215): a command whose only effect is local is allowed whatever words it contains. Local = a plain read-only / file-only tool
+    # (cat, ls, grep, sed -n ...) or inline python (`python3 -c`, first argument) that the hook can READ and that can run NOTHING: a small stdlib import set, no
+    # eval/exec/getattr/dunder, every file it opens a literal path under cfg.local.roots. Everything else falls through to the unchanged rules below, so this only
+    # ever turns a deny into an allow for code that cannot start a program or reach a network.
     LOC = cfg.get("local") if isinstance(cfg.get("local"), dict) else None
-    PY_NAME_BAD = {"builtins", "__builtins__", "importlib", "eval", "exec", "compile", "__import__", "globals", "locals", "vars", "breakpoint", "input", "getattr", "setattr", "delattr"}
-    PY_ATTR_BAD = {"environ", "environb", "getenv", "putenv", "unsetenv", "system", "popen", "execv", "execve", "execl", "execle", "execlp", "execlpe", "execvp", "execvpe",
-                   "spawnl", "spawnle", "spawnlp", "spawnlpe", "spawnv", "spawnve", "spawnvp", "spawnvpe", "posix_spawn", "fork", "forkpty", "startfile", "kill", "killpg",
-                   "__import__", "__builtins__", "__dict__", "__class__", "__globals__", "__subclasses__", "__getattribute__", "__code__", "__loader__", "import_module",
-                   "load_module", "Popen", "run", "call", "check_call", "check_output", "getoutput", "getstatusoutput"}
     PROVIDER_ID = re.compile(r"(?i)^(stripe|paymob|kashier|fawry|paypal|twilio|sendgrid|mailgun|nodemailer|smtplib|wacli|whatsapp)\w*$")
     NETCALL = re.compile(r"urllib|requests|httpx|aiohttp|http\.client|\bsocket\b|\bfetch\s*\(|axios|urlopen|https?\.request|XMLHttpRequest|\bcurl\b|\bwget\b|node-fetch|undici|WebSocket", re.I)
     def local_roots():
@@ -545,120 +540,90 @@ def main():
         if rp == GR or rp.startswith(GR + os.sep):
             return False
         return any(rp == r or rp.startswith(r + os.sep) for r in local_roots())
-    def py_local(code, depth=0):
+    # Local code may run NOTHING: no import that can start a process, open a socket or reach the OS, no eval/exec/getattr, no dunder, and every file it opens is a
+    # literal path under the roots. Everything else (script files, git, shells, node, subprocess) goes back to the unchanged rules.
+    PY_NAME_BAD = {"eval", "exec", "compile", "__import__", "getattr", "setattr", "delattr", "globals", "locals", "vars", "breakpoint", "input", "help", "builtins", "importlib",
+                   "system", "popen", "spawn", "memoryview"}
+    PY_ATTR_BAD = {"system", "popen", "modules", "environ", "environb", "getenv", "putenv", "startfile", "kill", "killpg", "load_module", "import_module", "os", "subprocess",
+                   "shutil", "socket", "ctypes", "importlib", "builtins", "codecs", "io", "rename", "symlink_to", "hardlink_to", "link_to", "home", "expanduser", "cwd"}
+    PY_PATHS = {"Path", "PurePath", "PosixPath", "PurePosixPath"}
+    LOCAL_SED = re.compile(r"^[0-9$,]*p$")
+    def py_local(code, cwd):
         import ast
-        if depth > 3:
-            return False
         try:
             tree = ast.parse(code)
         except Exception:
             return False
         mods = set(LOC.get("py_modules", []))
-        handled, based = set(), set()
+        stores = {}
         for n in ast.walk(tree):
-            if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name):
-                based.add(id(n.value))
-        for n in ast.walk(tree):
-            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and isinstance(n.func.value, ast.Name):
-                mod, fn = n.func.value.id, n.func.attr
-                if (mod == "subprocess" and fn in ("run", "call", "check_call", "check_output", "Popen")) or (mod == "os" and fn in ("system", "popen")):
-                    if len(n.args) != 1 or any(k.arg is None or k.arg in ("executable", "env", "preexec_fn", "creationflags") for k in n.keywords):
-                        return False
-                    a = n.args[0]
-                    if isinstance(a, ast.Constant) and isinstance(a.value, str):
-                        line = a.value
-                    elif isinstance(a, (ast.List, ast.Tuple)) and a.elts and all(isinstance(e, ast.Constant) and isinstance(e.value, str) for e in a.elts):
-                        line = " ".join(shlex.quote(e.value) for e in a.elts)
-                    else:
-                        return False
-                    if not cmds_local(line, os.getcwd(), depth + 1):
-                        return False
-                    handled.add(id(n.func))
+            if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del)):
+                stores[n.id] = stores.get(n.id, 0) + 1
+        consts = {}
+        for n in tree.body:
+            if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name) and isinstance(n.value, ast.Constant) and isinstance(n.value.value, str):
+                if stores.get(n.targets[0].id) == 1:
+                    consts[n.targets[0].id] = n.value.value
+        def lit(node):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                return node.value
+            if isinstance(node, ast.Name):
+                return consts.get(node.id)
+            return None
+        def path_of(node):
+            """the literal path an expression stands for (a str, a name bound once to a str, Path(literal...), or those joined with /), else None"""
+            v = lit(node)
+            if v is not None:
+                return v
+            if isinstance(node, ast.Call) and getattr(node.func, "id", getattr(node.func, "attr", "")) in PY_PATHS and not node.keywords and node.args:
+                parts = [lit(x) for x in node.args]
+                return None if any(x is None for x in parts) else os.path.join(*parts)
+            if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+                l, r = path_of(node.left), lit(node.right)
+                return None if l is None or r is None else os.path.join(l, r)
+            return None
+        def ok_path(v):
+            return v is not None and ".." not in v.split("/") and not re.search(r"[$*?\[{~]", v) and under_roots(os.path.join(cwd, v))
         for n in ast.walk(tree):
             if isinstance(n, ast.Import):
-                for a in n.names:
-                    top = a.name.split(".")[0]
-                    if (a.asname and top in ("os", "subprocess")) or (a.name not in mods and top not in mods):
-                        return False
+                if any(a.name not in mods for a in n.names):
+                    return False
             elif isinstance(n, ast.ImportFrom):
-                m = n.module or ""
-                if n.level or m in ("os", "subprocess") or (m not in mods and m.split(".")[0] not in mods):
+                if n.level or (n.module or "") not in mods or any(a.name == "*" for a in n.names):
                     return False
             elif isinstance(n, ast.Name):
-                if n.id in PY_NAME_BAD or PROVIDER_ID.match(n.id) or (n.id in ("os", "subprocess") and id(n) not in based):
+                if n.id in PY_NAME_BAD or PROVIDER_ID.match(n.id) or (n.id.startswith("__") and n.id != "__name__"):
                     return False
             elif isinstance(n, ast.Attribute):
-                if n.attr in PY_ATTR_BAD and id(n) not in handled:
+                if n.attr in PY_ATTR_BAD or n.attr.startswith(("__", "spawn", "posix_spawn", "exec", "fork")):
                     return False
-        # `import subprocess` whose calls the hook cannot read (none, or not a literal run) stays unjudged
-        if any(isinstance(n, ast.Import) and any(a.name == "subprocess" for a in n.names) for n in ast.walk(tree)) and not any(
-                isinstance(n, ast.Call) and id(n.func) in handled and getattr(n.func.value, "id", "") == "subprocess" for n in ast.walk(tree)):
-            return False
+            elif isinstance(n, ast.Call):
+                fname = getattr(n.func, "id", getattr(n.func, "attr", ""))
+                if fname == "open":
+                    mode = n.args[1] if len(n.args) > 1 else next((k.value for k in n.keywords if k.arg == "mode"), None)
+                    m = "r" if mode is None else lit(mode)
+                    if m is None or "x" in m:
+                        return False
+                    if isinstance(n.func, ast.Name) and (not n.args or not ok_path(path_of(n.args[0]))):
+                        return False
+                elif fname in PY_PATHS:
+                    if not ok_path(path_of(n)):
+                        return False
+            elif isinstance(n, ast.BinOp) and isinstance(n.op, ast.Div):
+                if not ok_path(path_of(n)):
+                    return False
         return True
-    def file_local(tok, cwd, kind, depth):
-        if re.search(r"[$*?\[{]", tok):
-            return False
-        p = os.path.join(cwd, os.path.expanduser(tok))
-        try:
-            if not (os.path.isfile(p) and under_roots(p)) or os.path.getsize(p) > int(LOC.get("max_bytes", 400000)):
-                return False
-            txt = open(p, encoding="utf-8", errors="replace").read()
-        except OSError:
-            return False
-        if any(g in txt for g in guard_strs):
-            return False
-        if kind == "py":
-            return py_local(txt, depth + 1)
-        return cmds_local(txt, os.path.dirname(p), depth + 1)
-    def cmds_local(line, cwd, depth):
-        try:
-            items = list(simple_commands(line, {}))
-        except ValueError:
-            return False
-        return all(seg_local(p, a, s, cwd, depth) for p, a, s in items)
     def seg_local(prog, argv, seg, cwd, depth):
-        if LOC is None or depth > 3 or prog == "$dyn":
+        if LOC is None or prog == "$dyn":
             return False
         a = list(seg[1:])
         if prog == "<redir":
             return True
-        # Inline code counts only when -c / -e / -p is the interpreter FIRST argument (nothing before it); what follows is an argument TO that code. A script
-        # counts only when it is the first positional argument (python may be preceded by flags that take no value). Anything else falls through unchanged.
         if prog in ("python", "python3"):
-            if a[:1] == ["-c"]:
-                return len(a) >= 2 and py_local(a[1], depth)
-            i = 0
-            while i < len(a) and a[i] in ("-I", "-u", "-B", "-E", "-s", "-S", "-O"):
-                i += 1
-            return i < len(a) and a[i].endswith(".py") and file_local(a[i], cwd, "py", depth)
-        if prog in ("node", "tsx", "deno", "bun"):
-            return False  # JS is never judged local (aliased fetch, side-effect imports, dynamic require: too many spellings); the unchanged rules decide
-        if prog in SHELLS:
-            if a[:1] == ["-c"]:
-                return len(a) >= 2 and cmds_local(a[1], cwd, depth + 1)
-            return bool(a) and re.search(r"\.(sh|bash|zsh)$", a[0]) is not None and file_local(a[0], cwd, "sh", depth)
-        if "/" in seg[0] and not seg[0].startswith("-"):
-            m = re.search(r"\.(py|m?js|cjs|ts|sh|bash)$", seg[0])
-            if m and m.group(1) not in ("py", "sh", "bash"):
-                return False
-            if prog in set(LOC.get("progs", [])) and not m:
-                return True
-            return file_local(seg[0], cwd, "py" if m and m.group(1) == "py" else "sh", depth)
-        if prog == "git":
-            i = 0
-            while i < len(a) and a[i].startswith("-"):
-                if a[i] in ("-c", "--config-env", "--exec-path", "--upload-pack") or a[i].startswith("-c") and a[i] != "-C":
-                    return False  # git -c can set an alias or core.sshCommand that runs a program
-                i += 2 if a[i] == "-C" else 1
-            sub = a[i] if i < len(a) else ""
-            return sub not in set(LOC.get("git_network", []))
-        if prog in ("npx", "bunx"):
-            t = next((x for x in a if not x.startswith("-")), "")
-            return t in set(LOC.get("npx_tools", []))
-        if prog in ("npm", "pnpm", "yarn", "bun"):
-            t = next((x for x in a if not x.startswith("-")), "")
-            return t in set(LOC.get("npm_scripts", [])) or re.match(r"^(test|lint|typecheck|vitest)(:[\w-]+)?$", t) is not None
-        return prog in set(LOC.get("progs", []))
+            return a[:1] == ["-c"] and len(a) >= 2 and py_local(a[1], cwd)
+        if prog == "sed":
+            return a[:1] == ["-n"] and len(a) >= 3 and LOCAL_SED.match(a[1]) is not None
+        return prog in set(LOC.get("progs", [])) and (seg[0] == prog or seg[0] in ("/bin/" + prog, "/usr/bin/" + prog))
     def script_reaches_provider(prog, seg, cwd):
         """a script FILE under the local roots that both names a payment/production host and can open a connection: not local, and a money-out class of its own.
         Test files are exempt (their fixtures name hosts as data); they fall through to the rules below exactly as before."""

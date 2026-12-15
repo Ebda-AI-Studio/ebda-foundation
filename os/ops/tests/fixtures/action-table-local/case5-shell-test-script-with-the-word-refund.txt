@@ -1,1 +1,0 @@
-bash @SCR@/refund-suite.test.sh
