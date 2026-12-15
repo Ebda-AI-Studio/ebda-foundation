@@ -14,7 +14,7 @@ export QA_VIEWPORT_OUT_ROOTS="$T/out" QA_VIEWPORT_STATE_ROOT="$T/state"
 Q="$OPS/qa-viewport.sh"
 
 ok()      { local label="$1"; shift; local o; o="$(bash "$Q" "$@" --check-only 2>&1)"; rc=$?; [ "$rc" = 0 ] && pass "$label" || { fail "$label (rc=$rc: $o)"; }; }
-refused() { local label="$1"; shift; local o; o="$(bash "$Q" "$@" --check-only 2>&1)"; rc=$?; { [ "$rc" = 2 ] && printf '%s' "$o" | grep -q 'refused'; } && pass "$label" || fail "$label (rc=$rc: $o)"; }
+refused() { local label="$1"; shift; local o; o="$(bash "$Q" "$@" --check-only 2>&1)"; rc=$?; { [ "$rc" = 2 ] && grep -q 'refused' <<<"$o"; } && pass "$label" || fail "$label (rc=$rc: $o)"; }
 
 # --- host allow-list: allowed
 ok "ebda.app"                  --url https://ebda.app/ --out "$T/out"
@@ -45,9 +45,9 @@ refused "width too small"     --url https://ebda.app/ --out "$T/out" --width 100
 refused "width not a number"  --url https://ebda.app/ --out "$T/out" --width wide
 refused "bad language"        --url https://ebda.app/ --out "$T/out" --lang fr
 j="$(bash "$Q" --url https://amelia.myebda.com/ --out "$T/out" --check-only 2>&1)"
-{ printf '%s' "$j" | grep -q '"width":390' && printf '%s' "$j" | grep -q '"lang":"en"' && printf '%s' "$j" | grep -q '"host":"amelia.myebda.com"'; } && pass "defaults: width 390, lang en" || fail "defaults ($j)"
+{ grep -q '"width":390' <<<"$j" && grep -q '"lang":"en"' <<<"$j" && grep -q '"host":"amelia.myebda.com"' <<<"$j"; } && pass "defaults: width 390, lang en" || fail "defaults ($j)"
 j="$(bash "$Q" --url https://amelia.myebda.com/ --out "$T/out" --width 360 --lang ar --check-only 2>&1)"
-{ printf '%s' "$j" | grep -q '"width":360' && printf '%s' "$j" | grep -q '"lang":"ar"'; } && pass "--width and --lang are read" || fail "width/lang ($j)"
+{ grep -q '"width":360' <<<"$j" && grep -q '"lang":"ar"' <<<"$j"; } && pass "--width and --lang are read" || fail "width/lang ($j)"
 
 # --- --out and --state stay in their roots
 refused "--out outside the scratchpad"   --url https://ebda.app/ --out /etc

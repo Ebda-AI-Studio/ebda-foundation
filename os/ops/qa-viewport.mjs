@@ -127,6 +127,17 @@ export function offListHosts(urls) {
 }
 
 /**
+ * What a frame's URL means for the allow-list: the MAIN frame (and its redirect chain) must stay on the list, so an off-list URL
+ * there is a `violation`; a CHILD frame (a map, a payment widget) may load from anywhere and is only `third-party`, reported in the
+ * JSON and never a failure. Pure, so both halves are testable without a browser.
+ */
+export function frameVerdict(isMain, url) {
+  const hosts = offListHosts([url]);
+  if (hosts.length === 0) return { kind: 'ok', hosts };
+  return { kind: isMain ? 'violation' : 'third-party', hosts };
+}
+
+/**
  * Runs inside the page: measures overflow, small tap targets. No clicks, no input. `width` is the layout viewport the run asked
  * for (--width): overflow is `scrollWidth > width`, never judged against a zoomed-out `innerWidth`.
  */
@@ -302,14 +313,23 @@ async function run(plan) {
         }
       }
     });
-    page.on('framenavigated', f => note(f.url()));
+    // The allow-list binds the MAIN frame and its redirect chain. A child frame (a map, a payment widget) may load from another host:
+    // it is reported under thirdPartyFrames, never a failure. The read-only rule (no non-GET request) still covers every frame.
+    const thirdParty = new Set();
+    const noteFrame = f => {
+      const isMain = f === page.mainFrame();
+      const v = frameVerdict(isMain, f.url());
+      if (isMain) note(f.url());
+      else for (const h of v.hosts) thirdParty.add(h);
+    };
+    page.on('framenavigated', noteFrame);
     let resp = null;
     try {
       resp = await page.goto(plan.url, { waitUntil: 'networkidle', timeout: 45000 });
     } catch (e) {
       if (offList.size === 0) throw e;
     }
-    for (const f of page.frames()) note(f.url());
+    for (const f of page.frames()) noteFrame(f);
     if (offList.size > 0) {
       await page.close().catch(() => undefined);
       throw new Error(`redirected off the allow-list: ${[...offList].join(', ')} (hops: ${hops.slice(0, 8).join(' -> ')}); nothing measured`);
@@ -319,7 +339,7 @@ async function run(plan) {
     const base = path.join(plan.out, `qa-viewport-${plan.host}-${plan.width}-${plan.lang}-${stamp}`);
     fs.mkdirSync(plan.out, { recursive: true });
     await page.screenshot({ path: `${base}.png`, fullPage: true });
-    const report = { url: plan.url, finalUrl: page.url(), status: resp?.status() ?? null, width: plan.width, lang: plan.lang, at: new Date().toISOString(), png: `${base}.png`, ...m, consoleErrors, blockedRequests: blocked };
+    const report = { url: plan.url, finalUrl: page.url(), status: resp?.status() ?? null, width: plan.width, lang: plan.lang, at: new Date().toISOString(), png: `${base}.png`, ...m, consoleErrors, blockedRequests: blocked, thirdPartyFrames: [...thirdParty] };
     fs.writeFileSync(`${base}.json`, JSON.stringify(report, null, 2));
     return { report, json: `${base}.json` };
   } finally {

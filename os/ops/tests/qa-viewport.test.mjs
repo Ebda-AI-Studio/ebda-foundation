@@ -1,6 +1,6 @@
 // qa-viewport unit tests that need no browser (redirect rule), plus the overflow self-check that does (QA_VIEWPORT_BROWSER=1).
 import assert from 'node:assert';
-import { hostAllowed, offListHosts, measureFixture } from '../qa-viewport.mjs';
+import { hostAllowed, offListHosts, frameVerdict, measureFixture } from '../qa-viewport.mjs';
 
 // --- the redirect rule: every URL a navigation passes through is checked, not only the one that was typed
 assert.deepEqual(offListHosts(['https://ebda.app/']), [], 'a plain allowed page is fine');
@@ -23,6 +23,16 @@ assert.deepEqual(
 assert.equal(hostAllowed('amelia.myebda.com'), true);
 assert.equal(hostAllowed('example.com'), false);
 console.log('PASS: redirect rule (offListHosts)');
+
+// --- frames: the allow-list binds the MAIN frame; a child frame from another host is reported, never a failure
+assert.equal(frameVerdict(true, 'https://ebda.app/').kind, 'ok');
+assert.equal(frameVerdict(true, 'https://evil.example/').kind, 'violation', 'the main frame off the list fails the run');
+assert.deepEqual(frameVerdict(true, 'https://evil.example/').hosts, ['evil.example']);
+assert.equal(frameVerdict(false, 'https://www.google.com/maps/embed?x=1').kind, 'third-party', 'a map iframe is reported, not refused');
+assert.deepEqual(frameVerdict(false, 'https://www.google.com/maps/embed?x=1').hosts, ['www.google.com']);
+assert.equal(frameVerdict(false, 'https://shop.myebda.com/widget').kind, 'ok', 'a child frame on the list is nothing to report');
+assert.equal(frameVerdict(false, 'about:blank').kind, 'ok', 'about:blank is not a host');
+console.log('PASS: frame rule (main frame binds the allow-list, child frames are third-party)');
 
 // --- the overflow self-check: a page wider than the width MUST report overflow (mobile zoom-out used to hide it)
 if (process.env.QA_VIEWPORT_BROWSER === '1') {
