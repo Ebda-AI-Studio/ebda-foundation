@@ -281,8 +281,10 @@ start_loop() {
     local tries=0; until pid_is_drain "$npid" "$name" || [ "$tries" -ge 50 ]; do sleep 0.1; tries=$((tries+1)); done
     [ "$aw" -gt 0 ] 2>/dev/null && sleep "$aw"
     if ! pid_is_drain "$npid" "$name"; then
-      rm -f "$FB/$name.pid" "$DSD/$name.reviewed-only"   # a failed start leaves nothing behind that makes a later normal drain hold PRs
-      [ "${REVIVE:-0}" = 1 ] || rm -f "$DSD/$name.enabled"   # a failed restart keeps the switch: the next poll may try again (5 an hour)
+      rm -f "$FB/$name.pid"
+      # A failed FIRST start leaves nothing behind (no marker, no switch): a later normal drain must not hold PRs. A failed RESTART keeps BOTH the switch (the
+      # next poll may try again, 5 an hour) and the reviewed-only marker: mode stays on, so a drain launched by launchd meanwhile must still obey FALLBACK-REVIEWED-1.
+      [ "${REVIVE:-0}" = 1 ] || rm -f "$DSD/$name.reviewed-only" "$DSD/$name.enabled"
       START_MSG="$name: NOT RUNNING: the drain loop (pid $npid) was gone ${aw}s after it started, so nothing will be merged for this repo. Last log lines: $(tail -3 "$FB/$name.log" 2>/dev/null | tr '\n' '|' | cut -c1-300)"; return 1
     fi
     START_MSG="$name: drain started (pid $npid, gate ${gate#"$dir"/}, hold-risky, reviewed PRs only, stop file $DSD/$name.stop)"
@@ -330,7 +332,7 @@ cmd_on() {
     if [ ! -d "$dir" ]; then out+="$name: refused, checkout $dir missing"$'\n'; refused=$((refused+1)); continue; fi
     if [ ! -f "$gate" ]; then out+="$name: refused, its gate $gate is missing (never the default gate)"$'\n'; refused=$((refused+1)); continue; fi
     local pid; pid="$(our_pid "$name")"
-    if pid_is_drain "$pid" "$name"; then rm -f "$DSD/$name.stop"; touch "$DSD/$name.enabled"; out+="$name: already running (pid $pid)"$'\n'; started=$((started+1)); continue; fi
+    if pid_is_drain "$pid" "$name"; then rm -f "$DSD/$name.stop"; touch "$DSD/$name.enabled" "$DSD/$name.reviewed-only"; printf '%s\n' "$force" > "$FB/$name.wanted"; out+="$name: already running (pid $pid)"$'\n'; started=$((started+1)); continue; fi
     local lp; lp="$(lock_pid "$name")"
     if [ -n "$lp" ] && pid_is_drain "$lp" "$name"; then out+="$name: another drain loop already holds it (pid $lp); left alone"$'\n'; refused=$((refused+1)); continue; fi
     local why; if ! why="$(free_repo "$repo" "$force")"; then out+="$name: $why"$'\n'; refused=$((refused+1)); continue; fi

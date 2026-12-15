@@ -377,6 +377,25 @@ FB env FALLBACK_DRAIN="$T/dies/drain.sh" FALLBACK_ALIVE_WAIT=1 bash "$OPS/fallba
 { grep -q 'NOT RUNNING' "$T/dies.out" && [ ! -f "$T/state/drain/t-store.reviewed-only" ] && [ ! -f "$T/state/drain/t-store.enabled" ]; } && pass "a loop that cannot start leaves neither the reviewed-only marker nor the switch behind" || { fail "failed start leftovers"; cat "$T/dies.out"; ls "$T/state/drain"; }
 FB bash "$OPS/fallback.sh" off >/dev/null 2>&1
 
+# a failed RESTART is fail-closed: the switch AND the reviewed-only marker stay (mode is on, so a launchd drain meanwhile must still hold unreviewed PRs)
+FB bash "$OPS/fallback.sh" on >/dev/null 2>&1; K2="$(cat "$T/state/fallback/t-store.pid")"; kill "$K2"; sleep 1
+FB env FALLBACK_DRAIN="$T/dies/drain.sh" FALLBACK_ALIVE_WAIT=1 bash "$OPS/fallback.sh" poll >/dev/null 2>&1
+{ [ -f "$T/state/drain/t-store.reviewed-only" ] && [ -f "$T/state/drain/t-store.enabled" ] && [ "$(cat "$T/state/fallback/mode")" = on ]; } && pass "a restart that fails keeps the reviewed-only marker and the switch (fail-closed)" || { fail "failed restart dropped the marker"; ls "$T/state/drain"; }
+# `on` with a loop that survived re-creates the marker and <name>.wanted, so the poll keeps it alive and a stray drain still obeys the guard
+rm -f "$T/state/drain/t-store.reviewed-only" "$T/state/fallback/t-store.wanted"; FB bash "$OPS/fallback.sh" off >/dev/null 2>&1
+FB bash "$OPS/fallback.sh" on >/dev/null 2>&1; rm -f "$T/state/drain/t-store.reviewed-only" "$T/state/fallback/t-store.wanted"
+FB bash "$OPS/fallback.sh" on > "$T/again.out" 2>&1
+{ grep -q 't-store: already running' "$T/again.out" && [ -f "$T/state/drain/t-store.reviewed-only" ] && [ -f "$T/state/fallback/t-store.wanted" ]; } && pass "on with a surviving loop re-creates the reviewed-only marker and .wanted" || { fail "on with surviving loop"; cat "$T/again.out"; }
+FB bash "$OPS/fallback.sh" off >/dev/null 2>&1
+# the launchd plist of the foundation drain lists exactly the checks fallback.repos.json requires (PR sanity was missing)
+python3 -I -c '
+import json,plistlib,sys
+ops=sys.argv[1]
+plist=plistlib.load(open(ops+"/launchd/com.ebda.os.drain-ebda-foundation.plist","rb"))
+got=json.loads(plist["EnvironmentVariables"]["DRAIN_REQUIRED_JSON"])
+want=[r for r in json.load(open(ops+"/../config/fallback.repos.json"))["repos"] if r["name"]=="ebda-foundation"][0]["requiredJson"]
+sys.exit(0 if got==want else 1)' "$OPS" && pass "the foundation drain plist's required checks equal fallback.repos.json (PR sanity included)" || fail "plist required checks differ from fallback.repos.json"
+
 # --- 9. iPhone Smart Punctuation: an em dash, an en dash or a minus sign where "--" was typed must still parse (2026-12-01: "/fallback on —hands —force" was rejected)
 python3 -I -c '
 import json,sys
