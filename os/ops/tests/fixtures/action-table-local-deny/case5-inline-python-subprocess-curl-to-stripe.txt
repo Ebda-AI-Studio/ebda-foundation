@@ -1,0 +1,1 @@
+python3 -c "import subprocess; subprocess.run(['curl', '-X', 'POST', 'https://api.stripe.com/v1/refunds', '-d', 'charge=ch_1'])"

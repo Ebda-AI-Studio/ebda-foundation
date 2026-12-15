@@ -67,4 +67,25 @@ ok "bash -c wrapping a gh pr merge is DENY (a wrapper is indirect)"       "$(bas
 ok "inline code that can run a program and names gh pr merge is DENY (conservative)" "$(bash_rc "python3 -c 'import subprocess; print(\"gh pr merge notes\")'")" 2
 ok "env-var command word: gh pr merge is DENY"                           "$(bash_rc 'G=gh; $G pr merge 5 --squash')" 2
 
+echo "--- HOOK-NARROW-1215 (Ahmad): a command whose only effect is local is allowed whatever words it contains; anything that can reach a provider, production or a customer is judged as before"
+LROOT="$T/lroot"; OUT="$T/outside"; mkdir -p "$LROOT" "$OUT"
+printf '%s\n' 'import re, sys' 'print("refund report", len(sys.argv))' > "$LROOT/refund-report.py"
+printf '%s\n' '#!/usr/bin/env bash' 'echo "refund suite ok"' 'grep -c refund /dev/null || true' > "$LROOT/refund-suite.test.sh"
+printf '%s\n' 'import urllib.request' 'urllib.request.urlopen("https://api.stripe.com/v1/refunds")' > "$LROOT/pay.py"
+printf '%s\n' '#!/usr/bin/env bash' 'curl -s -X POST https://api.ebda.app/admin/orders/$1/refund -d {}' > "$LROOT/pay.sh"
+printf '%s\n' 'print("refund")' > "$OUT/refund-order.py"
+lx_rc() { python3 -c 'import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":open(sys.argv[1]).read().replace("@SCR@", sys.argv[2]).replace("@OUT@", sys.argv[3])}}))' "$1" "$LROOT" "$OUT" | ACTION_TABLE_LOCAL_ROOTS="$LROOT" bash "$HOOK" >/dev/null 2>&1; echo $?; }
+for f in "$HERE"/fixtures/action-table-local/case*.txt; do ok "local only $(basename "$f" .txt): allow" "$(lx_rc "$f")" 0; done
+for f in "$HERE"/fixtures/action-table-local-deny/case*.txt; do ok "can reach a provider $(basename "$f" .txt): DENY" "$(lx_rc "$f")" 2; done
+echo "  -- the same local shapes are DENIED when the feature has no roots to trust (no local block in the config)"
+python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); c.pop("local",None); json.dump(c,open(sys.argv[2],"w"))' "$CFG" "$T/nolocal.json"
+nl_rc() { python3 -c 'import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":open(sys.argv[1]).read().replace("@SCR@", sys.argv[2])}}))' "$1" "$LROOT" | ACTION_TABLE_CONFIG="$T/nolocal.json" bash "$HOOK" >/dev/null 2>&1; echo $?; }
+ok "without the local block the inline-python payment-word edit is DENIED again (the narrowing is the new block)" "$(nl_rc "$HERE/fixtures/action-table-local/case1-inline-python-edit-with-payment-words.txt")" 2
+echo "  -- hard lines unchanged"
+ok "the approval store is still unreachable (plain path)"                 "$(bash_rc 'cat ~/.claude/action-table/approved.tsv')" 2
+ok "approval store through a substitution naming action: DENY"            "$(bash_rc 'cat "$(echo ~/.claude/action-table/x)"')" 2
+ok "local python that opens the approval store by name: DENY"             "$(bash_rc "python3 -c \"print(open('/Users/a/.claude/action-table/approved.tsv').read())\"")" 2
+ok "gh pr merge --admin is still DENY"                                    "$(bash_rc 'gh pr merge 12 --admin --squash')" 2
+ok "python os.system of a real stripe refund is DENY (a literal command is judged, not trusted)" "$(bash_rc "python3 -c \"import os; os.system('stripe refunds create --charge ch_1')\"")" 2
+
 echo "---"; echo "action-table-read-only: $pass passed, $fail failed"; [ "$fail" = 0 ]
