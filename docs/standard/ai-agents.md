@@ -17,10 +17,12 @@
 |---|---|
 | Read orders, products, sales | instant |
 | Reversible everyday change (product, stock, order status, small price change) | instant, journaled, undo in the product for 24 hours |
-| Large price drop, large coupon, delete, cancel, refund | waits for the merchant's approval inside the product |
+| Large price drop (above the product's price threshold), large coupon, delete, cancel, refund | waits for the merchant's approval inside the product |
+
+A small price change by an agent applies instantly, with the 24-hour undo (rule 192.7, FDN-293-ALIGN-192-7); only a price change past the threshold waits for the merchant. A price change never waits merely because it is a price change.
 
 - Approval happens in the product, signed in as the merchant. A token returned to the calling assistant is a guard against accidents, not an approval.
-- Undo restores the record, not the sales made meanwhile, so a change that can lose money counts as risky even when it is reversible.
+- Undo restores the record, not the sales made meanwhile. That is why the price threshold exists: a change within it is small enough to apply instantly with undo, and a change beyond it, or any other change whose loss undo cannot repair (delete, cancel, refund, a large coupon), waits for the merchant.
 - The thresholds for "large" are product settings with a safe default, enforced on the server.
 - An assistant never has more rights than the person who connected it, and every action is in that person's activity log.
 
