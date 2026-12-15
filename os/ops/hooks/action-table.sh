@@ -535,7 +535,8 @@ def main():
                    "spawnl", "spawnle", "spawnlp", "spawnlpe", "spawnv", "spawnve", "spawnvp", "spawnvpe", "posix_spawn", "fork", "forkpty", "startfile", "kill", "killpg",
                    "__import__", "__builtins__", "__dict__", "__class__", "__globals__", "__subclasses__", "__getattribute__", "__code__", "__loader__", "import_module",
                    "load_module", "Popen", "run", "call", "check_call", "check_output", "getoutput", "getstatusoutput"}
-    JS_BAD = re.compile(r"require\s*\(\s*(?![\x22\x27\x60](?:node:)?(?:fs|path|os|util|assert|crypto|url|readline|stream|zlib|buffer|events|fs/promises)[\x22\x27\x60]\s*\))|\bfrom\s+[\x22\x27](?!(?:node:)?(?:fs|path|os|util|assert|crypto|url|readline|stream|zlib|buffer|events|fs/promises)[\x22\x27])|\bimport\s*\(|\bfetch\s*\(|XMLHttpRequest|WebSocket|EventSource|process\.(env|binding|dlopen|mainModule)|\beval\s*\(|new\s+Function|\bFunction\s*\(|\b(Bun|Deno)\b|globalThis|child_process|\bexecSync|\bspawn|worker_threads|node:(net|http|https|tls|dns|dgram|vm)", re.I)
+    JS_BAD = re.compile(r"\bimport\b|\bexport\b|\bfetch\s*\(|XMLHttpRequest|WebSocket|EventSource|process\.(env|binding|dlopen|mainModule)|\beval\s*\(|new\s+Function|\bFunction\s*\(|\b(Bun|Deno)\b|globalThis|child_process|\bexecSync|\bspawn|worker_threads|node:(net|http|https|tls|dns|dgram|vm)|module\.require|createRequire", re.I)
+    JS_REQ_OK = re.compile(r"\brequire\s*\(\s*[\x22\x27](?:node:)?(?:fs|path|os|util|assert|crypto|url|readline)[\x22\x27]\s*\)")
     PROVIDER_ID = re.compile(r"(?i)^(stripe|paymob|kashier|fawry|paypal|twilio|sendgrid|mailgun|nodemailer|smtplib|wacli|whatsapp)\w*$")
     PROVIDER_CALL = re.compile(r"(?i)\b(stripe|paymob|kashier|fawry|paypal|twilio|sendgrid|mailgun|nodemailer|wacli)\w*\s*[.(\[]")
     NETCALL = re.compile(r"urllib|requests|httpx|aiohttp|http\.client|\bsocket\b|\bfetch\s*\(|axios|urlopen|https?\.request|XMLHttpRequest|\bcurl\b|\bwget\b|node-fetch|undici|WebSocket", re.I)
@@ -598,6 +599,9 @@ def main():
             return False
         return True
     def js_local(code):
+        # every `require` must be a call of a small allow-list of stdlib names: an alias (const r = require), a computed name or any other module falls through
+        if len(re.findall(r"\brequire\b", code)) != len(JS_REQ_OK.findall(code)):
+            return False
         return JS_BAD.search(code) is None and PROVIDER_CALL.search(code) is None
     def file_local(tok, cwd, kind, depth):
         if re.search(r"[$*?\[{]", tok):
@@ -628,26 +632,23 @@ def main():
         a = list(seg[1:])
         if prog == "<redir":
             return True
+        # Inline code counts only when -c / -e / -p is the interpreter FIRST argument (nothing before it); what follows is an argument TO that code. A script
+        # counts only when it is the first positional argument (python may be preceded by flags that take no value). Anything else falls through unchanged.
         if prog in ("python", "python3"):
-            if "-c" in a:
-                i = a.index("-c")
-                return i + 1 < len(a) and py_local(a[i + 1], depth)
-            f = next((t for t in a if t.endswith(".py")), None)
-            if f is None or any(t.startswith("-m") or t == "-" for t in a[:a.index(f)]):
-                return False
-            return file_local(f, cwd, "py", depth)
+            if a[:1] == ["-c"]:
+                return len(a) >= 2 and py_local(a[1], depth)
+            i = 0
+            while i < len(a) and a[i] in ("-I", "-u", "-B", "-E", "-s", "-S", "-O"):
+                i += 1
+            return i < len(a) and a[i].endswith(".py") and file_local(a[i], cwd, "py", depth)
         if prog in ("node", "tsx"):
-            for i, t in enumerate(a):
-                if t in ("-e", "-p", "--eval", "--print", "-c") and prog == "node":
-                    return i + 1 < len(a) and js_local(a[i + 1])
-            f = next((t for t in a if re.search(r"\.(m?js|cjs|ts)$", t)), None)
-            return f is not None and file_local(f, cwd, "js", depth)
+            if prog == "node" and a[:1] and a[0] in ("-e", "-p", "--eval", "--print"):
+                return len(a) >= 2 and js_local(a[1])
+            return bool(a) and re.search(r"\.(m?js|cjs|ts)$", a[0]) is not None and file_local(a[0], cwd, "js", depth)
         if prog in SHELLS:
-            ci = next((i for i, t in enumerate(a) if t.startswith("-") and not t.startswith("--") and t.endswith("c")), None)
-            if ci is not None:
-                return ci + 1 < len(a) and cmds_local(a[ci + 1], cwd, depth + 1)
-            f = next((t for t in a if re.search(r"\.(sh|bash|zsh)$", t)), None)
-            return f is not None and file_local(f, cwd, "sh", depth)
+            if a[:1] == ["-c"]:
+                return len(a) >= 2 and cmds_local(a[1], cwd, depth + 1)
+            return bool(a) and re.search(r"\.(sh|bash|zsh)$", a[0]) is not None and file_local(a[0], cwd, "sh", depth)
         if "/" in seg[0] and not seg[0].startswith("-"):
             m = re.search(r"\.(py|m?js|cjs|ts|sh|bash)$", seg[0])
             kind = {"py": "py", "mjs": "js", "js": "js", "cjs": "js", "ts": "js"}.get(m.group(1), "sh") if m else "sh"
@@ -706,6 +707,11 @@ def main():
                 # glob / variable / .. right after .claude/ (a way to spell the store at run time) still is
                 if re.search(r"\$\(|\$\{|`", t) and (re.search(r"action", t, re.I) or re.search(r"\.claude/?(\$|`|\.\.|[*?\[])", t)):
                     deny("a substitution that mentions claude/action could reach the approval store (%s)" % guard_dir)
+            for t in seg:  # a path under the Claude dir that spells part of itself at run time ($ * ? [ ..) could build the approval store name: deny (HOOK-NARROW-1215)
+                for pth in re.findall(r"[^\s\x22\x27=:;,()<>|&]*\.claude[^\s\x22\x27=:;,()<>|&]*", t):
+                    rest = pth.split(".claude", 1)[1]
+                    if re.search(r"[$*?\[]|\.\.", rest) and not (re.match(r"^/(projects|handoff|scripts|config|plans|skills|agents|todos|logs)/", rest) and ".." not in rest):
+                        deny("a path that spells part of itself at run time ($ * ? [ ..) under the Claude dir could reach the approval store (%s)" % guard_dir)
             for t in seg:  # every word, the command word and redirect / process-substitution targets included
                 for cand in {t, t.split("=", 1)[-1]}:
                     if cand and not cand.startswith("-") and touches(cand, cwd, prog in RECURSIVE):
