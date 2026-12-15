@@ -1,1 +1,0 @@
-ls "$(dirname /Users/a/.claude/projects/-Users-a/memory/MEMORY.md)" && echo "$(cat /private/tmp/claude-501/s/note.txt)"

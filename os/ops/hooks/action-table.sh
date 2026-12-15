@@ -530,15 +530,12 @@ def main():
     # subprocess), inline node (regex), a script FILE on disk under cfg.local.roots (same checks), a shell script (every command local). Anything it cannot
     # prove falls through to the unchanged rules below, so this only ever turns a deny into an allow for code that provably stays on this machine.
     LOC = cfg.get("local") if isinstance(cfg.get("local"), dict) else None
-    PY_NAME_BAD = {"eval", "exec", "compile", "__import__", "globals", "locals", "vars", "breakpoint", "input", "getattr", "setattr", "delattr"}
+    PY_NAME_BAD = {"builtins", "__builtins__", "importlib", "eval", "exec", "compile", "__import__", "globals", "locals", "vars", "breakpoint", "input", "getattr", "setattr", "delattr"}
     PY_ATTR_BAD = {"environ", "environb", "getenv", "putenv", "unsetenv", "system", "popen", "execv", "execve", "execl", "execle", "execlp", "execlpe", "execvp", "execvpe",
                    "spawnl", "spawnle", "spawnlp", "spawnlpe", "spawnv", "spawnve", "spawnvp", "spawnvpe", "posix_spawn", "fork", "forkpty", "startfile", "kill", "killpg",
                    "__import__", "__builtins__", "__dict__", "__class__", "__globals__", "__subclasses__", "__getattribute__", "__code__", "__loader__", "import_module",
                    "load_module", "Popen", "run", "call", "check_call", "check_output", "getoutput", "getstatusoutput"}
-    JS_BAD = re.compile(r"\bimport\b|\bexport\b|\bfetch\s*\(|XMLHttpRequest|WebSocket|EventSource|process\.(env|binding|dlopen|mainModule)|\beval\s*\(|new\s+Function|\bFunction\s*\(|\b(Bun|Deno)\b|globalThis|child_process|\bexecSync|\bspawn|worker_threads|node:(net|http|https|tls|dns|dgram|vm)|module\.require|createRequire", re.I)
-    JS_REQ_OK = re.compile(r"\brequire\s*\(\s*[\x22\x27](?:node:)?(?:fs|path|os|util|assert|crypto|url|readline)[\x22\x27]\s*\)")
     PROVIDER_ID = re.compile(r"(?i)^(stripe|paymob|kashier|fawry|paypal|twilio|sendgrid|mailgun|nodemailer|smtplib|wacli|whatsapp)\w*$")
-    PROVIDER_CALL = re.compile(r"(?i)\b(stripe|paymob|kashier|fawry|paypal|twilio|sendgrid|mailgun|nodemailer|wacli)\w*\s*[.(\[]")
     NETCALL = re.compile(r"urllib|requests|httpx|aiohttp|http\.client|\bsocket\b|\bfetch\s*\(|axios|urlopen|https?\.request|XMLHttpRequest|\bcurl\b|\bwget\b|node-fetch|undici|WebSocket", re.I)
     def local_roots():
         rs = list(LOC.get("roots", [])) + [x for x in os.environ.get("ACTION_TABLE_LOCAL_ROOTS", "").split(":") if x]
@@ -598,11 +595,6 @@ def main():
                 isinstance(n, ast.Call) and id(n.func) in handled and getattr(n.func.value, "id", "") == "subprocess" for n in ast.walk(tree)):
             return False
         return True
-    def js_local(code):
-        # every `require` must be a call of a small allow-list of stdlib names: an alias (const r = require), a computed name or any other module falls through
-        if len(re.findall(r"\brequire\b", code)) != len(JS_REQ_OK.findall(code)):
-            return False
-        return JS_BAD.search(code) is None and PROVIDER_CALL.search(code) is None
     def file_local(tok, cwd, kind, depth):
         if re.search(r"[$*?\[{]", tok):
             return False
@@ -617,8 +609,6 @@ def main():
             return False
         if kind == "py":
             return py_local(txt, depth + 1)
-        if kind == "js":
-            return js_local(txt)
         return cmds_local(txt, os.path.dirname(p), depth + 1)
     def cmds_local(line, cwd, depth):
         try:
@@ -641,24 +631,25 @@ def main():
             while i < len(a) and a[i] in ("-I", "-u", "-B", "-E", "-s", "-S", "-O"):
                 i += 1
             return i < len(a) and a[i].endswith(".py") and file_local(a[i], cwd, "py", depth)
-        if prog in ("node", "tsx"):
-            if prog == "node" and a[:1] and a[0] in ("-e", "-p", "--eval", "--print"):
-                return len(a) >= 2 and js_local(a[1])
-            return bool(a) and re.search(r"\.(m?js|cjs|ts)$", a[0]) is not None and file_local(a[0], cwd, "js", depth)
+        if prog in ("node", "tsx", "deno", "bun"):
+            return False  # JS is never judged local (aliased fetch, side-effect imports, dynamic require: too many spellings); the unchanged rules decide
         if prog in SHELLS:
             if a[:1] == ["-c"]:
                 return len(a) >= 2 and cmds_local(a[1], cwd, depth + 1)
             return bool(a) and re.search(r"\.(sh|bash|zsh)$", a[0]) is not None and file_local(a[0], cwd, "sh", depth)
         if "/" in seg[0] and not seg[0].startswith("-"):
             m = re.search(r"\.(py|m?js|cjs|ts|sh|bash)$", seg[0])
-            kind = {"py": "py", "mjs": "js", "js": "js", "cjs": "js", "ts": "js"}.get(m.group(1), "sh") if m else "sh"
+            if m and m.group(1) not in ("py", "sh", "bash"):
+                return False
             if prog in set(LOC.get("progs", [])) and not m:
                 return True
-            return file_local(seg[0], cwd, kind, depth)
+            return file_local(seg[0], cwd, "py" if m and m.group(1) == "py" else "sh", depth)
         if prog == "git":
             i = 0
             while i < len(a) and a[i].startswith("-"):
-                i += 2 if a[i] in ("-C", "-c") else 1
+                if a[i] in ("-c", "--config-env", "--exec-path", "--upload-pack") or a[i].startswith("-c") and a[i] != "-C":
+                    return False  # git -c can set an alias or core.sshCommand that runs a program
+                i += 2 if a[i] == "-C" else 1
             sub = a[i] if i < len(a) else ""
             return sub not in set(LOC.get("git_network", []))
         if prog in ("npx", "bunx"):
@@ -703,9 +694,7 @@ def main():
             if prog == "cd" and (len(seg) < 2 or seg[1] != "-"):  # a bare `cd` goes to $HOME
                 cwd = os.path.realpath(os.path.join(cwd, os.path.expandvars(os.path.expanduser(seg[1] if len(seg) > 1 else "~"))))
             for t in seg:
-                # HOOK-NARROW-1215: the word claude alone (a path like /private/tmp/claude-501/..., ~/.claude/projects/...) is not a reach for the store; "action", or a
-                # glob / variable / .. right after .claude/ (a way to spell the store at run time) still is
-                if re.search(r"\$\(|\$\{|`", t) and (re.search(r"action", t, re.I) or re.search(r"\.claude/?(\$|`|\.\.|[*?\[])", t)):
+                if re.search(r"\$\(|\$\{|`", t) and re.search(r"claude|action", t):
                     deny("a substitution that mentions claude/action could reach the approval store (%s)" % guard_dir)
             for t in seg:  # a path under the Claude dir that spells part of itself at run time ($ * ? [ ..) could build the approval store name: deny (HOOK-NARROW-1215)
                 for pth in re.findall(r"[^\s\x22\x27=:;,()<>|&]*\.claude[^\s\x22\x27=:;,()<>|&]*", t):
