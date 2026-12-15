@@ -164,6 +164,7 @@ while IFS= read -r WT_ROOT; do
         # remove via the MAIN repo so git unregisters it properly
         main_repo=$(git -C "$wt" rev-parse --path-format=absolute --git-common-dir 2>/dev/null | sed 's|/\.git.*||')
         # NO --force: git refuses to remove a tree holding modified/untracked files, atomically at removal time
+        wt_clear_generated "$wt"   # only allowlisted untracked artifacts (lib/wt-safety.sh)
         if git -C "${main_repo:-$wt}" worktree remove "$wt" 2>/dev/null; then
           removed+=("$name ($sz)")
         fi

@@ -97,8 +97,10 @@ preflight() {
     cd "$VAULT" || return 1
     local head_email
     head_email=$(git log -1 --pretty='%ae' 2>/dev/null)
-    if [ "$head_email" != "ahmed0montaser@gmail.com" ]; then
-      echo "WARN[preflight]: vault HEAD author=$head_email (expected ahmed0montaser@gmail.com)"
+    local expected_email
+    expected_email="${OS_AUTHOR_EMAIL:-$(git config --global user.email 2>/dev/null)}"
+    if [ -n "$expected_email" ] && [ "$head_email" != "$expected_email" ]; then
+      echo "WARN[preflight]: vault HEAD author=$head_email (expected the owner's git email)"
     fi
     # Clean orphan lint-staged stashes from past failures (safe — only matches lint-staged stashes)
     local orphans
@@ -852,6 +854,9 @@ main() {
   # dashboard reads ~/.whisky-os-state live, so a status tile + a bus event are
   # enough. Fully best-effort — the runtime may not be present (fresh machine).
   nudge_runtime "$scope"
+
+  # D01-006 / Decision 3: report-only byte-cap check of the always-loaded files (never blocks the pipeline; one Telegram a day).
+  bash "$(dirname "$0")/always-loaded-cap.sh" --notify 2>&1 | sed 's/^/  [always-loaded-cap] /' || true
 
   echo "[$(date +%H:%M:%S)] update-memory-pipeline v$VERSION done"
 }

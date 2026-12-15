@@ -1,0 +1,294 @@
+#!/usr/bin/env bash
+# fallback.sh (Ruling OS-FALLBACK-1): the Telegram command grammar, the on/off/status state machine, the per-repo canon gate, lease hand-over,
+# the literal-pid stop, and the hands arm preconditions. drain.sh, the brain and Telegram are stubs; nothing real is started or merged.
+set -uo pipefail
+cd "$(dirname "$0")/.." || exit 1; OPS="$(pwd)"
+T="$(mktemp -d)"
+DECOY=""
+cleanup() { touch "$T/home/.stopme" 2>/dev/null; [ -n "$DECOY" ] && kill "$DECOY" 2>/dev/null; sleep 1; rm -rf "$T"; }
+trap cleanup EXIT
+_pass=0; _fail=0
+pass() { echo "PASS: $1"; _pass=$((_pass+1)); }
+fail() { echo "FAIL: $1"; _fail=$((_fail+1)); }
+alive() { ps -p "$1" >/dev/null 2>&1; }
+# Evidence for a failure that only shows on a loaded Linux runner (main red 2026-12-14: on state / pid not live / status / duplicate): what `on` said, what
+# the drain stub logged, every process that looks like a drain with its state and parents, the recorded pids. Every line starts with `Error:` so the OS
+# suites summary (which keeps only FAIL/Error lines) prints it.
+diag() {
+  { echo "--- on.out"; cat "$T/on.out" 2>/dev/null; echo "--- drain.args"; cat "$T/drain.args" 2>/dev/null
+    echo "--- fallback state"; ls -la "$T/state/fallback" "$T/state/drain" 2>&1; for f in "$T"/state/fallback/*.pid; do echo "$f: $(cat "$f" 2>/dev/null)"; done
+    echo "--- fallback logs"; tail -5 "$T"/state/fallback/*.log 2>&1
+    echo "--- processes"; ps -eo pid,ppid,pgid,sid,stat,etimes,command 2>/dev/null | grep -E 'drain|perl|sleep 300|PID' | grep -v grep; } 2>&1 | sed 's/^/Error: diag /'
+}
+mkdir -p "$T/home/.claude/handoff" "$T/state" "$T/proj/biz/store/scripts/ci" "$T/proj/biz/wa" "$T/proj/biz/fdn/ops" "$T/bin"
+echo '#!/bin/sh' > "$T/proj/biz/store/scripts/ci/merge-gate.sh"; echo '#!/bin/sh' > "$T/proj/biz/fdn/ops/merge-gate.sh"   # wa has NO gate file on purpose
+cat > "$T/repos.json" <<EOF
+{"repos":[
+ {"name":"t-store","repo":"o/store","dir":"biz/store","gate":"scripts/ci/merge-gate.sh"},
+ {"name":"t-wa","repo":"o/wa","dir":"biz/wa","gate":"scripts/foundation/merge-gate.sh"},
+ {"name":"t-fdn","repo":"o/fdn","dir":"biz/fdn","gate":"ops/merge-gate.sh","requiredJson":["A check","B check"]}]}
+EOF
+# stub drain: records its args and env, then idles as a loop (its command line contains drain.sh and --name <n>)
+cat > "$T/bin/drain.sh" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$T/drain.args"; printf '%s\n' "\${DRAIN_REQUIRED_JSON:-}" >> "$T/drain.req"
+for i in \$(seq 1 200); do sleep 1; [ -f "$T/home/.stopme" ] && exit 0; done
+EOF
+cat > "$T/bin/leases" <<EOF
+#!/usr/bin/env bash
+cat "$T/leases.json"
+EOF
+cat > "$T/bin/lease" <<EOF
+#!/usr/bin/env bash
+echo "\$OS_CONTROLLER_ID \$*" >> "$T/lease.calls"
+[ -f "$T/lease.sticky" ] || echo '{"leases":[]}' > "$T/leases.json"
+exit 0
+EOF
+cat > "$T/bin/inbox" <<EOF
+#!/usr/bin/env bash
+case "\$1" in list) cat "$T/inbox.json" ;; ack) shift; echo "\$*" >> "$T/acks" ;; esac
+EOF
+cat > "$T/bin/send" <<EOF
+#!/usr/bin/env bash
+printf '%s\n---\n' "\$2" >> "$T/sent"
+EOF
+cat > "$T/bin/lastmerge" <<EOF
+#!/usr/bin/env bash
+echo "#7 2026-12-01T00:00:00Z"
+EOF
+# stub for the brain's POST /hands/halt: records the requested halt (true = hold, false = release), answers per $T/halt.mode (ok | still | refuse | down)
+cat > "$T/bin/halt" <<EOF
+#!/usr/bin/env bash
+echo "\$1" >> "$T/halt.calls"
+case "\$(cat "$T/halt.mode" 2>/dev/null || echo ok)" in
+  ok) if [ "\$1" = true ]; then echo '{"ok":true,"halted":"HANDS_HALT is set on the Worker"}'; else echo "{\"ok\":true,\"halted\":null,\"until\":\$(( \$(date +%s) * 1000 + 21600000 ))}"; fi ;;
+  still) echo '{"ok":true,"halted":"halted: cost stop"}' ;;
+  refuse) echo '{"error":"unauthorized"}' ;;
+  down) exit 7 ;;
+esac
+EOF
+chmod +x "$T"/bin/*
+echo '{"leases":[]}' > "$T/leases.json"
+FB() { env HOME="$T/home" PATH="$T/bin:$PATH" EBDA_OS_LOCAL_ENV="$T/none.env" OS_SERVICES_ENV="$T/svc.env" OS_STATE_DIR="$T/state" OS_LOCK_DIR="$T/state/locks" OS_PROJECTS_DIR="$T/proj" \
+  FALLBACK_REPOS_FILE="$T/repos.json" FALLBACK_DRAIN="$T/bin/drain.sh" FALLBACK_LEASES_CMD="$T/bin/leases" FALLBACK_LEASE_CMD="$T/bin/lease" FALLBACK_INBOX_CMD="$T/bin/inbox" \
+  FALLBACK_SEND_CMD="$T/bin/send" FALLBACK_LAST_MERGE_CMD="$T/bin/lastmerge" FALLBACK_HALT_CMD="$T/bin/halt" FALLBACK_GLOBAL_STOP="$T/home/.claude/handoff/drain.stop" FALLBACK_NO_GRACE=1 "$@"; }
+
+# --- 1. on: store + fdn start with their OWN canon gate and --hold-risky; wa is refused (gate missing), never the default gate
+FB bash "$OPS/fallback.sh" on > "$T/on.out" 2>&1; rc=$?
+sleep 1
+{ grep -q -- "--gate $T/proj/biz/store/scripts/ci/merge-gate.sh" "$T/drain.args" && grep -q -- "--hold-risky" "$T/drain.args" && grep -q -- "--gate $T/proj/biz/fdn/ops/merge-gate.sh" "$T/drain.args"; } && pass "drain started with each repo's own gate path and --hold-risky" || { fail "gate args"; cat "$T/drain.args" "$T/on.out"; }
+{ [ "$(wc -l < "$T/drain.args" | tr -d ' ')" = 2 ] && grep -q 't-wa: refused, its gate' "$T/on.out"; } && pass "a repo whose gate file is missing is refused (no drain, no default gate)" || { fail "wa refusal"; cat "$T/on.out"; }
+grep -q '"A check", "B check"' "$T/drain.req" && pass "the foundation's required-checks JSON reaches drain as DRAIN_REQUIRED_JSON" || { fail "required json"; cat "$T/drain.req"; }
+grep -q -- '--freeze' "$T/drain.args" && fail "freeze present" || pass "no --freeze (fallback only merges)"
+{ [ -f "$T/state/drain/t-store.enabled" ] && [ ! -f "$T/state/drain/t-store.stop" ] && [ "$(cat "$T/state/fallback/mode")" = on ]; } && pass "on: enabled file touched, stop file absent, mode=on" || { fail "on state"; diag; }
+P1="$(cat "$T/state/fallback/t-store.pid")"; alive "$P1" && pass "recorded pid is live" || { fail "pid not live"; diag; }
+[ "$rc" = 0 ] && pass "on exits 0 when at least one loop runs" || fail "on rc=$rc"
+
+# --- 2. status
+FB bash "$OPS/fallback.sh" status > "$T/st.out" 2>&1
+{ grep -q 'fallback: on' "$T/st.out" && grep -q "t-store: running (pid $P1, ours)" "$T/st.out" && grep -q 'last merge: #7' "$T/st.out" && grep -q 'lease: free' "$T/st.out" && grep -q 't-wa: not running' "$T/st.out" && grep -q 'hands: not armed' "$T/st.out"; } && pass "status reports loops, lease, last merge, hands mode" || { fail "status"; cat "$T/st.out"; diag; }
+
+# --- 3. second on does not start a duplicate
+FB bash "$OPS/fallback.sh" on > "$T/on2.out" 2>&1; sleep 1
+{ [ "$(wc -l < "$T/drain.args" | tr -d ' ')" = 2 ] && grep -q 'already running' "$T/on2.out"; } && pass "on twice does not start a second loop" || { fail "duplicate"; cat "$T/on2.out"; diag; }
+
+# --- 4. off: stop file written, enabled removed, ONLY the recorded drain pid is signalled; an unrelated process with a recorded pid is not
+sleep 300 & DECOY=$!
+echo "$DECOY" > "$T/state/fallback/t-wa.pid"
+FB bash "$OPS/fallback.sh" off > "$T/off.out" 2>&1; sleep 1
+{ ! alive "$P1" && [ -f "$T/state/drain/t-store.stop" ] && [ ! -f "$T/state/drain/t-store.enabled" ] && [ "$(cat "$T/state/fallback/mode")" = off ]; } && pass "off: pid gone, stop file present, enabled removed" || { fail "off state"; cat "$T/off.out"; }
+alive "$DECOY" && pass "off never signals a pid that is not a drain.sh for that repo (decoy survived)" || fail "decoy killed"
+FB bash "$OPS/fallback.sh" status > "$T/st2.out" 2>&1
+grep -q 'stop=yes' "$T/st2.out" && pass "status after off shows the stop file" || fail "status after off"
+
+# --- 5. lease: a STALE holder (renewed > 20 min ago) is released as that holder, named in the reply, then started; a FRESH one is refused unless --force
+OLD=$(( $(date +%s) * 1000 - 60 * 60000 )); FRESH=$(( $(date +%s) * 1000 - 3 * 60000 ))
+rm -f "$T/state/drain/"*.stop; : > "$T/drain.args"
+echo "{\"leases\":[{\"repo\":\"O/Store\",\"holder\":\"ctl-14\",\"claimedAt\":$OLD}]}" > "$T/leases.json"
+FB bash "$OPS/fallback.sh" on > "$T/on3.out" 2>&1; sleep 1
+{ grep -q 'ctl-14 release o/store' "$T/lease.calls" && grep -q 't-store: drain started' "$T/on3.out" && grep -q 'controller lease released (holder ctl-14): stop that session' "$T/on3.out"; } && pass "stale lease released as its holder, the reply names the holder and says stop that session" || { fail "lease handover"; cat "$T/on3.out" "$T/lease.calls"; }
+FB bash "$OPS/fallback.sh" off >/dev/null 2>&1
+rm -f "$T/state/drain/"*.stop; : > "$T/drain.args"; : > "$T/lease.calls"
+echo "{\"leases\":[{\"repo\":\"o/store\",\"holder\":\"ctl-14\",\"claimedAt\":$FRESH}]}" > "$T/leases.json"
+FB bash "$OPS/fallback.sh" on > "$T/on4.out" 2>&1; sleep 1
+{ grep -q 'live controller lease held by ctl-14 (renewed 3 min ago): not taken over' "$T/on4.out" && ! grep -q 'biz/store' "$T/drain.args" && [ ! -s "$T/lease.calls" ]; } && pass "a lease renewed 3 min ago is NOT taken over (no release call, no drain)" || { fail "fresh lease"; cat "$T/on4.out"; }
+echo '{"leases":[{"repo":"o/store","holder":"ctl-14"}]}' > "$T/leases.json"
+FB bash "$OPS/fallback.sh" on > "$T/on4b.out" 2>&1
+grep -q 'renewal time unknown' "$T/on4b.out" && pass "a lease with no reported claim time counts as fresh (fail closed)" || fail "unknown claim time"
+echo "{\"leases\":[{\"repo\":\"o/store\",\"holder\":\"ctl-14\",\"claimedAt\":$FRESH}]}" > "$T/leases.json"
+FB bash "$OPS/fallback.sh" on --force > "$T/on4c.out" 2>&1; sleep 1
+{ grep -q 'ctl-14 release' "$T/lease.calls" && grep -q 'controller lease released (holder ctl-14): stop that session' "$T/on4c.out" && grep -q 't-store: drain started' "$T/on4c.out"; } && pass "--force takes over a fresh lease and names the holder" || { fail "force"; cat "$T/on4c.out"; }
+FB bash "$OPS/fallback.sh" off >/dev/null 2>&1
+rm -f "$T/state/drain/"*.stop; : > "$T/drain.args"; touch "$T/lease.sticky"
+echo "{\"leases\":[{\"repo\":\"o/store\",\"holder\":\"ctl-14\",\"claimedAt\":$OLD}]}" > "$T/leases.json"
+FB bash "$OPS/fallback.sh" on > "$T/on4d.out" 2>&1; sleep 1
+{ grep -q 't-store: lease still held (ctl-14' "$T/on4d.out" && ! grep -q 'biz/store' "$T/drain.args"; } && pass "a lease that cannot be released blocks that repo (fail closed)" || { fail "sticky lease"; cat "$T/on4d.out"; }
+echo 'not json' > "$T/leases.json"
+FB bash "$OPS/fallback.sh" on > "$T/on5.out" 2>&1
+{ grep -q 'lease state unreadable' "$T/on5.out" && grep -q "send '/fallback on --force'" "$T/on5.out" && ! grep -q 'drain started' "$T/on5.out"; } && pass "an unreadable lease list refuses (unknown is not free) and says how to go on" || { fail "unknown lease"; cat "$T/on5.out"; }
+FB bash "$OPS/fallback.sh" on --force > "$T/on5f.out" 2>&1; sleep 1
+{ grep -q 't-store: drain started' "$T/on5f.out" && grep -q 'o/store: lease state unreadable (brain/token); taken over because you sent --force' "$T/on5f.out"; } && pass "--force with an unreadable lease list takes the repo over and says so" || { fail "force on unreadable lease"; cat "$T/on5f.out"; }
+FB bash "$OPS/fallback.sh" off >/dev/null 2>&1; rm -f "$T/lease.sticky"; echo '{"leases":[]}' > "$T/leases.json"
+
+# --- 6. a global stop file would make every drain idle silently: refused loudly; --force parks it (renamed, never deleted)
+touch "$T/home/.claude/handoff/drain.stop"; : > "$T/drain.args"
+FB bash "$OPS/fallback.sh" on > "$T/on6.out" 2>&1; rc6=$?; sleep 1
+{ [ "$rc6" != 0 ] && grep -q 'refused, 0 started' "$T/on6.out" && grep -q 'send /fallback on --force' "$T/on6.out" && [ -f "$T/home/.claude/handoff/drain.stop" ] && [ ! -s "$T/drain.args" ]; } && pass "a global drain.stop makes 'on' refuse loudly (nothing started, file left, says how to go on)" || { fail "global stop refusal"; cat "$T/on6.out"; }
+FB bash "$OPS/fallback.sh" on --force > "$T/on6f.out" 2>&1; sleep 1
+{ [ ! -f "$T/home/.claude/handoff/drain.stop" ] && compgen -G "$T/home/.claude/handoff/drain.stop.parked-*" >/dev/null && grep -q 'global stop file parked as' "$T/on6f.out" && grep -q 't-store: drain started' "$T/on6f.out"; } && pass "--force parks the global drain.stop (renamed, not deleted) and starts" || { fail "global stop force"; cat "$T/on6f.out"; }
+FB bash "$OPS/fallback.sh" off >/dev/null 2>&1; rm -f "$T/home/.claude/handoff/"drain.stop*
+
+# --- 6b. the loop must be ALIVE after `on`, and must outlive the process that started it (2026-12-01 rehearsal 3: all three loops died within a second
+# because they were children of the launchd-run poll job; launchd kills a job's leftover process group when the job exits)
+cat > "$T/bin/dying-drain.sh" <<EOF
+#!/usr/bin/env bash
+echo "boom: lib/args.sh not found" >&2
+exit 2
+EOF
+chmod +x "$T/bin/dying-drain.sh"; : > "$T/drain.args"
+FB env FALLBACK_DRAIN="$T/bin/dying-drain.sh" FALLBACK_ALIVE_WAIT=1 bash "$OPS/fallback.sh" on > "$T/on6b.out" 2>&1; rc6b=$?
+{ [ "$rc6b" != 0 ] && grep -q 't-store: NOT RUNNING: the drain loop (pid [0-9]*) was gone 1s after it started' "$T/on6b.out" && grep -q 'boom: lib/args.sh not found' "$T/on6b.out" && ! grep -q 'drain started' "$T/on6b.out" && [ "$(cat "$T/state/fallback/mode")" = off ] && [ ! -f "$T/state/fallback/t-store.pid" ] && [ ! -f "$T/state/drain/t-store.enabled" ]; } && pass "a loop that dies right after starting is reported loudly (NOT RUNNING + its last log line), not counted as started, and leaves no pid/enabled file" || { fail "dead loop reported as started"; cat "$T/on6b.out"; }
+FB bash "$OPS/fallback.sh" off >/dev/null 2>&1; rm -f "$T/state/drain/"*.stop
+# launchd's behaviour, simulated: the job (this `on`) runs in its own process group; when its main process exits the whole group is killed
+cat > "$T/run-on.sh" <<EOF
+#!/usr/bin/env bash
+exec env HOME="$T/home" PATH="$T/bin:$PATH" EBDA_OS_LOCAL_ENV="$T/none.env" OS_SERVICES_ENV="$T/svc.env" OS_STATE_DIR="$T/state" OS_LOCK_DIR="$T/state/locks" OS_PROJECTS_DIR="$T/proj" \
+  FALLBACK_REPOS_FILE="$T/repos.json" FALLBACK_DRAIN="$T/bin/drain.sh" FALLBACK_LEASES_CMD="$T/bin/leases" FALLBACK_LEASE_CMD="$T/bin/lease" FALLBACK_INBOX_CMD="$T/bin/inbox" \
+  FALLBACK_SEND_CMD="$T/bin/send" FALLBACK_LAST_MERGE_CMD="$T/bin/lastmerge" FALLBACK_GLOBAL_STOP="$T/home/.claude/handoff/drain.stop" FALLBACK_NO_GRACE=1 FALLBACK_ALIVE_WAIT=1 \
+  bash "$OPS/fallback.sh" on
+EOF
+chmod +x "$T/run-on.sh"
+python3 -I -c '
+import os,signal,subprocess,sys
+p=subprocess.Popen(["bash",sys.argv[1]],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
+p.wait()
+try: os.killpg(p.pid,signal.SIGKILL)
+except ProcessLookupError: pass' "$T/run-on.sh"
+sleep 1
+sp="$(head -1 "$T/state/fallback/t-store.pid" 2>/dev/null)"
+{ [ -n "$sp" ] && alive "$sp"; } && pass "a loop started by 'on' survives the death of the process group that started it (launchd's kill)" || fail "loop did not survive its parent's process group being killed"
+FB bash "$OPS/fallback.sh" off >/dev/null 2>&1; rm -f "$T/state/drain/"*.stop
+
+# --- 7. hands arming: needs only the Keychain item; NO dollar cap and no Console limit marker is required (OS-FALLBACK-2)
+: > "$T/svc.env"
+FB env FALLBACK_KEYCHAIN_CHECK_CMD=false bash "$OPS/fallback.sh" on --hands > "$T/h1c.out" 2>&1
+{ grep -q 'no Keychain item' "$T/h1c.out" && [ ! -f "$T/state/fallback/hands.armed" ]; } && pass "hands: no Keychain item -> not armed" || fail "hands keychain"
+FB bash "$OPS/fallback.sh" off >/dev/null 2>&1
+FB env FALLBACK_KEYCHAIN_CHECK_CMD=true bash "$OPS/fallback.sh" on --hands > "$T/h2.out" 2>&1
+{ [ -f "$T/state/fallback/hands.armed" ] && grep -q 'brain halt: lifted for the Mac' "$T/h2.out" && grep -q 'NO dollar cap' "$T/h2.out" && [ "$(tail -1 "$T/halt.calls")" = false ]; } && pass "hands: armed with the key alone (no daily budget, no limit marker), says there is no dollar cap, and asks the brain to lift its halt for the Mac" || { fail "hands arm"; cat "$T/h2.out"; }
+# status reports the spend ledger (per job and per day), never a cap
+mkdir -p "$T/state/fallback/hands-spend"; printf '1.2500\n0.7500\n' > "$T/state/fallback/hands-spend/$(date -u +%Y-%m-%d).usd"
+FB bash "$OPS/fallback.sh" status > "$T/hs.out" 2>&1
+{ grep -q 'spend today (UTC): \$2.00 over 2 job(s), last job \$0.75' "$T/hs.out" && ! grep -q 'daily cap' "$T/hs.out"; } && pass "status reports the hands spend per day and last job, and names no daily cap" || { fail "status spend"; grep hands "$T/hs.out"; }
+rm -rf "$T/state/fallback/hands-spend"
+FB bash "$OPS/fallback.sh" off > "$T/h3.out" 2>&1
+{ [ ! -f "$T/state/fallback/hands.armed" ] && grep -q 'hands: disarmed; brain halt: restored' "$T/h3.out" && [ "$(tail -1 "$T/halt.calls")" = true ]; } && pass "off disarms the hands and asks the brain to put its halt back" || { fail "disarm"; cat "$T/h3.out"; }
+# the brain's halt lift must be loud when it does not happen (gap #7: a reply that said "armed" while the brain still handed out nothing)
+for mode in refuse down still; do
+  echo "$mode" > "$T/halt.mode"
+  FB env FALLBACK_KEYCHAIN_CHECK_CMD=true bash "$OPS/fallback.sh" on --hands > "$T/h6-$mode.out" 2>&1
+  { grep -q 'brain halt: NOT lifted' "$T/h6-$mode.out" && grep -q 'the hands cannot run' "$T/h6-$mode.out"; } && pass "hands: brain answer '$mode' -> reply says the halt was NOT lifted and the hands cannot run" || { fail "halt not lifted ($mode) not loud"; cat "$T/h6-$mode.out"; }
+  FB bash "$OPS/fallback.sh" off > "$T/h7-$mode.out" 2>&1
+done
+echo down > "$T/halt.mode"; FB env FALLBACK_KEYCHAIN_CHECK_CMD=true bash "$OPS/fallback.sh" on --hands >/dev/null 2>&1
+FB bash "$OPS/fallback.sh" off > "$T/h8.out" 2>&1
+{ grep -q 'brain halt: NOT restored' "$T/h8.out" && grep -q 'lapses by itself' "$T/h8.out"; } && pass "off: a brain that does not answer is reported (NOT restored, says it lapses by itself)" || { fail "off with brain down"; cat "$T/h8.out"; }
+echo ok > "$T/halt.mode"; : > "$T/halt.calls"
+FB bash "$OPS/fallback.sh" on > /dev/null 2>&1; FB bash "$OPS/fallback.sh" off > /dev/null 2>&1
+[ ! -s "$T/halt.calls" ] && pass "without --hands the brain's halt is never touched (no call on 'on' or 'off')" || fail "halt touched without --hands"
+# keepalive: while mode=on and the hands are armed, EVERY poll cycle renews the brain's release (it lapses only if this Mac or its poll dies); off never renews
+echo '{"items":[]}' > "$T/inbox.json"; : > "$T/halt.calls"; : > "$T/sent"; rm -f "$T/state/fallback/hands.keepalive-error"
+FB env FALLBACK_KEYCHAIN_CHECK_CMD=true bash "$OPS/fallback.sh" on --hands > /dev/null 2>&1
+U1="$(cat "$T/state/fallback/hands.release-until")"; sleep 1
+FB bash "$OPS/fallback.sh" poll > /dev/null 2>&1; U2="$(cat "$T/state/fallback/hands.release-until")"; sleep 1
+FB bash "$OPS/fallback.sh" poll > /dev/null 2>&1; U3="$(cat "$T/state/fallback/hands.release-until")"
+{ [ "$U2" -gt "$U1" ] && [ "$U3" -gt "$U2" ] && [ "$(grep -c false "$T/halt.calls")" = 3 ]; } && pass "keepalive: each poll cycle while on --hands renews the release (expiry moved forward twice, one renewal per cycle)" || { fail "keepalive renewals"; echo "$U1 $U2 $U3"; cat "$T/halt.calls"; }
+FB bash "$OPS/fallback.sh" status > "$T/ks.out" 2>&1
+grep -q 'brain release expires 20[0-9-]* [0-9:]* UTC (in [0-9]* min) (renewed every poll cycle)' "$T/ks.out" && pass "status shows the release expiry" || { fail "status expiry"; grep hands "$T/ks.out"; }
+FB bash "$OPS/fallback.sh" off > /dev/null 2>&1; n0="$(wc -l < "$T/halt.calls" | tr -d ' ')"
+FB bash "$OPS/fallback.sh" poll > /dev/null 2>&1; FB bash "$OPS/fallback.sh" poll > /dev/null 2>&1
+{ [ "$(wc -l < "$T/halt.calls" | tr -d ' ')" = "$n0" ] && [ "$(tail -1 "$T/halt.calls")" = true ] && [ ! -f "$T/state/fallback/hands.release-until" ]; } && pass "mode off: the brain halt is restored at once and no poll renews it afterwards" || { fail "renewal after off"; cat "$T/halt.calls"; }
+# a failing renewal is said ONCE and cleared by the next success
+FB env FALLBACK_KEYCHAIN_CHECK_CMD=true bash "$OPS/fallback.sh" on --hands > /dev/null 2>&1; : > "$T/sent"; echo down > "$T/halt.mode"
+FB bash "$OPS/fallback.sh" poll > /dev/null 2>&1; FB bash "$OPS/fallback.sh" poll > /dev/null 2>&1
+{ [ "$(grep -c 'hands keepalive FAILED' "$T/sent")" = 1 ] && grep -q 'lapses at' "$T/sent" && [ -f "$T/state/fallback/hands.keepalive-error" ]; } && pass "a failing renewal is reported once (with when the halt returns), not every minute" || { fail "keepalive failure report"; cat "$T/sent"; }
+echo ok > "$T/halt.mode"; FB bash "$OPS/fallback.sh" poll > /dev/null 2>&1
+[ ! -f "$T/state/fallback/hands.keepalive-error" ] && pass "the next successful renewal clears the failure" || fail "keepalive error not cleared"
+FB bash "$OPS/fallback.sh" off > /dev/null 2>&1
+# lease read: the Mac bearer comes from the Keychain (service ebda-os-brain-HANDS_MAC_TOKEN) when the services env has none; curl and security are stubs
+# (security records ONLY its arguments and returns a fake token; curl records the header it was handed on stdin, never to a log of real values)
+cat > "$T/bin/security" <<EOF2
+#!/bin/sh
+printf '%s\n' "\$*" >> "$T/security2.args"
+echo fake-bearer-for-test
+EOF2
+cat > "$T/bin/curl" <<EOF2
+#!/bin/sh
+cat > "$T/curl.stdin"; printf '%s\n' "\$*" > "$T/curl.args"; echo '{"leases":[]}'
+EOF2
+chmod +x "$T/bin/security" "$T/bin/curl"; : > "$T/security2.args"; printf 'BRAIN_URL=https://brain.test\n' > "$T/svc.env"
+env HOME="$T/home" PATH="$T/bin:$PATH" EBDA_OS_LOCAL_ENV="$T/none.env" OS_SERVICES_ENV="$T/svc.env" OS_STATE_DIR="$T/state" OS_LOCK_DIR="$T/state/locks" OS_PROJECTS_DIR="$T/proj" \
+  FALLBACK_REPOS_FILE="$T/repos.json" FALLBACK_LAST_MERGE_CMD="$T/bin/lastmerge" FALLBACK_GLOBAL_STOP="$T/home/.claude/handoff/drain.stop" bash "$OPS/fallback.sh" status > "$T/ls.out" 2>&1
+{ grep -qx 'find-generic-password -s ebda-os-brain-HANDS_MAC_TOKEN -w' "$T/security2.args" && grep -q 'Bearer fake-bearer-for-test' "$T/curl.stdin" && grep -q 'brain.test/hands/leases' "$T/curl.args" && ! grep -q 'fake-bearer-for-test' "$T/ls.out" && grep -q 'lease: free' "$T/ls.out"; } && pass "status reads the lease with the Keychain bearer (right service, sent on stdin, never printed)" || { fail "keychain bearer for leases"; cat "$T/security2.args" "$T/curl.args" 2>/dev/null; }
+rm -f "$T/bin/security" "$T/bin/curl"
+# hands Keychain service name: HANDS_API_KEYCHAIN_SERVICE (per-machine local env) is honoured like mac-local.sh does; default otherwise.
+# `security` is a stub that records ONLY its arguments (the service name); no value is read, and the real Keychain is never touched.
+cat > "$T/bin/security" <<EOF2
+#!/bin/sh
+printf '%s\n' "\$*" >> "$T/security.args"
+exit 0
+EOF2
+chmod +x "$T/bin/security"; : > "$T/security.args"
+printf 'HANDS_API_KEYCHAIN_SERVICE=ebda-hands-anthropic-key\n' > "$T/override.env"
+FB env EBDA_OS_LOCAL_ENV="$T/override.env" bash "$OPS/fallback.sh" on --hands > "$T/h4.out" 2>&1
+{ grep -qx 'find-generic-password -s ebda-hands-anthropic-key' "$T/security.args" && [ -f "$T/state/fallback/hands.armed" ]; } && pass "hands: HANDS_API_KEYCHAIN_SERVICE override is the service looked up" || { fail "hands keychain override"; cat "$T/security.args"; }
+FB bash "$OPS/fallback.sh" off >/dev/null 2>&1; : > "$T/security.args"
+FB bash "$OPS/fallback.sh" on --hands > "$T/h5.out" 2>&1
+{ grep -qx 'find-generic-password -s ebda-anthropic-api-key' "$T/security.args"; } && pass "hands: default service is ebda-anthropic-api-key" || { fail "hands keychain default"; cat "$T/security.args"; }
+FB bash "$OPS/fallback.sh" off >/dev/null 2>&1
+grep -q -- ' -w' "$T/security.args" && fail "the key value was requested (-w)" || pass "hands: the Keychain lookup never asks for the value"
+rm -f "$T/bin/security"
+
+# --- 8. poll: Telegram command grammar, freshness, attachments; other texts untouched
+NOW=1800000000000
+python3 -I -c '
+import json,sys
+now=int(sys.argv[1])
+rows=[("i1","/fallback on",1,False),("i2","/fallback on; rm -rf ~",1,False),("i3","hello controller",1,False),("i4","/fallback status",1,False),("i5","/fallback off",60,False),("i6","/fallback on --hands off",1,False),("i7","/fallback status",1,True),("i8","/fallback off --hands",1,False),("i9","/fallback on --force --force",1,False)]
+print(json.dumps({"items":[{"id":i,"text":t,"at":now-m*60000,**({"file":{"kind":"photo"}} if f else {})} for i,t,m,f in rows]}))' "$NOW" > "$T/inbox.json"
+: > "$T/sent"; : > "$T/acks"; : > "$T/drain.args"
+FB env FALLBACK_NOW_MS=$NOW bash "$OPS/fallback.sh" poll > "$T/poll.out" 2>&1; sleep 1
+[ "$(grep -c -- '--name' "$T/drain.args")" = 2 ] && pass "poll: '/fallback on' acted on (loops started)" || { fail "poll on"; cat "$T/poll.out" "$T/drain.args"; }
+{ grep -q 'i2' "$T/acks" && grep -q 'i6' "$T/acks" && grep -q 'i8' "$T/acks" && [ "$(grep -c 'not a valid command' "$T/sent")" = 5 ] && grep -q 'i9' "$T/acks"; } && pass "poll: injected / malformed / attachment commands are ignored and answered, not executed (incl. 'on; rm -rf')" || { fail "poll invalid"; cat "$T/sent" "$T/acks"; }
+grep -q 'i3' "$T/acks" && fail "i3 acked" || pass "poll: a text that is not a /fallback command is left unread for the controller"
+{ grep -q "'off' is 60 min old" "$T/sent" && [ -f "$T/state/drain/t-store.enabled" ]; } && pass "poll: a stale '/fallback off' is ignored (freshness limit)" || { fail "stale"; cat "$T/sent"; }
+grep -q 'fallback: on' "$T/sent" && pass "poll: status reply sent" || fail "status reply"
+FB bash "$OPS/fallback.sh" off >/dev/null 2>&1
+
+# --- 9. iPhone Smart Punctuation: an em dash, an en dash or a minus sign where "--" was typed must still parse (2026-12-01: "/fallback on —hands —force" was rejected)
+python3 -I -c '
+import json,sys
+now=int(sys.argv[1])
+rows=[("d1","/fallback on —hands —force"),("d2","/fallback on –hands"),("d3","/fallback on −force"),("d4","/fallback on --hands --force"),("d5","/fallback on —hands —hands"),("d6","/fallback on ——hands")]
+print(json.dumps({"items":[{"id":i,"text":t,"at":now-60000} for i,t in rows]}))' "$NOW" > "$T/inbox.json"
+: > "$T/sent"; : > "$T/acks"
+FB env FALLBACK_NOW_MS=$NOW FALLBACK_KEYCHAIN_CHECK_CMD=true bash "$OPS/fallback.sh" poll > "$T/dash.out" 2>&1
+for id in d1 d2 d3 d4; do grep -q "$id" "$T/acks" && pass "poll: $id acked" || fail "poll: $id not acked"; done
+{ [ "$(grep -c 'not a valid command' "$T/sent")" = 2 ]; } && pass "poll: only the duplicate-flag and double-dash forms are refused; em dash, en dash, minus sign and plain -- all parse" || { fail "dash grammar"; cat "$T/sent"; }
+FB bash "$OPS/fallback.sh" off >/dev/null 2>&1
+
+# --- 10. a stale installed copy says so in the Telegram reply (the installer records where the copy came from in .fallback-src)
+cp -R "$OPS" "$T/opscopy"; rm -rf "$T/opscopy/tests"; cp "$OPS/fallback.sh" "$T/newsrc.sh"; echo '# a newer fallback.sh' >> "$T/newsrc.sh"
+printf '%s\n' "$T/newsrc.sh" > "$T/opscopy/.fallback-src"
+python3 -I -c '
+import json,sys
+print(json.dumps({"items":[{"id":"s1","text":"/fallback status","at":int(sys.argv[1])-60000}]}))' "$NOW" > "$T/inbox.json"
+: > "$T/sent"
+FB env FALLBACK_NOW_MS=$NOW bash "$T/opscopy/fallback.sh" poll > /dev/null 2>&1
+grep -q 'installed fallback.sh differs from .*stale.*re-run os/install.sh' "$T/sent" && pass "a stale installed copy says so in its reply" || { fail "stale note"; cat "$T/sent"; }
+cp "$OPS/fallback.sh" "$T/newsrc.sh"; : > "$T/sent"
+FB env FALLBACK_NOW_MS=$NOW bash "$T/opscopy/fallback.sh" poll > /dev/null 2>&1
+grep -q 'stale' "$T/sent" && fail "an identical copy was called stale" || pass "an identical installed copy says nothing"
+
+echo "fallback: $_pass passed, $_fail failed"
+[ "$_fail" = 0 ]

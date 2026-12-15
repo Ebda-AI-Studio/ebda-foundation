@@ -1,0 +1,13 @@
+python3 -c "
+import sys,subprocess
+f=None;tot=0;hit=0;miss=[]
+cache={}
+for l in open(sys.argv[1]):
+    if l.startswith('+++ b/'): f=l[6:].strip(); continue
+    if l.startswith('+') and not l.startswith('+++') and f and not f.startswith('tests/'):
+        tot+=1
+        if f not in cache:
+            cache[f]=subprocess.run(['git','show','origin/main:'+f],capture_output=True,text=True).stdout
+        if l[1:].strip() in cache[f]: hit+=1
+print(tot,hit)
+" /tmp/diff.txt

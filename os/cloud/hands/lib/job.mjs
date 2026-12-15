@@ -135,6 +135,8 @@ export async function runJob(job, ctx) {
   try {
     out = await runJobCore(job, ctx, acc);
   } finally {
+    // OS-FALLBACK-2: an attempt counts the moment the job ends, whatever the outcome (waste-guard.mjs)
+    try { ctx.waste?.record(job.id); } catch { /* the ledger write must not turn a finished job into a failure */ }
     // the meter is closed whatever happened (a thrown error must not leave the forwarder accepting calls for a finished job)
     if (acc.metered === undefined) acc.metered = ctx.meter?.end(job.id) ?? null;
   }
@@ -202,6 +204,11 @@ async function runJobCore(job, ctx, acc) {
     const dirty = await scrubSandboxHomes(cfg);
     if (dirty) return { status: 'could_not_fix', note: dirty };
     const secrets = await prepareJobSecrets(T);
+    // OS-FALLBACK-2 (hands on an API key, no dollar cap): waste guards on an existing PR (lib/waste-guard.mjs); only in that mode (ctx.waste)
+    if (prMode && ctx.waste) {
+      const wg = await ctx.waste.gate(job.id, slug, prHead, exec, { cwd: T, env: { PATH: env.PATH, HOME: T, GH_CONFIG_DIR: secrets.ghConfigDir, ...(ghToken ? { GH_TOKEN: ghToken } : {}), GH_PROMPT_DISABLED: '1' }, timeoutMs: step(60_000) }, repoCfg.requireLabels ?? []);
+      if (!wg.ok) return wg.kind === 'requeue' ? { status: 'skipped_usage', note: `waste-guard: ${wg.reason}; back to the queue, nothing touched` } : { status: 'could_not_fix', note: `waste-guard: ${wg.reason}; nothing touched` };
+    }
     const git = (cwd, args, o = {}) => exec('git', [...safe, ...args], { cwd, timeoutMs: step(), env: gitEnv(env, secrets, { token: ghToken, auth: o.auth }) });
     const url = cloneUrl(cfg.gitHost ?? 'https://github.com', slug, ghToken);
 
@@ -240,8 +247,8 @@ async function runJobCore(job, ctx, acc) {
     log(`job ${job.id}: claude (${model}, auth ${mode}, cap ${Math.round(left() / 60000)} min)`);
     // credential: api -> the placeholder + the loopback forwarder (it holds the real key), or the key itself when the forwarder is off;
     // max -> the OAuth token on fd 3; login (Mac) -> nothing, the CLI's own login
-    const authEnv = mode === 'api' ? (cfg.anthropicBaseUrl ? { ANTHROPIC_BASE_URL: cfg.anthropicBaseUrl, ANTHROPIC_API_KEY: cfg.anthropicPlaceholderKey } : { ANTHROPIC_API_KEY: creds.apiKey }) : creds.claudeToken ? { CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR: '3' } : {};
-    r = await runUntrusted(cfg.claudeBin, ['-p', prompt, '--output-format', 'stream-json', '--verbose', '--model', model, '--max-turns', String(cfg.maxTurns), ...(mode === 'api' && ctx.jobBudgetUsd ? ['--max-budget-usd', ctx.jobBudgetUsd.toFixed(2)] : []), ...claudePermissionArgs(cfg, repoCfg, kind)], {
+    const authEnv = mode === 'api' || mode === 'mac-api' ? (cfg.anthropicBaseUrl ? { ANTHROPIC_BASE_URL: cfg.anthropicBaseUrl, ANTHROPIC_API_KEY: cfg.anthropicPlaceholderKey } : { ANTHROPIC_API_KEY: creds.apiKey }) : creds.claudeToken ? { CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR: '3' } : {};
+    r = await runUntrusted(cfg.claudeBin, ['-p', prompt, '--output-format', 'stream-json', '--verbose', '--model', model, '--max-turns', String(cfg.maxTurns), ...((mode === 'api' || mode === 'mac-api') && ctx.jobBudgetUsd ? ['--max-budget-usd', ctx.jobBudgetUsd.toFixed(2)] : []), ...claudePermissionArgs(cfg, repoCfg, kind)], {
       timeoutMs: left(),
       ...(mode === 'max' && creds.claudeToken ? { fd3: creds.claudeToken } : {}),
       extraEnv: { CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1', DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(cfg.maxOutputTokens ?? 16000), ANTHROPIC_SMALL_FAST_MODEL: model, CLAUDE_CODE_SUBAGENT_MODEL: model, ...authEnv },

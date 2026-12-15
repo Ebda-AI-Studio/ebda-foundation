@@ -1,0 +1,1 @@
+gh api repos/Ebda-AI-Studio/ebda-store/pulls/1166 --jq '{state,head:.head.sha,mergeable_state,auto_merge}'

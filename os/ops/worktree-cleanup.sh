@@ -24,6 +24,10 @@
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/os-config.sh" 2>/dev/null || . "$HOME/.claude/scripts/lib/os-config.sh" 2>/dev/null || true
 command -v os_config_load >/dev/null 2>&1 && os_config_load
 set -uo pipefail
+# --dry-run (or DRY_RUN=1): change NOTHING (no root parking, no prune, no removal, no branch delete); print what WOULD be
+# removed, why every other worktree is kept, and counts. Fetch still runs (updates remote-tracking refs only).
+DRY="${DRY_RUN:-0}"
+for _a in "$@"; do case "$_a" in --dry-run) DRY=1;; esac; done
 . "$(dirname "$0")/lib/os-state.sh" 2>/dev/null || . "$HOME/.claude/scripts/lib/os-state.sh" 2>/dev/null || true
 . "$(dirname "$0")/lib/wt-safety.sh" 2>/dev/null || . "$HOME/.claude/scripts/lib/wt-safety.sh" 2>/dev/null || { echo "worktree-cleanup: lib/wt-safety.sh missing; refusing to reap without the safety checks" >&2; exit 2; }
 
@@ -80,7 +84,7 @@ if [ "${#roots[@]}" -eq 0 ]; then
   exit 1
 fi
 
-n_repos=0; n_wt_removed=0; n_br_deleted=0; n_wt_live=0
+n_repos=0; n_wt_removed=0; n_br_deleted=0; n_wt_live=0; n_would=0; n_k_unmerged=0; n_k_dirty=0; n_k_fresh=0
 # `${roots[@]+"${roots[@]}"}`, not a bare `"${roots[@]}"`: under `set -u` bash
 # 3.2 (still the /bin/bash on macOS) treats an empty array's expansion as an
 # unbound variable and aborts. The zero-repo case is already caught above, so
@@ -91,12 +95,14 @@ for ROOT in ${roots[@]+"${roots[@]}"}; do
   n_repos=$((n_repos + 1))
   DEF="$(default_branch "$ROOT")"
   echo "=== $r (default: $DEF) ==="
-  git -C "$ROOT" worktree prune                 # drop dead worktree refs (dir gone)
+  [ "$DRY" = 1 ] || git -C "$ROOT" worktree prune                 # drop dead worktree refs (dir gone)
   git -C "$ROOT" fetch origin "$DEF" -q || true
 
   # Park the ROOT checkout on its default branch (keeps untracked files).
   cur="$(git -C "$ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null)"
-  if [ "$cur" != "$DEF" ]; then
+  if [ "$DRY" = 1 ]; then
+    :   # dry-run: never move or pull a root checkout
+  elif [ "$cur" != "$DEF" ]; then
     if [ -z "$(git -C "$ROOT" status --porcelain --untracked-files=no)" ]; then
       git -C "$ROOT" checkout -q "$DEF" && git -C "$ROOT" pull --ff-only -q origin "$DEF" 2>/dev/null && echo "  root: $cur -> $DEF"
     else
@@ -147,18 +153,24 @@ for ROOT in ${roots[@]+"${roots[@]}"}; do
     wb="$(git -C "$wt" rev-parse --abbrev-ref HEAD 2>/dev/null)"
     [ -z "$wb" ] || [ "$wb" = HEAD ] && continue
     case "$wb" in main|master|preview) continue;; esac
-    merged "$wb" || continue
+    if ! merged "$wb"; then
+      n_k_unmerged=$((n_k_unmerged + 1)); [ "$DRY" = 1 ] && echo "  kept (not merged): $wb"; continue
+    fi
     if [ "$(wt_dirty_count "$wt")" != "0" ]; then
-      echo "  kept (uncommitted changes): $wb"; continue
+      n_k_dirty=$((n_k_dirty + 1)); echo "  kept (uncommitted changes): $wb"; continue
     fi
     if [ -n "$(find "$wt" -maxdepth 0 -mmin "-$FRESH_MIN" 2>/dev/null)" ]; then
-      echo "  kept (touched < ${FRESH_MIN}m ago): $wb"; continue
+      n_k_fresh=$((n_k_fresh + 1)); echo "  kept (touched < ${FRESH_MIN}m ago): $wb"; continue
     fi
+    if [ "$DRY" = 1 ]; then
+      n_would=$((n_would + 1)); echo "  WOULD remove merged worktree: $wb  [$wt]"; continue
+    fi
+    wt_clear_generated "$wt"   # only allowlisted untracked artifacts; remove stays non-forced
     if git -C "$ROOT" worktree remove "$wt" 2>/dev/null; then
       echo "  removed merged worktree: $wb"; n_wt_removed=$((n_wt_removed + 1))
     fi
   done < <(git -C "$ROOT" worktree list --porcelain | awk '/^worktree /{print $2}')
-  git -C "$ROOT" worktree prune
+  [ "$DRY" = 1 ] || git -C "$ROOT" worktree prune
 
   # Delete LOCAL branches already merged into origin/<default> (skip the default
   # branch + preview + any branch still checked out in a worktree).
@@ -168,6 +180,7 @@ for ROOT in ${roots[@]+"${roots[@]}"}; do
     case "$b" in "$DEF"|main|master|preview) continue;; esac
     grep -qx "$b" < <(printf '%s\n' "$active") && continue
     if branch_merged "$b"; then
+      if [ "$DRY" = 1 ]; then echo "  WOULD delete merged branch: $b"; continue; fi
       git -C "$ROOT" branch -D "$b" >/dev/null 2>&1 && { echo "  deleted merged branch: $b"; n_br_deleted=$((n_br_deleted + 1)); }
     fi
   done < <(git -C "$ROOT" branch --format='%(refname:short)')
@@ -176,4 +189,5 @@ for ROOT in ${roots[@]+"${roots[@]}"}; do
   n_wt_live=$((n_wt_live + live))
   echo "  live worktrees: $live"
 done
+[ "$DRY" = 1 ] && echo "dry-run: would remove=$n_would · kept: not-merged=$n_k_unmerged uncommitted=$n_k_dirty fresh=$n_k_fresh (nothing changed)"
 echo "done. scanned=$n_repos repos · worktrees removed=$n_wt_removed · branches deleted=$n_br_deleted · worktrees live=$n_wt_live"

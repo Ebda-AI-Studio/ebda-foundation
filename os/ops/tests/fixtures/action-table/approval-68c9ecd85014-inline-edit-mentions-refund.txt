@@ -1,0 +1,7 @@
+python3 -c "
+import json,re
+p='docs/register.json'
+c=json.load(open(p))
+c['rows'].append({'id':'x','title':'refund bound is clamped, dispute window is 14 days'})
+json.dump(c,open(p,'w'),indent=2)
+"

@@ -2,6 +2,19 @@
 
 Workspace rules: `../../CLAUDE.md` (Ebda AI Studio). Foundation: `foundation/` is vendored from `Ebda-AI-Studio/ebda-foundation` (see `foundation.lock.json`); never edit it here, change the foundation repo and bump.
 
+**Canon.** The full rules are `EBDA-CANON.md` and `DECISIONS.md` in the company's own files (a decision wins over a rule). The ones a new product meets first:
+
+- D01-004 done = evidence anyone can run again. D01-001 a rule without a test or script is only a wish.
+- M02 red main: only its fix merges. M03 merge only through `scripts/foundation/merge-gate.sh`; zero checks is never green.
+- D05-002 the reviewer is never the author; Ahmad decides on money, auth and destructive changes.
+- D09-001 secrets only in Worker or GitHub secrets. D09-087 logs are masked.
+- D09-033 tenant scope in one query layer, with a two-tenant test. D05-025 money is integer piasters and the server computes totals. M13 never refuse an external money fact: record, clamp, alert.
+- D09-050 webhooks: signature on the raw body, replay-safe, idempotent.
+- D07-021 migrations only add. D07-011 after each deploy check the live system. M11 tests run on workerd and D1.
+- M07 design comes from the foundation: copy its `design/design-guard.test.template.ts` before the first screen. D12-002 night and gold, no orange, one type family. D12-016 tap targets 44 px, 48 px on one-handed merchant screens.
+
+**This repo.**
+
 - Product name is always "{{displayEn}}" under Ebda AI Studio; never bare "Ebda".
 - Cloudflare only (Workers, D1, Durable Objects with SQLite, R2, Queues). Zod at every edge. Never log raw phone numbers or message bodies.
 - Tests: `npm test`; `npm run typecheck`; `npm audit` must be 0.

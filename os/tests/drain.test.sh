@@ -12,13 +12,14 @@ export HOME="$T/home"; mkdir -p "$HOME/.claude/handoff" "$T/bin" "$T/checkout"
 export OS_STATE_DIR="$T/state" OS_LOCK_DIR="$T/locks" EBDA_OS_LOCAL_ENV="$T/none.env" OS_SERVICES_ENV="$T/none.services"
 export PATH="$T/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 SD="$OS_STATE_DIR/drain"
-export RERUN_WAIT=0 RERUN_VERIFY_SLEEP=0 STARVE_SLEEP=0 PRS_FILE="$T/prs.json" GATE_LOG="$T/gate.log" GATE_RC=0 POST_LOG="$T/post.log" MAIN_RUNS="$T/main-runs.json" RERUN_LOG="$T/rerun.log" T
+export DRAIN_LIST_BACKOFF="0 0 0" RERUN_WAIT=0 RERUN_VERIFY_SLEEP=0 STARVE_SLEEP=0 PRS_FILE="$T/prs.json" GATE_LOG="$T/gate.log" GATE_RC=0 POST_LOG="$T/post.log" MAIN_RUNS="$T/main-runs.json" RERUN_LOG="$T/rerun.log" T
 
 # gh stub: pr list -> $PRS_FILE; run list -> main runs ($MAIN_RUNS) or, with --commit SHA, $T/runs-SHA.json; run rerun -> $RERUN_LOG;
 # api compare -> {"ahead_by": $AHEAD}; api commits/SHA/statuses -> $T/status-SHA.json ([] when absent; STATUS_FAIL=1 = API error)
 cat > "$T/bin/gh" <<'STUB'
 #!/bin/bash
 [ -n "${GH_FAIL:-}" ] && exit 1
+case "$*" in "pr list"*"--limit 60"*) [ -n "${LIST60_FAIL:-}" ] && { echo "HTTP 504: 504 Gateway Timeout (https://api.github.com/graphql)" >&2; exit 1; } ;; esac
 case "$1 $2" in
   "pr list") case "$*" in *headRefName,headRefOid*) cat "$T/open-pairs.txt" 2>/dev/null ;; *--label*headRefName*) cat "$T/fixes-branches.txt" 2>/dev/null ;; *--label*) cat "$T/fixes-list.txt" 2>/dev/null ;; *number,headRefName*) cat "$T/pr-order.txt" 2>/dev/null ;; *) cat "$PRS_FILE" ;; esac ;;
   "run cancel") case " ${GHOST_IDS:-} " in *" $3 "*) echo "HTTP 409: Cannot cancel a workflow run that is completed" >&2; exit 1 ;; esac; case " ${FLAKY_IDS:-} " in *" $3 "*) echo "HTTP 502: Bad Gateway" >&2; exit 1 ;; esac; echo "$*" >> "$RERUN_LOG"; echo "completed $(cut -d' ' -f2 "$T/rs-$3" 2>/dev/null || echo 1)" > "$T/rs-$3" ;;
@@ -84,7 +85,7 @@ REPO_SLUG="drain-test-$$/r"
 run() { bash "$DRAIN" --repo "$REPO_SLUG" --dir "$T/checkout" --gate "$T/gate.sh" --name r --once "$@" 2>&1; }
 main_runs() { echo "$1" > "$MAIN_RUNS"; }   # newest first: id sha status conclusion attempt
 mr() { printf '{"databaseId":%s,"headSha":"%s","status":"%s","conclusion":"%s","attempt":%s}' "$1" "$2" "$3" "$4" "${5:-1}"; }
-reset() { rm -rf "$SD" "$GATE_LOG" "$POST_LOG" "$RERUN_LOG" "$T/locks" "$HOME/.claude/handoff/drain.stop" "$T"/status-*.json "$T"/runs-*.json "$T/fixes-list.txt" "$T/fixes-branches.txt" "$T/pr-order.txt" "$T/queued.json" "$T/open-pairs.txt" "$T"/rs-* "$T"/mg-runs.json "$T"/mgjob-*.txt "$T"/tree-*.txt "$T"/njobs-*.json; : > "$GATE_LOG"; mkdir -p "$SD"; GATE_RC=0; unset GH_FAIL MAIN_FAIL GHOST_IDS FLAKY_IDS REFUSE_RERUN STATUS_FAIL MG_FAIL TIP_FAIL TREE_FAIL TIP NJOBS_FAIL; AHEAD=0; export AHEAD
+reset() { rm -rf "$SD" "$GATE_LOG" "$POST_LOG" "$RERUN_LOG" "$T/locks" "$HOME/.claude/handoff/drain.stop" "$T"/status-*.json "$T"/runs-*.json "$T/fixes-list.txt" "$T/fixes-branches.txt" "$T/pr-order.txt" "$T/queued.json" "$T/open-pairs.txt" "$T"/rs-* "$T"/mg-runs.json "$T"/mgjob-*.txt "$T"/tree-*.txt "$T"/njobs-*.json; : > "$GATE_LOG"; mkdir -p "$SD"; GATE_RC=0; unset GH_FAIL LIST60_FAIL MAIN_FAIL GHOST_IDS FLAKY_IDS REFUSE_RERUN STATUS_FAIL MG_FAIL TIP_FAIL TREE_FAIL TIP NJOBS_FAIL; AHEAD=0; export AHEAD
   main_runs "[$(mr 900 m000000aa completed success)]"; }
 on() { touch "$SD/r.enabled"; }
 # money fixtures (Ruling MONEY-SHA-1): the controller's commit status on a head sha. money_ok SHA [state] [created_at]
@@ -216,10 +217,10 @@ run >/dev/null; [ "$(calls)" = 1 ] && ok "batch room 1: exactly one PR merges th
 reset; on; prs "$(pr 1 a1 green)"; main_runs "[$(mr 902 m2 completed cancelled 1),$(mr 901 m1 completed success)]"
 run >/dev/null; [ "$(calls)" = 0 ] && grep -q "^run rerun 902 " "$RERUN_LOG" && ok "newest main commit's run cancelled: nothing merges and the run is re-run (every main commit gets a full run)" || no "cancelled main tip not handled ($(cat "$RERUN_LOG" 2>/dev/null))"
 run >/dev/null; [ "$(wc -l < "$RERUN_LOG" | tr -d ' ')" = 1 ] && ok "the main re-run is requested once per run id and attempt" || no "main re-run repeated"
-reset; on; prs "$(pr 1 a1 green fixes-main)" "$(pr 2 a2 green fixes-main)" "$(pr 3 a3 green)"; main_runs "[$(mr 902 m2 completed failure)]"
-run >/dev/null; [ "$(calls)" = 1 ] && grep -q "^1 a1 " "$GATE_LOG" && ok "red main: only a fixes-main PR merges, one per cycle" || no "fixes-main handling wrong ($(cat "$GATE_LOG"))"
-reset; on; prs "$(pr 1 a1 green fixes-main)"; main_runs "[$(mr 902 m2 in_progress '')]"
-run >/dev/null; [ "$(calls)" = 0 ] && ok "pending main: even a fixes-main PR waits" || no "fixes-main merged while main pending"
+reset; on; prs "$(pr 1 a1 green fixes-main-red)" "$(pr 2 a2 green fixes-main-red)" "$(pr 3 a3 green)"; main_runs "[$(mr 902 m2 completed failure)]"
+run >/dev/null; [ "$(calls)" = 1 ] && grep -q "^1 a1 " "$GATE_LOG" && ok "red main: only a fixes-main-red PR merges, one per cycle" || no "fixes-main-red handling wrong ($(cat "$GATE_LOG"))"
+reset; on; prs "$(pr 1 a1 green fixes-main-red)"; main_runs "[$(mr 902 m2 in_progress '')]"
+run >/dev/null; [ "$(calls)" = 0 ] && ok "pending main: even a fixes-main-red PR waits" || no "fixes-main-red merged while main pending"
 reset; on; prs "$(pr 1 a1 green)"; main_runs "[$(mr 902 m2 completed failure)]"
 run --main-workflow none >/dev/null; [ "$(calls)" = 1 ] && ok "--main-workflow none switches the main checks off" || no "main checks not switchable"
 
@@ -255,22 +256,22 @@ run >/dev/null; [ "$(wc -l < "$RERUN_LOG" | tr -d ' ')" = 2 ] && ok "heal is cap
 reset; on; prs "$(cpr 7 h7 CI CANCELLED)" "$(cpr 8 h8 CI CANCELLED)" "$(cpr 9 h9 CI CANCELLED)"; wr h7 "$(rr 72 CI cancelled)"; wr h8 "$(rr 82 CI cancelled)"; wr h9 "$(rr 92 CI cancelled)"; AHEAD=0; export AHEAD
 run --max-builders 1 >/dev/null; [ "$(wc -l < "$RERUN_LOG" | tr -d ' ')" = 1 ] && ok "--max-builders 1 heals one PR" || no "--max-builders ignored"
 
-# ---- DRAIN-STARVE-1: a run queued >20 min on a fixes-main PR head is cancelled and re-queued, once
+# ---- DRAIN-STARVE-1: a run queued >20 min on a fixes-main-red PR head is cancelled and re-queued, once
 qr() { printf '{"databaseId":%s,"status":"queued","createdAt":"%s","attempt":%s}' "$1" "$2" "${3:-1}"; }
 reset; on; prs; echo "5 hs5" > "$T/fixes-list.txt"; wr hs5 "$(qr 55 2026-11-17T05:14:00Z)"; main_runs "[$(mr 902 m2 completed failure)]"
-run >/dev/null; grep -q "^run cancel 55 " "$RERUN_LOG" && grep -q "^run rerun 55 " "$RERUN_LOG" && ok "fixes-main run queued >20 min: cancelled then re-run (DRAIN-STARVE-1), even with main red" || no "starved run not requeued ($(cat "$RERUN_LOG" 2>/dev/null))"
+run >/dev/null; grep -q "^run cancel 55 " "$RERUN_LOG" && grep -q "^run rerun 55 " "$RERUN_LOG" && ok "fixes-main-red run queued >20 min: cancelled then re-run (DRAIN-STARVE-1), even with main red" || no "starved run not requeued ($(cat "$RERUN_LOG" 2>/dev/null))"
 run >/dev/null; [ "$(grep -c '^run cancel 55 ' "$RERUN_LOG")" = 1 ] && ok "a starved run id+attempt is requeued once" || no "requeued repeatedly"
 reset; on; prs; echo "5 hs5" > "$T/fixes-list.txt"; wr hs5 "$(qr 55 "$(date -u +%Y-%m-%dT%H:%M:%SZ)")"
-run >/dev/null; [ ! -s "$RERUN_LOG" ] && ok "a freshly queued fixes-main run is left alone" || no "requeued a fresh run"
+run >/dev/null; [ ! -s "$RERUN_LOG" ] && ok "a freshly queued fixes-main-red run is left alone" || no "requeued a fresh run"
 reset; on; prs; : > "$T/fixes-list.txt"; wr hs5 "$(qr 55 2026-11-17T05:14:00Z)"
-run >/dev/null; [ ! -s "$RERUN_LOG" ] && ok "queued runs on non-fixes-main heads (ghost runs) are never touched" || no "touched a non-fixes-main run"
+run >/dev/null; [ ! -s "$RERUN_LOG" ] && ok "queued runs on non-fixes-main-red heads (ghost runs) are never touched" || no "touched a non-fixes-main-red run"
 
-# ---- MAIN-RED-FREEZE-1: --freeze cancels queued non-fixes-main runs while main is red, thaws them when it is green
+# ---- MAIN-RED-FREEZE-1: --freeze cancels queued non-fixes-main-red runs while main is red, thaws them when it is green
 qd() { printf '{"databaseId":%s,"headBranch":"%s","headSha":"%s","workflowName":"%s","attempt":1}' "$1" "$2" "$3" "$4"; }
 reset; on; prs; echo "fix-884" > "$T/fixes-branches.txt"; main_runs "[$(mr 902 m2 completed failure)]"
 echo "[$(qd 11 feat-a aaaa1111b 'CI'),$(qd 12 fix-884 bbbb2222c 'CI'),$(qd 13 main mmmm3333d 'CI'),$(qd 14 feat-a aaaa1111b 'AI review')]" > "$T/queued.json"
 run --freeze >/dev/null
-[ "$(grep -c '^run cancel 11 ' "$RERUN_LOG")" = 1 ] && [ "$(grep -c '^run cancel 14 ' "$RERUN_LOG")" = 1 ] && ! grep -qE "^run cancel (12|13) " "$RERUN_LOG" && ok "main red + --freeze: queued runs of other branches cancelled; the fixes-main head and main itself are kept" || no "freeze cancelled the wrong runs ($(cat "$RERUN_LOG" 2>/dev/null))"
+[ "$(grep -c '^run cancel 11 ' "$RERUN_LOG")" = 1 ] && [ "$(grep -c '^run cancel 14 ' "$RERUN_LOG")" = 1 ] && ! grep -qE "^run cancel (12|13) " "$RERUN_LOG" && ok "main red + --freeze: queued runs of other branches cancelled; the fixes-main-red head and main itself are kept" || no "freeze cancelled the wrong runs ($(cat "$RERUN_LOG" 2>/dev/null))"
 [ "$(wc -l < "$SD/r.frozen" | tr -d ' ')" = 2 ] && ok "cancelled runs are recorded for the thaw" || no "frozen record wrong"
 run --freeze >/dev/null; [ "$(grep -c '^run cancel 11 ' "$RERUN_LOG")" = 1 ] && ok "a frozen run is not cancelled twice" || no "re-cancelled"
 reset; on; prs; : > "$T/fixes-branches.txt"; main_runs "[$(mr 902 m2 completed failure)]"; GHOST_IDS="21"; export GHOST_IDS
@@ -304,7 +305,7 @@ run >/dev/null; run >/dev/null
 [ ! -f "$SD/r.starved-55-a1" ] && [ "$(grep -c '^run rerun 55 ' "$RERUN_LOG")" = 6 ] && [ "$(grep -c '^run cancel 55 ' "$RERUN_LOG")" = 1 ] && ok "starve: cancelled once, then the re-run is retried on later cycles until it takes (never left cancelled)" || no "starve left a run cancelled ($(grep -c '^run cancel 55 ' "$RERUN_LOG") cancels, $(grep -c '^run rerun 55 ' "$RERUN_LOG") reruns)"
 unset REFUSE_RERUN
 if command -v jq >/dev/null 2>&1; then
-  out="$(printf '%s' '[{"number":1,"headRefOid":"aa","labels":[{"name":"fixes-main"},{"name":"hold"}]},{"number":2,"headRefOid":"bb","labels":[{"name":"fixes-main"}]}]' | jq -r '.[]|select(all(.labels[]; .name != "hold"))|"\(.number) \(.headRefOid)"')"
+  out="$(printf '%s' '[{"number":1,"headRefOid":"aa","labels":[{"name":"fixes-main-red"},{"name":"hold"}]},{"number":2,"headRefOid":"bb","labels":[{"name":"fixes-main-red"}]}]' | jq -r '.[]|select(all(.labels[]; .name != "hold"))|"\(.number) \(.headRefOid)"')"
   grep -qF 'select(all(.labels[]; .name != "hold"))' "$DRAIN" && [ "$out" = "2 bb" ] && ok "starve never touches a PR labelled hold (the filter the drain passes to gh keeps only #2)" || no "hold filter wrong ($out)"
 fi
 
@@ -450,4 +451,8 @@ reset; on; prs "$(pr 1 a1 green)"; run "1 2 3" >/dev/null 2>&1; rc=$?; [ "$rc" =
 reset; on; prs "$(pr 1 a1 green)"; run "" >/dev/null 2>&1; rc=$?; [ "$rc" = 2 ] && ok "an empty PR argument (zero PRs parsed): exit 2" || no "empty PR list exited $rc"
 reset; on; prs "$(pr 1 a1 green)"; run 99 >/dev/null 2>&1; rc=$?; [ "$rc" = 4 ] && ok "explicit list with none open: exit 4, not a quiet 0" || no "none-open list exited $rc"
 reset; on; run abc >/dev/null 2>&1; [ $? = 2 ] && ok "non-numeric PR argument exits 2" || no "non-numeric PR accepted"
+# a GitHub 504 on the --limit 60 PR list (ebda-store, 2026-12-01) is retried with smaller pages, said out loud, and the PRs are still gated
+reset; on; prs "$(pr 1 a1 green)"; out="$(LIST60_FAIL=1 run 2>&1)"
+{ grep -q 'PR list read with --limit 30 after 2 failed attempt' <<<"$out" && grep -q 'PR #1 a1 ready' <<<"$out" && [ "$(calls)" = 1 ]; } && ok "504 on --limit 60: retried with backoff then --limit 30, logged, the green PR is gated" || no "504 not survived ($out)"
+reset; on; prs "$(pr 1 a1 green)"; out="$(GH_FAIL=1 run 2>&1)"; grep -q 'cannot read PRs' <<<"$out" && ok "every list attempt failing still skips the cycle (not nothing, not a stall)" || no "total list failure ($out)"
 echo "drain: $p passed, $f failed"; [ "$f" = 0 ]

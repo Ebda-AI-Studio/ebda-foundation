@@ -58,6 +58,8 @@ git -C "$RT/root" worktree add -q -b feat/x "$RT/wt" 2>/dev/null
 git -C "$RT/root" worktree add -q -b feat/y "$RT/wtmain-sibling" 2>/dev/null
 git init -q -b master "$RT/rootm" && git -C "$RT/rootm" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
 git init -q -b main "$RT/rootf" && git -C "$RT/rootf" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init && git -C "$RT/rootf" checkout -q -b feat/z
+# a repo whose ROOT checkout sits on another branch and whose linked worktree sits on main (the worktree-on-main case)
+git init -q -b main "$RT/rootw" && git -C "$RT/rootw" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init && git -C "$RT/rootw" checkout -q -b other && git -C "$RT/rootw" worktree add -q "$RT/wtm" main 2>/dev/null
 cwd_payload() { python3 -c "import json,sys;print(json.dumps({'tool_name':'Bash','cwd':sys.argv[1],'tool_input':{'command':sys.argv[2]}}))" "$1" "$2"; }
 denies "$(cwd_payload "$RT/root" 'git commit -m x')"                   "$R" && ok "root-commit denies main checkout (cwd)"      || no "root-commit denies main checkout (cwd)"
 denies "$(cwd_payload "$RT/rootm" 'git commit -m x')"                  "$R" && ok "root-commit denies master checkout"          || no "root-commit denies master checkout"
@@ -66,6 +68,21 @@ denies "$(cwd_payload "$RT/wt" "git -C $RT/root commit -m x")"         "$R" && o
 allows "$(cwd_payload "$RT/wt" 'git commit -m x')"                     "$R" && ok "root-commit allows linked worktree"          || no "root-commit allows linked worktree"
 allows "$(cwd_payload "$RT/rootf" 'git commit -m x')"                  "$R" && ok "root-commit allows non-main branch"          || no "root-commit allows non-main branch"
 allows "$(cwd_payload "$RT/root" "cd $RT/wt && git commit -m x")"      "$R" && ok "root-commit allows cd into a worktree"       || no "root-commit allows cd into a worktree"
+# The target is the git target, not the session cwd (subagent cwd resets to the ROOT checkout on every Bash call)
+allows "$(cwd_payload "$RT/root" "S=/tmp/x; node \$S/check.mjs a b; cd $RT/wt && git add f && git commit -q -m x")" "$R" && ok "root-commit allows a worktree commit after a ';'-glued statement (cwd = root)" || no "root-commit allows a worktree commit after a ';'-glued statement (cwd = root)"
+allows "$(cwd_payload "$RT/root" "cd $RT/wt && git rev-parse --abbrev-ref HEAD && git add f && git commit -q -m x")" "$R" && ok "root-commit allows cd <worktree> && ... && git commit (cwd = root)" || no "root-commit allows cd <worktree> && ... && git commit (cwd = root)"
+allows "$(cwd_payload "$RT/root" "git -C $RT/wt commit -m x")"          "$R" && ok "root-commit allows git -C <worktree> (cwd = root)" || no "root-commit allows git -C <worktree> (cwd = root)"
+allows "$(cwd_payload "$RT/root" "$(printf "cat > f <<'E'\nit's a heredoc with an apostrophe\nE\ncd $RT/wt\ngit commit -m x")")" "$R" && ok "root-commit: a heredoc with an apostrophe and a newline-separated cd still resolves the worktree" || no "root-commit: heredoc + newline cd"
+denies "$(cwd_payload "$RT/wt" "S=/tmp/x; cd $RT/root && git commit -m x")" "$R" && ok "root-commit denies the root after a ';'-glued statement" || no "root-commit denies the root after a ';'-glued statement"
+denies "$(cwd_payload "$RT/root" "git -C $RT/root commit -m x")"        "$R" && ok "root-commit denies git -C <root> (cwd = root)" || no "root-commit denies git -C <root> (cwd = root)"
+denies "$(cwd_payload "$RT/wtm" 'git commit -m x')"                    "$R" && ok "root-commit denies a linked worktree that is checked out on main" || no "root-commit denies a linked worktree that is checked out on main"
+denies "$(cwd_payload "$RT/root" "cd $RT/wtm && git commit -m x")"     "$R" && ok "root-commit denies cd into a worktree that is on main" || no "root-commit denies cd into a worktree that is on main"
+allows "$(cwd_payload "$RT/rootw" 'git commit -m x')"                  "$R" && ok "root-commit allows a root checkout that is not on main/master (worktree holds main)" || no "root-commit allows root on another branch"
+denies "$(cwd_payload "$RT/wt" "GIT_DIR=$RT/root/.git git commit -m x")" "$R" && ok "root-commit denies GIT_DIR pointing at the main checkout" || no "root-commit denies GIT_DIR=root"
+denies "$(cwd_payload "$RT/wt" "git --git-dir=$RT/root/.git commit -m x")" "$R" && ok "root-commit denies --git-dir=<root>/.git" || no "root-commit denies --git-dir"
+allows "$(cwd_payload "$RT/root" "GIT_WORK_TREE=$RT/wt git commit -m x")" "$R" && ok "root-commit allows GIT_WORK_TREE=<worktree>" || no "root-commit allows GIT_WORK_TREE=worktree"
+allows "$(cwd_payload "$RT/wt" 'git commit -m "cd /x && git commit on main"')" "$R" && ok "root-commit: cd/commit words inside a quoted message are not commands" || no "root-commit: quoted cd text"
+allows "$(cwd_payload "$RT/root" "git commit -m 'unterminated")"       "$R" && ok "root-commit: an unparsable command is never blocked" || no "root-commit: unparsable command blocked"
 allows "$(cwd_payload "$RT/root" 'git status')"                        "$R" && ok "root-commit ignores non-commit git"          || no "root-commit ignores non-commit git"
 allows "$(cwd_payload "$RT/root" 'git log -1')"                        "$R" && ok "root-commit ignores git log"                 || no "root-commit ignores git log"
 allows "$(cwd_payload "$RT" 'git commit -m x')"                        "$R" && ok "root-commit allows non-repo dir"             || no "root-commit allows non-repo dir"

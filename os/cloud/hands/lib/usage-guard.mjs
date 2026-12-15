@@ -10,7 +10,9 @@
 // A reading is unusable when it is missing, out of 0-100, more than 5 min in the future, too old, or pre-reset.
 // The brain's own last report is NOT a source: the hands report what they read, so echoing it back would refresh a
 // stale number forever.
+import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 
 export const SNAPSHOT_MAX_AGE_S = 900;
 export const MANUAL_MAX_AGE_S = 3600;
@@ -179,5 +181,41 @@ export class BudgetOnlyGuard {
   observe() {}
   async check() {
     return { allowed: true, reason: 'api key: dollar budget guard' };
+  }
+}
+
+/**
+ * OS-FALLBACK-2 (replaces the daily dollar cap of OS-FALLBACK-1, Ahmad's ruling): the Mac runs on an API key with NO dollar cap. This guard only
+ * RECORDS and REPORTS spend (one file per UTC day under ledgerDir, one number per line); it never refuses a job. Waste is stopped by
+ * waste-guard.mjs, the per-job time / spend ceiling and the one-job-at-a-time loop. record() charges a job's spend; a job with no usage reading
+ * is charged its whole per-job cap (unknown spend is never zero in the report).
+ */
+export class SpendLedgerGuard {
+  constructor({ ledgerDir, now = () => Date.now() }) {
+    this.ledgerDir = ledgerDir;
+    this.now = now;
+    this.thresholdPct = 100;
+    this.cli = null;
+  }
+  file() {
+    return join(this.ledgerDir, `${new Date(this.now()).toISOString().slice(0, 10)}.usd`);
+  }
+  spentUsd() {
+    try {
+      return readFileSync(this.file(), 'utf8').split('\n').filter(Boolean).reduce((a, l) => a + (Number.isFinite(Number(l)) ? Number(l) : 0), 0);
+    } catch (e) {
+      if (e?.code === 'ENOENT') return 0;
+      return Number.NaN; // unreadable ledger = unknown spend (reported as unknown, never as 0)
+    }
+  }
+  record(costUsd) {
+    const c = Number.isFinite(costUsd) && costUsd > 0 ? costUsd : 0;
+    mkdirSync(this.ledgerDir, { recursive: true });
+    appendFileSync(this.file(), `${c.toFixed(4)}\n`);
+  }
+  observe() {}
+  async check() {
+    const s = this.spentUsd();
+    return { allowed: true, reason: `api key, no dollar cap: ${Number.isFinite(s) ? `$${s.toFixed(2)} spent today` : 'spend today unknown (ledger unreadable)'}; waste guards apply` };
   }
 }

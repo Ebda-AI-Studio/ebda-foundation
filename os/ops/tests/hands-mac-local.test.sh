@@ -11,7 +11,7 @@ printf '#!/bin/sh\necho "node $*" >> "%s/node.log"\n' "$TMP" > "$TMP/bin/node"; 
 echo '{"repos":{}}' > "$TMP/hands.json"
 run() {  # $1 = services env content
   printf '%s\n' "$1" > "$TMP/services.env"; : > "$TMP/node.log"
-  env -i HOME="$TMP/home" PATH="$TMP/bin:/usr/bin:/bin" OS_SERVICES_ENV="$TMP/services.env" HANDS_CONFIG_FILE="$TMP/hands.json" OS_STATE_DIR="$TMP/state" EBDA_OS_LOCAL_ENV="$TMP/none.env" bash "$SH" >"$TMP/out" 2>&1; echo $?
+  env -i HOME="$TMP/home" PATH="$TMP/bin:/usr/bin:/bin" OS_SERVICES_ENV="$TMP/services.env" HANDS_CONFIG_FILE="$TMP/hands.json" OS_STATE_DIR="$TMP/state" EBDA_OS_LOCAL_ENV="$TMP/none.env" HANDS_MAC_TOKEN_KEYCHAIN_SERVICE="${KCSVC:-ebda-test-absent-service}" bash "$SH" >"$TMP/out" 2>&1; echo $?
 }
 CLEAN=$'BRAIN_URL=https://b.test\nHANDS_MAC_TOKEN=m\nGH_TOKEN=g\nHANDS_GIT_NAME=n\nHANDS_GIT_EMAIL=e@x'
 ok "clean env: node starts the claim (exit 0)"            "$(run "$CLEAN")" "0"
@@ -22,4 +22,11 @@ for k in ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL CLAUDE_CODE_O
 done
 ok "another vendor's key (GEMINI_API_KEY) does not stop it" "$(run "$CLEAN"$'\nGEMINI_API_KEY=x')" "0"
 ok "no HANDS_MAC_TOKEN (only the container token): nothing claimed" "$(run $'BRAIN_URL=https://b.test\nHANDS_TOKEN=t\nGH_TOKEN=g\nHANDS_GIT_NAME=n\nHANDS_GIT_EMAIL=e@x')$(wc -l < "$TMP/node.log" | tr -d ' ')" "00"
+# the bearer comes from the Keychain when the services env has none (stubbed `security`: records the SERVICE only, returns a fake token)
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/security.args"\necho fake-keychain-bearer\n' "$TMP" > "$TMP/bin/security"; chmod +x "$TMP/bin/security"; : > "$TMP/security.args"
+NOMAC=$'BRAIN_URL=https://b.test\nGH_TOKEN=g\nHANDS_GIT_NAME=n\nHANDS_GIT_EMAIL=e@x'
+ok "no HANDS_MAC_TOKEN in the services env: the Keychain item supplies it, node starts" "$(KCSVC=ebda-os-brain-HANDS_MAC_TOKEN run "$NOMAC")" "0"
+ok "  ...the lookup named the brain-token service" "$(grep -c 'find-generic-password -s ebda-os-brain-HANDS_MAC_TOKEN' "$TMP/security.args")" "1"
+ok "  ...the token value is not in the runner's output" "$(grep -c fake-keychain-bearer "$TMP/out")" "0"
+rm -f "$TMP/bin/security"
 echo "---"; echo "hands-mac-local: $pass passed, $fail failed"; [ "$fail" = 0 ]

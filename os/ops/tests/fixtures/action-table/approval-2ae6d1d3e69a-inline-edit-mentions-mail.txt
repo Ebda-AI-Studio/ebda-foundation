@@ -1,0 +1,5 @@
+python3 -c "
+p='tests/unit/auth-code-ttl-policy.test.ts'; s=open(p).read()
+s=s.replace('''    const overrides = [...src.matchAll(/ttlMinutes:\s*([^,\n]+)/g)].map(m => m[1].trim());''','''    // the sms and email (mail) call sites''')
+open(p,'w').write(s)
+"

@@ -1,1 +1,0 @@
-- GATE-RED-MAIN (ops/merge-gate.sh, os/ops/merge-gate.sh, os/tests/merge-gate-canon.test.sh, os/tests/os-config-parity.test.sh): the merge gate itself refuses every PR except fixes-main while the newest main CI run is red (canon M02); copy parity check for the two gate copies (D01-008)

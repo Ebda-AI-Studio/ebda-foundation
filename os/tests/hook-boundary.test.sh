@@ -41,6 +41,9 @@ allow block-stash-pop "git stash push -m tag" "$(bash_p 'git stash push -m tag')
 deny  block-pkill-pattern "pkill -f" "$(bash_p 'pkill -f vitest')"
 deny  block-pkill-pattern "killall" "$(bash_p 'killall node')"
 deny  block-pkill-pattern "flock ... git push" "$(bash_p 'flock /tmp/x git push origin b')"
+deny  block-pkill-pattern "kill of a substitution" "$(bash_p 'kill $(pgrep node)')"
+deny  block-pkill-pattern "pgrep | xargs kill" "$(bash_p 'pgrep node | xargs kill')"
+deny  block-pkill-pattern "kill -9 -1" "$(bash_p 'kill -9 -1')"
 allow block-pkill-pattern "kill <pid>" "$(bash_p 'kill 12345')"
 
 # protect-config: an EXISTING gate config
@@ -81,6 +84,12 @@ allow block-worktree-install "npm install <pkg> (a genuine lockfile change)" "$(
 allow block-worktree-install "WT_ALLOW_INSTALL=1 npm ci" "$(bash_p 'WT_ALLOW_INSTALL=1 npm ci' "{\"cwd\":\"$T/wt\"}")"
 allow block-worktree-install "npm ci in the main checkout" "$(bash_p 'npm ci' "{\"cwd\":\"$R\"}")"
 [ "$(STUB_CACHE_MISS=1 run block-worktree-install miss "$(bash_p 'npm ci' "{\"cwd\":\"$T/wt\"}")")" = 0 ] && ok "block-worktree-install allows npm ci on a cache MISS" || no "block-worktree-install blocked npm ci on a cache miss"
+
+# action-table (money out / refunds / irreversible sends are parked, never run; fails closed)
+export ACTION_TABLE_QUEUE="$T/approvals-queue.md" ACTION_TABLE_DIR="$T/action-table-dir"
+deny  action-table "stripe refunds create" "$(bash_p 'stripe refunds create --charge ch_1')"
+deny  action-table "a piped shell (code from a pipe)" "$(bash_p 'echo x | sh')"
+allow action-table "git status" "$(bash_p 'git status')"
 
 # warn-agent-no-model is advisory by design: it must WARN (stdout message) and still exit 0
 out="$(payload Agent prompt x | bash "$H/warn-agent-no-model.sh" 2>&1)"; rc=$?

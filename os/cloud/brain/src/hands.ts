@@ -31,7 +31,7 @@ export interface HandsBatch {
   /** the usage threshold the hands must also enforce between jobs */
   usageThresholdPct: number;
   createdAt: number;
-  /** dollars the run may still spend today / this month (the smaller one); the hands stop between jobs past it */
+  /** Optional dollar ceiling for the run; the brain no longer sets one (Ruling OS-FALLBACK-2: no dollar cap), the hands still honour it when present. */
   budgetUsd?: number;
 }
 

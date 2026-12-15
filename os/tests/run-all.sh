@@ -9,10 +9,12 @@ T0=$SECONDS
 # `slow <section>`: a section that took >= SLOW_S seconds says so, as it finishes (a 25-minute CI timeout once left no clue where the time went).
 slow() { local d=$(( SECONDS - T0 )); [ "$d" -lt "$SLOW_S" ] || echo "  slow  $1 ${d}s"; return 0; }
 echo "== no-force-strings =="; T0=$SECONDS; bash "$ROOT/os/tests/no-force-strings.test.sh" || rc=1; slow "no-force-strings"
+echo "== no-force-strings-lockfile =="; T0=$SECONDS; bash "$ROOT/os/tests/no-force-strings-lockfile.test.sh" || rc=1; slow "no-force-strings-lockfile"
 echo "== no-update-branch =="; T0=$SECONDS; bash "$ROOT/os/tests/no-update-branch.test.sh" || rc=1; slow "no-update-branch"
 echo "== no-pipe-grep-q =="; T0=$SECONDS; bash "$ROOT/os/tests/no-pipe-grep-q.test.sh" || rc=1; slow "no-pipe-grep-q"
 echo "== no-literal-config =="; T0=$SECONDS; bash "$ROOT/os/tests/no-literal-config.test.sh" || rc=1; slow "no-literal-config"
 echo "== standard-links =="; T0=$SECONDS; node "$ROOT/os/tests/standard-links.test.mjs" || rc=1; slow "standard-links"
+echo "== launchd-abandon-group =="; T0=$SECONDS; bash "$ROOT/os/tests/launchd-abandon-group.test.sh" || rc=1; slow "launchd-abandon-group"
 echo "== os-local-list =="; T0=$SECONDS; bash "$ROOT/os/tests/os-local-list.test.sh" || rc=1; slow "os-local-list"
 echo "== handoff-lint =="; T0=$SECONDS; bash "$ROOT/os/tests/handoff-lint.test.sh" || rc=1; slow "handoff-lint"
 echo "== hook-boundary =="; T0=$SECONDS; bash "$ROOT/os/tests/hook-boundary.test.sh" || rc=1; slow "hook-boundary"
@@ -26,6 +28,7 @@ echo "== cutover-gate =="; T0=$SECONDS; bash "$ROOT/os/tests/cutover-gate.test.s
 echo "== force-purge-check =="; T0=$SECONDS; bash "$ROOT/os/tests/force-purge-check.test.sh" || rc=1; slow "force-purge-check"
 echo "== drain =="; T0=$SECONDS; bash "$ROOT/os/tests/drain.test.sh" || rc=1; slow "drain"
 echo "== merge-gate-canon =="; T0=$SECONDS; bash "$ROOT/os/tests/merge-gate-canon.test.sh" || rc=1; slow "merge-gate-canon"
+echo "== merge-gate-queue =="; T0=$SECONDS; bash "$ROOT/os/tests/merge-gate-queue.test.sh" || rc=1; slow "merge-gate-queue"
 echo "== ops suites ==";       T0=$SECONDS; bash "$ROOT/os/ops/run-tests.sh" "$@" || rc=1; slow "ops suites"
 echo "== linux-smoke ==";      T0=$SECONDS; bash "$ROOT/os/tests/linux-smoke.test.sh" || rc=1; slow "linux-smoke"
 [ "$rc" -eq 0 ] && echo "os run-all: PASS" || echo "os run-all: FAIL"

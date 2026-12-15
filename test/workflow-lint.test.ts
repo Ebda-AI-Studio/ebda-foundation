@@ -22,6 +22,19 @@ describe('workflow-lint never allows a GitHub-hosted runner (Ruling NO-HOSTED-RU
   });
 });
 
+describe('workflow-lint rejects an unquoted ": " scalar (invalid YAML)', () => {
+  const mac = "    runs-on: ${{ fromJSON(vars.EBDA_RUNS_ON || '[\"ebda-mac-light\"]') }}\n    timeout-minutes: 5\n";
+  it('flags a step name with "Direction: <id>" and accepts it quoted', () => {
+    const bad = `${head}${mac}    steps:\n      - name: needs "Direction: <id>" in the body\n        run: true\n`;
+    expect(lintWorkflow('w.yml', bad).join('\n')).toMatch(/unquoted name: value contains ": "/);
+    const ok = `${head}${mac}    steps:\n      - name: "needs Direction: id in the body"\n        run: true\n`;
+    expect(lintWorkflow('w.yml', ok)).toEqual([]);
+  });
+  it('an expression with a colon inside ${{ }} is fine, and every workflow of this repo is clean', () => {
+    expect(lintWorkflow('w.yml', `${head}${mac}    steps:\n      - name: tag \${{ github.ref }}\n        run: true\n`)).toEqual([]);
+  });
+});
+
 describe('workflow-lint fork-guard exemption', () => {
   const wf = (job: string) => `name: x\non:\n  pull_request:\nconcurrency:\n  group: g\njobs:\n  a:\n${job}    runs-on: \${{ fromJSON(vars.EBDA_RUNS_ON || '[\"ebda-mac-light\"]') }}\n    timeout-minutes: 5\n`;
   it('a pull_request job with neither the guard nor an exemption is flagged', () => {

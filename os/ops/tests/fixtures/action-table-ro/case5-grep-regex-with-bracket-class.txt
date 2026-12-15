@@ -1,0 +1,1 @@
+grep -ohE '`[^`]*orders[^`]*`' notes.md; grep -rn 'Merged' ~/.claude/handoff/*.md

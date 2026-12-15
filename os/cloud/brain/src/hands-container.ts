@@ -52,13 +52,16 @@ export async function buildContainerEnv(env: Partial<Env>, runId: string, ghToke
     HANDS_CONFIG_JSON: env.HANDS_CONFIG_JSON!,
     HANDS_GIT_NAME: env.HANDS_GIT_NAME!,
     HANDS_GIT_EMAIL: env.HANDS_GIT_EMAIL!,
-    HANDS_USAGE_THRESHOLD_PCT: String(env.USAGE_WEEKLY_THRESHOLD_PCT ?? '80'),
     HANDS_CLAUDE_AUTH: authMode(env),
   };
   if (authMode(env) === 'api') {
     out.ANTHROPIC_API_KEY = env.HANDS_ANTHROPIC_API_KEY!;
     out.HANDS_API_SPEND_LIMIT_USD = String(env.HANDS_API_SPEND_LIMIT_USD);
-  } else out.CLAUDE_CODE_OAUTH_TOKEN = env.CLAUDE_CODE_OAUTH_TOKEN!;
+  } else {
+    out.CLAUDE_CODE_OAUTH_TOKEN = env.CLAUDE_CODE_OAUTH_TOKEN!;
+    // the weekly plan window exists only on a Max login; an API key has no usage gate (OS-FALLBACK-2, usage guard removed for good)
+    out.HANDS_USAGE_THRESHOLD_PCT = String(env.USAGE_WEEKLY_THRESHOLD_PCT ?? '80');
+  }
   if (ghTokens) out.HANDS_GH_TOKENS = JSON.stringify(ghTokens);
   else out.GH_TOKEN = env.HANDS_GH_TOKEN!;
   return out;

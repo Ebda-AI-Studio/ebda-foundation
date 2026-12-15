@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.base.ref }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: Check Verified / Not verified / Cost-if-wrong, fix and review-finding rules (warn-only until bodyCheckEnforceFrom)
@@ -45,6 +45,32 @@ jobs:
           CHANGED_FILES="$(gh pr diff "$PR" --name-only)"
           export CHANGED_FILES
           node .github/pr-quality/pr-body-check.mjs
+
+  visual-direction:
+    name: Visual direction
+    runs-on: ${{ fromJSON(vars.EBDA_RUNS_ON || '["ebda-mac-light"]') }}
+    timeout-minutes: 5
+    # fork-guard-exempt: forks must be checked too (a skipped check is a pass); only the base branch's script runs, the PR body is data
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.ref }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: "A PR touching a visual path (visual-paths.json) needs Direction and Side-by-side in its body (canon M06)"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          # filename AND previous_filename: a file renamed OUT of a visual path still counts (gh pr diff --name-only shows only the new name)
+          CHANGED_FILES="$(gh api "repos/${{ github.repository }}/pulls/$PR/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)')"
+          export CHANGED_FILES
+          DIRS=()
+          if [ -f .github/pr-quality/directions.json ]; then DIRS=(--directions .github/pr-quality/directions.json); fi
+          node .github/pr-quality/visual-gate.mjs --config .github/pr-quality/visual-paths.json ${DIRS[@]+"${DIRS[@]}"}
 
   slop-baselines:
     name: Slop baselines
@@ -62,7 +88,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           path: pr
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: no-any, no-console, todo-no-issue, emoji-copy, duplicate-helper, unused-export (baseline may only shrink, judged against the base)
@@ -88,7 +114,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           path: pr
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: Capability baselines may only shrink (judged against the base branch)

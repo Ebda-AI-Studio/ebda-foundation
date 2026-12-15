@@ -53,19 +53,41 @@ export const TYPE = {
   display: { px: 30, leading: [36, 44] },
 } as const;
 
+/** FLUID-SIZING-1: fluid type and spacing as CSS values (also `--ebda-fluid-*` in tokens.css; a test keeps them equal). Min = the fixed token (rem), max near 1920px; never pure vw. */
+export const FLUID = {
+  text: {
+    caption: '0.75rem',
+    ui: 'clamp(0.875rem, 0.84rem + 0.12vw, 0.9375rem)',
+    body: 'clamp(1rem, 0.95rem + 0.2vw, 1.125rem)',
+    titleSm: 'clamp(1.125rem, 1.07rem + 0.25vw, 1.25rem)',
+    title: 'clamp(1.25rem, 1.15rem + 0.4vw, 1.5rem)',
+    kpi: 'clamp(1.5rem, 1.35rem + 0.6vw, 2rem)',
+    display: 'clamp(1.875rem, 1.5rem + 1.5vw, 3rem)',
+  },
+  space: {
+    gutter: 'clamp(1rem, 0.5rem + 2vw, 2.5rem)',
+    gap: 'clamp(0.75rem, 0.55rem + 0.8vw, 1.5rem)',
+    section: 'clamp(1.5rem, 1rem + 2vw, 3rem)',
+    cardPad: 'clamp(1rem, 0.8rem + 0.5vw, 1.5rem)',
+  },
+  /** Page widths: full = no cap, reading = 56rem measure. */
+  page: { full: 'none', reading: '56rem' },
+} as const;
+
 /** 4px base. */
 export const SPACE = [4, 8, 12, 16, 24, 32, 48] as const;
 
 /** Radii in px: control (buttons, inputs, nav items, tabs), surface (cards, popovers, modals), pill. */
 export const RADIUS = { control: 12, surface: 14, pill: 9999 } as const;
 
-/** Interactive control heights in px. md is 44 on phones. */
-export const CONTROL = { sm: 32, md: 40, mdPhone: 44, lg: 44, height: 44, radius: 12 } as const;
+/** Interactive control heights in px (Decision 40, D12-016: 44 everywhere, lg = 48 on one-handed merchant flows). */
+export const CONTROL = { sm: 44, md: 44, mdPhone: 44, lg: 48, height: 44, radius: 12 } as const;
+/** Navigation target heights in px: every one is at least 44 (Decision 40). */
 export const NAV = {
   sidebar: 44,
-  tab: 40,
+  tab: 44,
   tabPhone: 44,
-  rail: 40,
+  rail: 44,
   bottom: 56,
 } as const;
 
@@ -85,13 +107,19 @@ export const MOTION = {
   ease: 'cubic-bezier(0.2, 0, 0, 1)',
 } as const;
 
-/** z-index ladder. */
+/**
+ * z-index ladder (LAYER-SCALE-1). Mirrored in tokens.css as `--ebda-layer-*`; a product reads the variable
+ * (`z-[var(--ebda-layer-modal)]`), never a literal number. `modalTop` is for a dialog that opens FROM INSIDE
+ * another modal (the confirm / unsaved-changes dialog): above every `modal` and the cookie bar, below toasts.
+ */
 export const Z = {
   sticky: 10,
   header: 20,
   bottomBar: 30,
   drawer: 40,
   modal: 50,
+  cookieBar: 55,
+  modalTop: 58,
   toast: 60,
 } as const;
 
@@ -103,6 +131,13 @@ export const ROLES = {
   night: { ground: TOKENS.night, surface: '#121415', line: '#2B2D2F', text: '#F3F1EC', muted: '#A9A49B' },
   cream: { ground: TOKENS.cream, ink: '#121314', line: '#E6E1D6', lineStrong: '#CFC8B8', muted: '#6B645A' },
 } as const;
+
+/**
+ * `info` status role (UIUX F2): steel, never blue. Solid + 10% tint + `-ink` text colour; the dark pair is for dark grounds.
+ * Info is for messages only: identity and role chrome (who you are, which store) use neutral surfaces. Mirrored in tokens.css.
+ * Measured `ink` on the 10% tint: 7.76:1 on cream, 8.20:1 on white; dark 11.12:1 on night (UIUX F2, tokens.test.ts).
+ */
+export const INFO = { solid: '#4A6076', tintAlpha: 0.1, ink: '#33485C', dark: { solid: '#8FA5B8', ink: '#C3D0DB' } } as const;
 
 /** Self-hosted Plex files a product ships (fontsource file names). `fontFaceCss` is the ONE @font-face block every Ebda surface uses. */
 export const FONT_FILES = [
@@ -119,6 +154,23 @@ export function fontFaceCss(baseUrl: string): string {
         `@font-face{font-family:"${f.family}";font-style:normal;font-display:swap;font-weight:${w};src:url("${base}${f.file}-${w}-normal.woff2") format("woff2");unicode-range:${f.range};}`,
     ),
   ).join('\n');
+}
+
+/**
+ * ONE CSS string for a surface that builds its HTML in code (accounts, status, a Worker page) and cannot `@import` tokens.css (SURFACE-CSS-1):
+ * the colour roles + font variable (values read from TOKENS / ROLES / INFO, so they cannot drift from tokens.css), the self-hosted Plex `@font-face`
+ * block, and the Arabic reset (no letter-spacing on Arabic: it breaks joining). Emit it once in the page `<style>`; serve the woff2 files at `fontBaseUrl`.
+ */
+export function surfaceCss(fontBaseUrl: string): string {
+  const r = ROLES;
+  const vars = [
+    ['night', TOKENS.night], ['gold', TOKENS.gold], ['lift', TOKENS.lift], ['cream', TOKENS.cream],
+    ['night-surface', r.night.surface], ['night-line', r.night.line], ['night-text', r.night.text], ['night-muted', r.night.muted],
+    ['cream-app', TOKENS.cream], ['cream-ink', r.cream.ink], ['cream-line', r.cream.line], ['cream-line-strong', r.cream.lineStrong], ['cream-muted', r.cream.muted],
+    ['info', INFO.solid], ['info-ink', INFO.ink], ['info-dark', INFO.dark.solid], ['info-ink-dark', INFO.dark.ink],
+    ['font-ui', FONT.stack],
+  ].map(([k, v]) => `--ebda-${k}:${v};`).join('');
+  return `${fontFaceCss(fontBaseUrl)}\n:root{${vars}}\nhtml:lang(ar),html:lang(ar) :is(body,h1,h2,h3,h4,h5,h6,p,a,button,input,label){letter-spacing:0}`;
 }
 
 /** Cookie bar spec (design/DESIGN.md "Cookie bar"): docked bottom, full width, never mid-screen, never over a CTA or form control. */

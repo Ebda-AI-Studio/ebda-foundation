@@ -263,7 +263,10 @@ describe('merge-gate.sh', () => {
 describe('merge-gate.sh safety rails in the script itself', () => {
   it('the real merge is pinned to the reviewed commit and squash-deletes the branch', () => {
     const src = readFileSync(GATE, 'utf8');
-    expect(src).toContain('--match-head-commit "$sha"');
-    expect(src).toContain('--squash --delete-branch');
+    // no merge queue: pinned to the head sha, squash, branch deleted (behaviour pinned end to end in os/tests/merge-gate-queue.test.sh)
+    expect(src).toContain('--delete-branch --match-head-commit "$sha"');
+    expect(src).toContain('merge_pr squash');
+    // merge queue: full sha, and --delete-branch is never passed to that call
+    expect(src).toContain('--match-head-commit "$full"');
   });
 });

@@ -58,7 +58,7 @@
     "HANDS_HALT": "1",
     // RR-hands-api-auth: the cloud hands run on a Console API key (ANTHROPIC_API_KEY secret, hands container only), paid from the $200/month
     // API credit. 'max' stays selectable. HANDS_API_SPEND_LIMIT_USD is the hard limit Ahmad set in the Console ($200); api mode refuses to start
-    // without a positive value, and the monthly budget below must stay under it (config test).
+    // without a positive value.
     "HANDS_CLAUDE_AUTH": "api",
     "HANDS_API_SPEND_LIMIT_USD": "200",
     // the pessimistic charge for a Claude run nothing metered (never $0) and the per-job hard budget the forwarder enforces
@@ -67,9 +67,8 @@
     // LEAN mode: sonnet by default, haiku for triage / summaries, opus only for jobs flagged security-design or money-design, capped per day
     "HANDS_DEFAULT_MODEL": "sonnet",
     "HANDS_OPUS_JOBS_PER_DAY": "2",
-    // dollar budgets: monthly stays well under the $200 credit (warn 80 %, halt 100 %), daily blocks new runs until tomorrow
-    "HANDS_MONTHLY_BUDGET_USD": "150",
-    "HANDS_DAILY_BUDGET_USD": "10",
+    // NO dollar cap in the brain (Ruling OS-FALLBACK-2, Ahmad): spend is recorded, never halts. The per-job budget above, the model routing
+    // and the Console-side HANDS_API_SPEND_LIMIT_USD are the waste guards.
     "HANDS_MAC_JOBS_PER_DAY": "5",
     "INGEST_PER_DAY": "1000",
     // the footprint watcher halts the hands when the estimated Cloudflare month reaches CF_STOP_USD: Ahmad's own alerts are $10 (warn) and $20 (stop)

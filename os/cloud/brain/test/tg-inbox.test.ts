@@ -105,6 +105,17 @@ describe('inbox', () => {
     expect(calls).toHaveLength(0);
     expect(((await (await api(`/api/inbox?since=${d * 1000 - 1}`)).json()) as any).items).toHaveLength(0);
   });
+  it('OS-FALLBACK-1: a /fallback command from a stranger chat or a non-owner member never reaches the inbox (the Mac switch reads only this inbox)', async () => {
+    const calls = mockTg();
+    const d = 1_800_450_000;
+    await hook(text('/fallback on', { chat: 999, from: 999, date: d }));
+    await hook(text('/fallback on --hands', { from: 777, date: d }));
+    await hook(text('/fallback off', { chat: 999, date: d }));
+    expect(calls).toHaveLength(0);
+    expect(((await (await api(`/api/inbox?since=${d * 1000 - 1}`)).json()) as any).items).toHaveLength(0);
+    await hook(text('/fallback status', { date: d + 1 }));
+    expect(((await (await api(`/api/inbox?since=${(d + 1) * 1000 - 1}`)).json()) as any).items[0]).toMatchObject({ text: '/fallback status' });
+  });
   it('a reply to a decision stays a note and is not an inbox item', async () => {
     mockTg();
     await env.EVENTS.put('decisionmsg:555', 'dec1');

@@ -1,1 +1,0 @@
-- M08/D01-002 (os/ops/handoff-lint.sh, os/tests/handoff-lint.test.sh, os/tests/hook-boundary.test.sh, os/tests/run-all.sh): handoff lint (5 sections + queue state, running agents, detached loops with stop files, next action) and a boundary probe per PreToolUse hook

@@ -68,4 +68,20 @@ describe('pre-push-gate.sh', () => {
     expect(bad.status).toBe(4);
     expect(bad.out).not.toContain('OK light pre-push gate passed');
   });
+  it('per-repo prettier switch: default and changed-only check changed files; off skips them; a bad value fails (FDN-GATE-PRETTIER-1)', () => {
+    const d = repo();
+    writeFileSync(join(d, 'bad.json'), '{"a":   1}'); // not prettier-formatted
+    git(d, 'add', 'bad.json');
+    git(d, 'commit', '-qm', 'unformatted');
+    const env = { PRE_PUSH_ACTION_PINS: '', PRE_PUSH_EXTRA: '', PATH: `${resolve(__dirname, '../node_modules/.bin')}:${process.env.PATH ?? ''}` };
+    expect(run(d, env).status).not.toBe(0); // no config: unchanged default, prettier runs and flags the file
+    writeFileSync(join(d, '.ebda-gate.json'), '{"prettier":"changed-only"}');
+    expect(run(d, env).status).not.toBe(0);
+    writeFileSync(join(d, '.ebda-gate.json'), '{"prettier":"off"}');
+    const off = run(d, env);
+    expect(off.status).toBe(0);
+    expect(off.out).toContain('prettier off for this repo');
+    writeFileSync(join(d, '.ebda-gate.json'), '{"prettier":"maybe"}');
+    expect(run(d, env).status).not.toBe(0);
+  }, 60_000);
 });

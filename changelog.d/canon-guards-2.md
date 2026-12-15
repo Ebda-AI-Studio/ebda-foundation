@@ -1,1 +1,0 @@
-- CANON-GUARDS-2 (ops/migration-guard.mjs, ops/tenant-isolation.mjs, ops/two-store.mjs, docs/standard): expand-only migration guard (D07-021) and D1/DO tenant isolation lint, table coverage and two-store test helper (D09-033), vendored with the ops files

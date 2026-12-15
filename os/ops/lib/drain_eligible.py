@@ -19,7 +19,7 @@ eligible(pr, hold_risky, strict, require_passed) -> bool
     --only N,N,...  (modes drain, states) restrict to an explicit PR list.
 
 CLI: python3 drain_eligible.py --mode drain|stall [--hold-risky]   (gh pr list --json number,mergeable,statusCheckRollup,isDraft,labels,headRefOid on stdin)
-    drain: prints "<pr> <sha> <risky 0|1> <passed 0|1> <fixes-main 0|1> <money-gated 0|1> <ai-review 0|1>" for every PR whose classify is ok (drain.sh applies the hold itself)
+    drain: prints "<pr> <sha> <risky 0|1> <passed 0|1> <fixes-main-red 0|1> <money-gated 0|1> <ai-review 0|1>" for every PR whose classify is ok (drain.sh applies the hold itself)
     stall: prints the number of eligible PRs
     heal:  prints "<pr> <sha>" for every PR that would be drain-eligible except that some check ended CANCELLED/TIMED_OUT (G47: a run
            cancelled by main-first or a hung job is not a failure; a real FAILURE anywhere excludes the PR)
@@ -31,7 +31,7 @@ CLI: python3 drain_eligible.py --mode drain|stall [--hold-risky]   (gh pr list -
            run of every workflow on that head that ended cancelled/timed_out, provided every workflow on the head is completed
     freeze --keep B1,B2 [--default-branch main]  (stdin: gh run list --status queued --json databaseId,headBranch,headSha,workflowName,attempt)
            prints "id<TAB>branch<TAB>sha<TAB>workflow<TAB>attempt" for every queued run to cancel while main is red: not on the default branch,
-           not a --keep branch (the fixes-main PR heads). MAIN-RED-FREEZE-1
+           not a --keep branch (the fixes-main-red PR heads). MAIN-RED-FREEZE-1
     thaw --branches B1,B2,... --top N  (stdin: the frozen TSV above) prints the first N branches' lines in the given (priority) order, branches
            not listed after them; inside a branch the AI review runs come first
     starved --min N  (stdin: gh run list --commit <sha> --json databaseId,status,createdAt,attempt) prints "<id> <attempt>" for every run
@@ -292,7 +292,7 @@ def main(argv):
                 if not money_ok(n):
                     continue   # never offered to the drain, so it cannot merge even without --hold-risky
                 # drain.sh holds (risky=1, passed=0) PRs; the verdict is review_ok(), the same function eligible() uses
-                print(p["number"], p["headRefOid"], int(needs_review(n)), int(review_ok(n)), int("fixes-main" in n), int("risky" in n), int("risky-path" in n))
+                print(p["number"], p["headRefOid"], int(needs_review(n)), int(review_ok(n)), int("fixes-main-red" in n), int("risky" in n), int("risky-path" in n))
     elif mode == "stall":
         print(sum(1 for p in prs if eligible(p, hold_risky=True, strict=True, require_passed=True)))
     else:

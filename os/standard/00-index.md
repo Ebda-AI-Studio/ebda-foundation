@@ -12,7 +12,7 @@ The numbered lenses below each become one file `standard/<id>.md`. `mobile` is N
 |---|---|---|---|
 | 1 | `architecture` | Monorepo shape, stack decisions, money-as-integer | Playbook §2 |
 | 2 | `auth` | authn/authz middleware chain, ownership guard, auth rate limit | Playbook §3.1 |
-| 3 | `rls` | Multi-tenant RLS, non-owner role, GUC, bypass vs tenant-context, cutover sweep | Playbook §3.2 |
+| 3 | `rls` | STALE FOR D1: multi-tenant RLS, non-owner role, GUC, bypass vs tenant-context, cutover sweep | Playbook §3.2 |
 | 4 | `money` | Integer minor units, tx maxWait, SAVEPOINT idempotency, deterministic orderBy | Playbook §2/§3.3 |
 | 5 | `event-log` | Append-only `<entity>_events` with raw payloads for money/trust | Playbook §3.4 |
 | 6 | `cache-ratelimit` | Redis rate-limit, two-tier cache, TTL floor, replica-safe | Playbook §3.5 |
@@ -84,21 +84,21 @@ The numbered lenses below each become one file `standard/<id>.md`. `mobile` is N
 | 71 | `month-anchor-drift` | Billing anchor advanced by adding a month to the previous date. Pack: money, reliability; probe S | Ebda audit 2026-10-26 BUG-11 |
 | 72 | `post-money-writes-in-tx` | Audit writes after the money moved, inside the same transaction. Pack: money; probe S+J | Ebda audit 2026-10-26 BUG-14 |
 | 73 | `pricing-cost-model-exists` | Pricing documented with no cost or margin model. Pack: money, business; probe J | Ebda audit 2026-10-26 BIZ-11..16 |
-| 74 | `refund-bound-in-schema` | Refunded amount not bounded by the charge in the schema. Pack: money, data; probe S | Ebda audit 2026-10-26 DB-9 |
+| 74 | `refund-bound-in-schema` | Refund/chargeback write aborted by a charge bound; M13: record in full, clamp, P1 alert, reconcile, never a CHECK. Pack: money, data; probe S | Ebda audit 2026-10-26 DB-9 |
 | 75 | `report-silent-truncation` | Report query with a hard row cap and no truncation signal. Pack: money, reliability; probe S | Ebda audit 2026-10-26 BUG-9 |
 | 76 | `rmw-without-lock` | Read-then-overwrite on shared state with no lock or atomic update. Pack: money, reliability; probe S | Ebda audit 2026-10-26 BUG-2, BUG-5 |
 | 77 | `tz-utc-windows` | Business-day windows built on UTC midnight. Pack: reliability, money; probe S | Ebda audit 2026-10-26 BUG-10 |
 | 78 | `unknown-outcome-sweeper` | Pending charge with no reconciliation job. Pack: money, reliability; probe S+J | Ebda audit 2026-10-26 BUG-3 |
 | 79 | `wa-wallet-fx-buffer` | Prepaid wallet exposed to FX with no buffer. Pack: meta-whatsapp, money; probe J | Ebda audit 2026-10-26 BIZ-16 |
 | 80 | `webhook-miss-acked` | Verified webhook for an unseen row is acknowledged and dropped. Pack: money, data; probe S | Ebda audit 2026-10-26 BUG-8, DB-2 |
-| 81 | `rls-proof-nightly-red` | RLS strict-policy proof is failing. Pack: tenancy, cicd; probe H | Ebda audit 2026-10-26 OPS-10 |
+| 81 | `rls-proof-nightly-red` | STALE FOR D1: RLS strict-policy proof is failing. Pack: tenancy, cicd; probe H | Ebda audit 2026-10-26 OPS-10 |
 | 82 | `d1-hot-lookup-index` | Tenant-keyed table with no index on the tenant column. Pack: data; probe S | Ebda audit 2026-10-26 DB-8 |
 | 83 | `down-migration-coverage` | Most migrations have no down path. Pack: data; probe S | Ebda audit 2026-10-26 DB-11 |
 | 84 | `n-plus-one` | Database query inside a loop over rows. Pack: reliability, data; probe S | Builder-reality reel pack (reel-lenses-2026-09) + playbook sec 14, L9; playbook sec 14 N+1 |
 | 85 | `reader-without-writer` | A model is read everywhere and written nowhere. Pack: data; probe S | Ebda audit 2026-10-26 CODE-8 |
 | 86 | `rollup-loads-all-rows` | Nightly rollup loads a tenant's whole history into memory. Pack: data, reliability; probe S | Ebda audit 2026-10-26 DB-6 |
 | 87 | `async-checkpoint` | Bulk job with a single checkpoint step. Pack: reliability; probe S | Iceberg term 40 (2026-07-11) |
-| 88 | `cf-hyperdrive-pool` | Many cron triggers on one small database. Pack: cloudflare, reliability; probe S+J | Ebda audit 2026-10-26 OPS-19 |
+| 88 | `cf-hyperdrive-pool` | STALE FOR D1: many cron triggers on one small database. Pack: cloudflare, reliability; probe S+J | Ebda audit 2026-10-26 OPS-19 |
 | 89 | `guest-401-console` | Guest page load logs 401 errors. Pack: frontend, reliability; probe H | Ebda audit 2026-10-26 UI-8 |
 | 90 | `health-liveness-only` | /health proves liveness only. Pack: reliability, observability; probe S | Ebda audit 2026-10-26 OPS-12 |
 | 91 | `iceberg-multi-region` | Single-region dependency not named. Pack: reliability; probe J | Iceberg Audit term gap (no mechanical lens before 2026-10-26) 20 |
@@ -134,7 +134,7 @@ The numbered lenses below each become one file `standard/<id>.md`. `mobile` is N
 | 121 | `skip-link-target` | Skip link points at an id that does not exist. Pack: frontend; probe S | Ebda audit 2026-10-26 UI-4 |
 | 122 | `target-blank-signup` | Primary signup CTA opens in a new tab. Pack: frontend; probe S | Ebda audit 2026-10-26 UI-15 |
 | 123 | `tiny-text` | Text set below 12px. Pack: frontend; probe S | Ebda audit 2026-10-26 UI-11 |
-| 124 | `touch-target-24` | Interactive element smaller than 24px. Pack: frontend; probe S | Ebda audit 2026-10-26 UI-10 |
+| 124 | `touch-target-24` | Interactive element smaller than 44px (48px on merchant flows). Pack: frontend; probe S | Ebda audit 2026-10-26 UI-10 |
 | 125 | `viewport-overflow-360` | Page wider than a 360px phone. Pack: frontend; probe H | Ebda audit 2026-10-26 UI-1, UI-3 |
 | 126 | `hreflang-locale-url` | Locale held in a cookie only: no URL, no hreflang. Pack: seo; probe S | Ebda audit 2026-10-26 SEO-9 |
 | 127 | `jsonld-minimal` | Structured data missing key fields or marking plans PreOrder. Pack: seo; probe S | Ebda audit 2026-10-26 SEO-8, SEO-11, BIZ-31 |
@@ -174,11 +174,11 @@ The numbered lenses below each become one file `standard/<id>.md`. `mobile` is N
 | 161 | `create-order-no-idempotency-key` | Order/payment create endpoint without a client idempotency key. Pack: money; probe S | Ebda master catalogue 2026-10-26 sec.7 L15 |
 | 162 | `external-contract-unproven` | External API integration with no recorded live proof. Pack: meta-whatsapp, money; probe J | Ebda master catalogue 2026-10-26 sec.7 L86 |
 | 163 | `worker-first-money-routes` | Static assets config without run_worker_first for money/entitlement routes. Pack: cloudflare, money; probe S | Ebda master catalogue 2026-10-26 sec.7 L77 |
-| 164 | `backup-offsite-copy` | Backups never leave the machine or account that holds the data. Pack: data; probe S | Ebda master catalogue 2026-10-26 sec.7 L08 |
+| 164 | `backup-offsite-copy` | Backups stay inside the Cloudflare account (Decision 9). Pack: data; probe S | Ebda master catalogue 2026-10-26 sec.7 L08 |
 | 165 | `backup-restore-drill` | Backups exist but nothing restores and compares them. Pack: data, reliability; probe S | Ebda master catalogue 2026-10-26 sec.7 L07 |
 | 166 | `control-claim-without-config` | Docs claim a control (PITR window, 3-2-1 backup) with no config key behind it. Pack: docs, data; probe J | Ebda master catalogue 2026-10-26 sec.7 L06 |
 | 167 | `index-create-not-concurrent` | CREATE INDEX on Postgres without CONCURRENTLY. Pack: data; probe S | Ebda master catalogue 2026-10-26 sec.7 L83 |
-| 168 | `migration-deploy-no-approval` | Workflow runs migrations with no approval environment. Pack: cicd, data; probe S | Ebda master catalogue 2026-10-26 sec.7 L59 |
+| 168 | `migration-deploy-no-approval` | Migration deploy needs a label only when destructive (Decision 7). Pack: cicd, data; probe S | Ebda master catalogue 2026-10-26 sec.7 L59 |
 | 169 | `rollback-discards-writes` | Backend flip/rollback with no check for writes made since the flip. Pack: data, reliability; probe S+J | Ebda master catalogue 2026-10-26 sec.7 L09 |
 | 170 | `trigger-removed-no-backstop` | Database trigger dropped with no replacing assertion. Pack: data; probe S+J | Ebda master catalogue 2026-10-26 sec.7 L11 |
 | 171 | `ai-turn-cap-missing` | Model calls with no per-customer turn cap or quota. Pack: ai-safety, reliability; probe S | Ebda master catalogue 2026-10-26 sec.7 L76 |

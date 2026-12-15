@@ -152,7 +152,7 @@ while [ "$i" -lt "$n" ]; do
     failed_names+=("$name")
     printf '  FAIL  %s\n' "$name"
     sed 's/^/          /' "$WORK/$i.out" 2>/dev/null \
-      | grep -E 'FAIL|AssertionError|Traceback|passed|Error' | head -12
+      | grep -E 'FAIL|AssertionError|Traceback|passed|Error' | head -60
   fi
   if [ "$dt" -ge "$SLOW_S" ]; then
     slow_names+=("${dt}s $name")

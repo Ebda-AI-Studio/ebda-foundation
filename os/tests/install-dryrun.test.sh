@@ -43,6 +43,13 @@ OS_LINK_ANY_CHECKOUT=1 bash "$INSTALL" --home "$H2" >/dev/null 2>&1; rc=$?
 cnt="$(ls "$H2/Library/LaunchAgents"/com.ebda.os.*.plist 2>/dev/null | wc -l | tr -d ' ')"
 [ "$cnt" = "$want" ] && ok "installed plist count $cnt = Mac-local set" || no "plist count $cnt != $want"
 grep -q . < <(grep -rl '__HOME__\|__PATH__\|__OS_HOME__' "$H2/Library/LaunchAgents" 2>/dev/null) && no "unrendered tokens left" || ok "all plist tokens rendered"
+# 2026-12-01 rehearsal: fallback.sh reads "$HERE/../config/<file>" (= ~/.claude/config) but the installer never copied it, so `/fallback on` answered "repo list missing".
+# Guard: every os/config file that a script under os/ops names as "../config/<file>" is installed into ~/.claude/config, byte for byte.
+miss=0; refs="$(grep -rhoE '\.\./config/[A-Za-z0-9._-]+\.json' "$ROOT/os/ops"/*.sh 2>/dev/null | sed 's|.*/config/||' | sort -u)"
+[ -n "$refs" ] || miss=1
+for f in $refs; do cmp -s "$ROOT/os/config/$f" "$H2/.claude/config/$f" || { miss=1; echo "  not installed: $f"; }; done
+[ "$miss" = 0 ] && ok "every ../config/*.json a script under os/ops reads is installed into ~/.claude/config (fallback.repos.json included)" || no "a config file read by an installed script is not installed"
+[ "$(cat "$H2/.claude/scripts/.fallback-src" 2>/dev/null)" = "$ROOT/os/ops/fallback.sh" ] && ok "the installer records where fallback.sh came from (.fallback-src)" || no ".fallback-src missing or wrong"
 bad=0; for l in "$H2"/.claude/agents/*.md "$H2"/.claude/skills/*; do [ -L "$l" ] || continue; case "$(readlink "$l")" in "$ROOT"/*) ;; *) bad=1 ;; esac; done
 [ "$bad" = 0 ] && ok "installed symlinks all point into the repo" || no "installed symlink outside repo"
 snap() { (cd "$H2" && find . -type f -exec cksum {} + | sort; find . -type l -exec sh -c 'echo "$1 $(readlink "$1")"' _ {} \; | sort; cat .gitconfig 2>/dev/null); }
@@ -125,6 +132,8 @@ if [ -x /bin/launchctl ] || [ -x /usr/bin/launchctl ]; then
   [ "$rcg" = 2 ] && grep -q "refusing" <<<"$og" && [ ! -d "$HG/Library/LaunchAgents" ] && ok "--home with the real launchctl on PATH is refused before anything is touched" || no "real launchctl + --home not refused (rc=$rcg)"
   PATH="/usr/bin:/bin:/usr/sbin:/sbin" OS_LINK_ANY_CHECKOUT=1 bash "$INSTALL" --home "$HG" --dry-run >/dev/null 2>&1 && ok "--dry-run is allowed with the real launchctl" || no "--dry-run refused"
 fi
+# usage guard removed for good (Ahmad 2026-12-01): the install list never carries usage-sentinel, so installs cannot bootstrap a launchctl-disabled job
+! grep -qi 'usage-sentinel' <(cut -f1,2 "$ROOT/os/launchd/mac-local.list") && ok "mac-local.list never contains usage-sentinel" || no "usage-sentinel is back in mac-local.list"
 [ "$fail" = 0 ] && echo "install-dryrun: PASS" || 
 echo "install-dryrun: FAIL"
 exit "$fail"

@@ -1,0 +1,30 @@
+# TEMPLATE for ebda-store: copy to .github/CODEOWNERS in that repo (do not edit it here). The last matching pattern wins.
+# Paths follow the repo layout measured 2026-11-30 (apps/api/src/{middleware,routes,services}, packages/{database,cf-schema}); trim any that no longer exist.
+# "Require review from Code Owners" is a ruleset setting on the repo's main-protection ruleset, changed separately by Ahmad.
+
+*                                   @voidengineer-911
+
+# workflows, dependabot, PR template, this file (a PR cannot widen its own gate)
+/.github/                           @voidengineer-911
+
+# merge, deploy, CI and foundation scripts
+/scripts/ci/                        @voidengineer-911
+/scripts/foundation/                @voidengineer-911
+/scripts/cf/                        @voidengineer-911
+/scripts/check-action-pins.sh       @voidengineer-911
+/foundation.lock.json               @voidengineer-911
+
+# schema and migrations (expand-only, canon D07-021)
+/packages/cf-schema/                @voidengineer-911
+/packages/database/                 @voidengineer-911
+
+# auth, tenant scope, payments, webhooks (canon D05-025, D09-033, D09-050)
+/apps/api/src/middleware/           @voidengineer-911
+/apps/api/src/**/auth*              @voidengineer-911
+/apps/api/src/**/*payment*          @voidengineer-911
+/apps/api/src/**/*webhook*          @voidengineer-911
+/apps/accounts/                     @voidengineer-911
+
+# Worker deploy config
+wrangler.jsonc                      @voidengineer-911
+wrangler.toml                       @voidengineer-911

@@ -1,0 +1,159 @@
+name: Deploy OS brain
+
+# Register FOUND "OPS (high): the OS brain Worker has NO deploy job" (rules D07-008 auto-deploy on green with auto-rollback, D02-013 no agent holds a prod key).
+# The brain (os/cloud/brain) used to ship only from a Mac via scripts/deploy.sh. This workflow runs the SAME script on green main:
+#   CI (push to main) completes success  ->  this runs on that exact sha  ->  deploy.sh  ->  /health must answer commit == sha  ->  else wrangler rollback + red.
+# workflow_run is the only trigger that waits for CI: CI's `brain` job always runs on a push to main, so a green CI run on the sha means the brain job is green.
+# Whether the sha touched the brain is answered by the live Worker, not by a diff range: the deploy is skipped when the live /health commit already has the
+# same brain inputs as this sha (idempotent, survives multi-commit pushes and a missed run). workflow_dispatch forces a deploy of main's tip (CI must be green on it).
+# Target account: the PERSONAL / Whisky 11 Cloudflare account (the one that holds ebda-os-brain), never another Cloudflare account.
+#
+# A deploy that did not happen is never green (Ruling BRAIN-DEPLOY-RED-1): when the live brain lacks this sha's inputs and a secret is missing, the run FAILS.
+# The `drift` job asks the same question once a day, so a missed run cannot stay hidden. Both use ops/brain-drift.mjs, which holds the ONE list of brain inputs.
+# A red run here does not stop merges: the gate's red-main rule reads the CI workflow only.
+#
+# SECRETS (create them yourself, the repo does not hold them; this file never prints a value):
+#   CLOUDFLARE_API_TOKEN   token of the personal account, scoped to Workers Scripts:Edit + Workers KV:Edit + Workers Routes:Edit + Zone:Read (custom domain) + Account Settings:Read
+#   CLOUDFLARE_ACCOUNT_ID  the personal account id (already present)
+#   OS_BRAIN_KV_ID         id of the brain's EVENTS KV namespace
+#   OS_BRAIN_HOST          the brain's custom-domain hostname (bare host, e.g. os-brain.mypovonai.com)
+# OPTIONAL secrets (same names as deploy.sh reads): OS_BRAIN_ROUTE_HOST, OS_BRAIN_ROUTE_ZONE, OS_BRAIN_ACCESS_TEAM_DOMAIN, OS_BRAIN_ACCESS_AUD, OS_BRAIN_DEPLOYED_REPOS.
+# Worker secrets (DASH_BASIC_PASSWORD, GITHUB_TOKEN, ...) live in Cloudflare and survive a deploy; this job never touches them.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  schedule:
+    - cron: '41 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+# a deploy is never cancelled half-way; a newer push waits its turn (the staleness check below skips an older sha)
+concurrency:
+  group: cf-brain-deploy
+  cancel-in-progress: false
+
+jobs:
+  drift:
+    name: Live brain has main's inputs
+    # short-job: one checkout, one GET, one git diff (RUNNER-ANY-1)
+    runs-on: ${{ fromJSON(vars.EBDA_ANY_RUNS_ON || vars.EBDA_RUNS_ON || '["ebda-mac-light"]') }}
+    timeout-minutes: 5
+    if: github.repository == 'Ebda-AI-Studio/ebda-foundation' && github.event_name == 'schedule'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: node ops/brain-drift.mjs --health-url https://os.ebda.app/health
+
+  deploy:
+    name: Deploy brain, verify /health, roll back on mismatch
+    runs-on: ${{ fromJSON(vars.EBDA_RUNS_ON || '["ebda-mac-light"]') }}
+    timeout-minutes: 20
+    if: github.repository == 'Ebda-AI-Studio/ebda-foundation' && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'))
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      OS_CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      OS_BRAIN_KV_ID: ${{ secrets.OS_BRAIN_KV_ID }}
+      OS_BRAIN_HOST: ${{ secrets.OS_BRAIN_HOST }}
+      OS_BRAIN_ROUTE_HOST: ${{ secrets.OS_BRAIN_ROUTE_HOST }}
+      OS_BRAIN_ROUTE_ZONE: ${{ secrets.OS_BRAIN_ROUTE_ZONE }}
+      OS_BRAIN_ACCESS_TEAM_DOMAIN: ${{ secrets.OS_BRAIN_ACCESS_TEAM_DOMAIN }}
+      OS_BRAIN_ACCESS_AUD: ${{ secrets.OS_BRAIN_ACCESS_AUD }}
+      OS_BRAIN_DEPLOYED_REPOS: ${{ secrets.OS_BRAIN_DEPLOYED_REPOS }}
+      PUBLIC_BRAIN_HOST: os.ebda.app
+      EVENT: ${{ github.event_name }}
+      RUN_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Is this sha still main's tip, and is CI green on it?
+        id: gate
+        run: |
+          set -eu
+          tip="$(gh api "repos/$REPO/commits/main" -q .sha)"
+          if [ "$EVENT" = workflow_run ] && [ "$tip" != "$RUN_SHA" ]; then
+            echo "::notice::$RUN_SHA is no longer main's tip ($tip): the newer push's CI run deploys it. Skipping."
+            echo "go=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          sha="$tip"
+          if [ "$EVENT" = workflow_dispatch ]; then
+            ok="$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$sha&event=push&status=success&per_page=1" -q '.total_count')"
+            [ "$ok" -ge 1 ] || { echo "::error::CI is not green on main's tip $sha: refusing to deploy"; exit 1; }
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "go=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.gate.outputs.go == 'true'
+        with:
+          ref: ${{ steps.gate.outputs.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.gate.outputs.go == 'true'
+        with:
+          node-version: 22
+          cache-dependency-path: os/cloud/brain/package-lock.json
+      - name: Does the live brain already match this sha?
+        id: live
+        if: steps.gate.outputs.go == 'true'
+        env:
+          SHA: ${{ steps.gate.outputs.sha }}
+        run: |
+          set -u
+          need=true
+          if node ops/brain-drift.mjs --health-url "https://${OS_BRAIN_HOST:-$PUBLIC_BRAIN_HOST}/health" --sha "$SHA" && [ "$EVENT" != workflow_dispatch ]; then
+            need=false
+            echo "::notice::brain inputs unchanged between the live brain and $SHA: nothing to deploy"
+          fi
+          echo "need=$need" >> "$GITHUB_OUTPUT"
+      - name: A deploy is needed, are the deploy secrets configured? (missing = red)
+        if: steps.live.outputs.need == 'true'
+        run: |
+          missing=""
+          for k in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID OS_BRAIN_KV_ID OS_BRAIN_HOST; do [ -n "${!k:-}" ] || missing="$missing $k"; done
+          [ -n "$missing" ] || exit 0
+          echo "::error title=brain NOT deployed::missing GitHub secrets:$missing. The live brain does not run this commit's code. Create the secrets, or run os/cloud/brain/scripts/deploy.sh by hand."
+          echo "### Brain NOT deployed: missing secrets:$missing" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+      - name: Install brain deps
+        if: steps.live.outputs.need == 'true'
+        working-directory: os/cloud/brain
+        run: npm ci
+      - name: Dry run (build + validate, uploads nothing)
+        if: steps.live.outputs.need == 'true'
+        run: bash os/cloud/brain/scripts/deploy.sh --dry-run
+      - name: Deploy (os/cloud/brain/scripts/deploy.sh, the same script the Mac used)
+        id: deploy
+        if: steps.live.outputs.need == 'true'
+        run: bash os/cloud/brain/scripts/deploy.sh
+      - name: Verify live /health commit == this sha
+        id: verify
+        if: steps.deploy.outcome == 'success'
+        env:
+          SHA: ${{ steps.gate.outputs.sha }}
+        run: |
+          set -u
+          for i in $(seq 1 18); do
+            got="$(curl -fsS --max-time 15 "https://$OS_BRAIN_HOST/health" 2>/dev/null | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("commit",""))' 2>/dev/null || true)"
+            if [ "$got" = "$SHA" ]; then echo "live /health commit == $SHA"; echo "### Brain deployed: live commit $SHA" >> "$GITHUB_STEP_SUMMARY"; exit 0; fi
+            echo "attempt $i: live commit '${got:-unreachable}' != $SHA"; sleep 10
+          done
+          echo "::error::live /health never reported commit $SHA"
+          exit 1
+      - name: Roll back to the previous version
+        if: failure() && steps.deploy.outcome == 'success' && steps.verify.outcome == 'failure'
+        working-directory: os/cloud/brain
+        run: |
+          echo "### Brain deploy FAILED verification: rolling back" >> "$GITHUB_STEP_SUMMARY"
+          node_modules/.bin/wrangler rollback --name ebda-os-brain --message "auto-rollback: /health commit mismatch after ${RUN_SHA}" --yes
+          sleep 15
+          curl -fsS --max-time 20 "https://$OS_BRAIN_HOST/health" || true
+          echo "::error::rolled back ebda-os-brain to the previous version; the deploy of $RUN_SHA is NOT live"

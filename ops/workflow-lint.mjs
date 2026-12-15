@@ -11,6 +11,7 @@
 //     only inspects/labels a PR and never executes its content, e.g. the fork gate of ai-review.yml) (head.repo.full_name == github.repository), because the
 //     same runs-on may resolve to a self-hosted runner
 //   - no setup-node `cache:` input at all (the remote Actions cache is for hosted runners only; the Mac pool keeps ~/.npm locally)
+//   - no unquoted name:/if:/run: value containing ": " (invalid YAML: the file then fails on every push)
 //   - every `uses:` is pinned to a 40-hex commit SHA
 //   - across the workflows there is an `npm audit` gate and a gitleaks job
 import { readFileSync, readdirSync } from 'node:fs';
@@ -25,6 +26,11 @@ export function lintWorkflow(name, text) {
   const lines = text.split('\n');
   const bad = (n, msg) => out.push(`${name}:${n}: ${msg}`);
   if (!/^concurrency:/m.test(text)) bad(1, 'no top-level concurrency group');
+  // an unquoted `name:` / `if:` / `run:` value holding ": " is invalid YAML: GitHub shows a push "workflow file issue" run that always fails (pr-quality.yml, 2026-11-30)
+  lines.forEach((l, i) => {
+    const m = l.match(/^\s*(?:- )?(name|if|run):\s+([^"'|>&*!#\[{\s].*)$/);
+    if (m && /:\s/.test(m[2].replace(/\$\{\{.*?\}\}/g, ''))) bad(i + 1, `unquoted ${m[1]}: value contains ": " (invalid YAML, quote it)`);
+  });
   const onPr = /^on:[\s\S]*?\bpull_request\b/m.test(text.split(/^jobs:/m)[0] ?? '');
   const ji = lines.findIndex((l) => /^jobs:\s*$/.test(l));
   const jobs = [];

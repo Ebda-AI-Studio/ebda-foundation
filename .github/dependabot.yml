@@ -1,0 +1,36 @@
+# Dependabot (canon D07-014, D09-058): every ecosystem this repo ships, weekly, grouped. test/dependabot-coverage.test.ts fails when a
+# package.json directory, a Dockerfile directory or the workflows lose their entry. Updates are PRs like any other: they go through the merge gate.
+version: 2
+updates:
+  # action SHA pins in .github/workflows (Dependabot bumps the SHA and the trailing `# vX` comment)
+  - package-ecosystem: 'github-actions'
+    directory: '/'
+    schedule:
+      interval: 'weekly'
+    groups:
+      actions:
+        patterns: ['*']
+
+  # npm: the root and every nested package.json (os/cloud/* ship their own lockfiles)
+  - package-ecosystem: 'npm'
+    directories:
+      - '/'
+      - '/packages/foundation'
+      - '/os/cloud/hands'
+      - '/os/cloud/hands/claude-cli'
+      - '/os/cloud/brain'
+    schedule:
+      interval: 'weekly'
+    open-pull-requests-limit: 3
+    groups:
+      npm-minor-patch:
+        update-types: ['minor', 'patch']
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+
+  # base images
+  - package-ecosystem: 'docker'
+    directory: '/os/cloud/hands'
+    schedule:
+      interval: 'weekly'

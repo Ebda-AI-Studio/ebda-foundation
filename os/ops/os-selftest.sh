@@ -250,6 +250,16 @@ _info ""
 # ─────────────────────────────────────────────────────────────────────────────
 # (b) SYNTHETIC FINDING ROUND-TRIP  (proves scan→normalize path is alive)
 # ─────────────────────────────────────────────────────────────────────────────
+_info "--- (a2) ALWAYS-LOADED BYTE CAPS (D01-006) ---"
+if [ -x ./always-loaded-cap.sh ]; then
+  cap_out="$(./always-loaded-cap.sh 2>&1)"; cap_rc=$?
+  _info "$cap_out"
+  if [ "$cap_rc" != 0 ]; then add_medium "always-loaded file over its byte cap: $(printf '%s' "$cap_out" | grep '^OVER' | head -3 | tr '\n' ';')"; fi
+else
+  add_high "always-loaded-cap.sh missing: the D01-006 byte-cap guard is not installed"
+fi
+_info ""
+
 _info "--- (b) SYNTHETIC ROUND-TRIP ---"
 
 WORK_DIR=$(mktemp -d /tmp/os-selftest-XXXXXX 2>/dev/null || mktemp -d)

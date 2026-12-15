@@ -121,8 +121,8 @@ export interface BrainState {
   unconfigured: string[];
   /** F-01: why the hands are halted, or null */
   halt: string | null;
-  /** dollars spent today / this month vs the budgets, and the model mix this month */
-  spend: { day: number; month: number; dailyBudget: number; monthlyBudget: number; byModel: Record<string, number> };
+  /** dollars spent today / this month (recorded only, no cap), and the model mix this month */
+  spend: { day: number; month: number; byModel: Record<string, number> };
   /** F-05: last Cloudflare footprint reading (null = never read) */
   footprint: Footprint | null;
   /** the footprint watcher's warn / stop levels for the estimated Cloudflare month (CF_WARN_USD / CF_STOP_USD) */
@@ -445,9 +445,9 @@ export class BrainDO extends DurableObject<Env> {
     return true;
   }
 
-  async activeLeases(now: number = Date.now()): Promise<Array<{ repo: string; holder: string; expiresAt: number; note?: string }>> {
+  async activeLeases(now: number = Date.now()): Promise<Array<{ repo: string; holder: string; expiresAt: number; claimedAt: number; note?: string }>> {
     this.sql.exec(`DELETE FROM leases WHERE expires_at <= ?`, now);
-    return this.rows(`SELECT repo, holder, note, expires_at FROM leases ORDER BY repo`).map((r) => ({ repo: String(r.repo), holder: String(r.holder), expiresAt: Number(r.expires_at), ...(r.note ? { note: String(r.note) } : {}) }));
+    return this.rows(`SELECT repo, holder, note, claimed_at, expires_at FROM leases ORDER BY repo`).map((r) => ({ repo: String(r.repo), holder: String(r.holder), expiresAt: Number(r.expires_at), claimedAt: Number(r.claimed_at), ...(r.note ? { note: String(r.note) } : {}) }));
   }
 
   /** Queued jobs minus those whose repo has a live controller lease (they stay queued for a later tick). */
@@ -753,13 +753,38 @@ export class BrainDO extends DurableObject<Env> {
     return guard.unknown === true && this.hands.name !== 'stub' ? 1 : limit;
   }
 
-  // ---------- F-01 halt, dollar budgets ----------
+  // ---------- F-01 halt, spend record (no dollar cap) ----------
   /** Why the hands may not start anything, or null. The var is the second line of defence, the DO key the first. */
-  halted(): string | null {
+  halted(mac = false, now: number = Date.now()): string | null {
     const v = String(this.env.HANDS_HALT ?? '0').toLowerCase();
-    if (v === '1' || v === 'true') return 'HANDS_HALT is set on the Worker';
-    const h = this.getMeta<{ reason: string; at: number }>('halt');
+    // The Worker var is a deploy-level halt: a deploy from main never switches the hands on. ONE thing may lift it at run time, and only for the Mac's own
+    // claims (`mac`): an unexpired release the Mac token set through POST /hands/halt (/fallback on --hands). The container hands keep the var.
+    if ((v === '1' || v === 'true') && !(mac && this.macReleased(now))) return 'HANDS_HALT is set on the Worker';
+    const h = this.getMeta<{ reason: string; at: number }>('halt');   // the stored halt (cost stop, manual) always wins over a release
     return h ? `halted: ${h.reason}` : null;
+  }
+
+  private macReleased(now: number): boolean {
+    const r = this.getMeta<{ until: number }>('hands:release');
+    return !!r && typeof r.until === 'number' && r.until > now;
+  }
+
+  /** `/fallback on --hands`: lift the Worker-var halt for the Mac's claims for `ttlMin` minutes (default 360, max 720); it lapses by itself. */
+  releaseMacHands(ttlMin: number | undefined, now: number = Date.now()): { released: boolean; until: number } {
+    const m = Math.min(720, Math.max(1, Number.isFinite(ttlMin) ? Math.floor(ttlMin as number) : 360));
+    const until = now + m * 60_000;
+    this.setMeta('hands:release', { until, at: now });
+    return { released: true, until };
+  }
+
+  /** Why the Mac's claims are refused right now, or null (what a claim would see). */
+  macHalted(now: number = Date.now()): string | null {
+    return this.halted(true, now);
+  }
+
+  /** `/fallback off`: put the halt back at once (idempotent). */
+  holdMacHands(): void {
+    this.setMeta('hands:release', { until: 0, at: Date.now() });
   }
 
   /** Turn the halt on (idempotent): every start refuses, both containers are destroyed now. `alert` sends ONE p1 message per reason per day. */
@@ -781,16 +806,15 @@ export class BrainDO extends DurableObject<Env> {
     for (const kind of ['nightly', 'urgent'] as const) await this.hands.stop?.(kind, { halt }).catch(() => undefined);
   }
 
-  /** Budgets in USD. Monthly default 150 (headroom under the $200 API credit); daily default 10. */
-  budgets() {
-    return { monthly: numberVar(this.env.HANDS_MONTHLY_BUDGET_USD, 150), daily: numberVar(this.env.HANDS_DAILY_BUDGET_USD, 10) };
-  }
-
   spent(now: number): { day: number; month: number } {
     return { day: this.getMeta<number>(`spend:d:${dayKey(now)}`) ?? 0, month: this.getMeta<number>(`spend:m:${monthKey(now)}`) ?? 0 };
   }
 
-  /** Add one job's cost. 80 % of the month -> a digest warning; 100 % -> the halt and ONE p1 message. */
+  /**
+   * Add one job's cost. Spend is only RECORDED (day, month, per model for the dashboard): no dollar cap halts the brain
+   * (Ruling OS-FALLBACK-2, Ahmad: no dollar cap). The waste guards (per-job cap, usage/outage guards, model routing,
+   * the Console-side spend limit) stay.
+   */
   async addSpend(u: JobUsage, now: number): Promise<void> {
     const cost = Number.isFinite(u.costUsd) && u.costUsd > 0 ? u.costUsd : 0;
     const cur = this.spent(now);
@@ -799,27 +823,11 @@ export class BrainDO extends DurableObject<Env> {
     const byModel = this.getMeta<Record<string, number>>(`spend:model:${monthKey(now)}`) ?? {};
     byModel[u.model] = (byModel[u.model] ?? 0) + cost;
     this.setMeta(`spend:model:${monthKey(now)}`, byModel);
-    const { monthly } = this.budgets();
-    const month = cur.month + cost;
-    if (month >= monthly) {
-      await this.ingestFinding({ source: 'brain', kind: 'budget-stop', key: `budget:${monthKey(now)}`, title: `monthly hands budget reached: $${month.toFixed(2)} of $${monthly}`, severity: 'P1' }, now);
-    } else if (month >= 0.8 * monthly) {
-      await this.ingestFinding({ source: 'brain', kind: 'budget-warn', key: `budget-80:${monthKey(now)}`, title: `hands spend is at ${Math.round((month / monthly) * 100)}% of the monthly budget ($${month.toFixed(2)} of $${monthly})`, severity: 'P3' }, now);
-    }
-  }
-
-  /** The reason no new run may start on budget grounds (daily, or the month), or null. Auto-clears with the day / month. */
-  budgetBlock(now: number): string | null {
-    const b = this.budgets();
-    const s = this.spent(now);
-    if (s.month >= b.monthly) return `monthly budget $${b.monthly} reached ($${s.month.toFixed(2)})`;
-    if (s.day >= b.daily) return `daily budget $${b.daily} reached ($${s.day.toFixed(2)})`;
-    return null;
   }
 
   private usage(now: number, forMac = false) {
-    // API-key containers have no weekly plan window: the dollar budget is their guard. The Mac runs on Ahmad's login and keeps the weekly guard.
-    if (!forMac && authMode(this.env) === 'api') return { allowed: true, reason: 'api key: dollar budget guard' } as ReturnType<typeof usageGuard>;
+    // API-key containers have no weekly plan window (no dollar cap either, Ruling OS-FALLBACK-2). The Mac runs on Ahmad's login and keeps the weekly guard.
+    if (!forMac && authMode(this.env) === 'api') return { allowed: true, reason: 'api key: no plan window' } as ReturnType<typeof usageGuard>;
     return usageGuard(this.getMeta<UsageReport>('usage'), this.policy.usageThresholdPct, now);
   }
 
@@ -829,8 +837,8 @@ export class BrainDO extends DurableObject<Env> {
    * most URGENT_RUNS_PER_DAY times a day), the jobs stay queued, and null is returned.
    */
   private async startRun(kind: RunKind, jobs: HandsJob[], capMin: number, now: number, provider: HandsProvider = this.hands): Promise<HandsBatch | null> {
-    // F-01 backstop: whatever path got here (urgent, nightly, Mac claim), a halted or over-budget brain starts nothing
-    if (this.halted() || this.budgetBlock(now)) return null;
+    // F-01 backstop: whatever path got here (urgent, nightly, Mac claim), a halted brain starts nothing
+    if (this.halted()) return null;
     const runId = uid('run');
     // model routing: one alias per job; opus only when flagged AND under the daily cap (otherwise sonnet). Recorded per run.
     let opusToday = this.getMeta<number>(`opus:${dayKey(now)}`) ?? 0;
@@ -847,9 +855,8 @@ export class BrainDO extends DurableObject<Env> {
     }
     this.setMeta(`opus:${dayKey(now)}`, opusToday);
     this.setMeta(`run:models:${runId}`, models);
-    const s = this.spent(now);
-    const b = this.budgets();
-    const batch: HandsBatch = { runId, kind, jobs, perJobCapMin: capMin, usageThresholdPct: this.policy.usageThresholdPct, createdAt: now, budgetUsd: Math.max(0, Math.min(b.daily - s.day, b.monthly - s.month)) };
+    // no budgetUsd: the batch carries no dollar cap (Ruling OS-FALLBACK-2); each job keeps its own per-job ceiling
+    const batch: HandsBatch = { runId, kind, jobs, perJobCapMin: capMin, usageThresholdPct: this.policy.usageThresholdPct, createdAt: now };
     // M-7: the run row and the jobs' claim are written BEFORE the outbound start call. The call yields the DO, and another tick
     // interleaving there must already see "a run is in flight" (urgent) and "these jobs are taken" (nightly), not start a second one.
     this.sql.exec(
@@ -933,7 +940,7 @@ export class BrainDO extends DurableObject<Env> {
     await this.sweepStuckRuns(now);
     const queued = this.unleased(this.jobsFor(`j.status = 'queued' AND j.lane = 'urgent' ORDER BY j.created_at`), now);
     if (!queued.length) return;
-    if (this.halted() || this.budgetBlock(now)) return; // F-01: halted -> nothing starts; the findings stay queued
+    if (this.halted()) return; // F-01: halted -> nothing starts; the findings stay queued
     if (this.row(`SELECT 1 FROM runs WHERE kind = 'urgent' AND status = 'running'`)) return; // one at a time; the rest wait
     const today = Number(this.row(`SELECT COUNT(*) AS n FROM runs WHERE kind = 'urgent' AND day = ?`, dayKey(now))?.n ?? 0);
     const guard = this.usage(now);
@@ -956,7 +963,7 @@ export class BrainDO extends DurableObject<Env> {
   async runNightly(now: number = Date.now()): Promise<{ started: boolean; jobs: number; reason: string; runId?: string }> {
     // final review 4: with a real provider an unknown usage (no report yet) starts ONE job, the bootstrap that produces the first report
     // (urgent refuses outright; here a hard refusal would deadlock, since only a hands run reports usage)
-    const stop = this.halted() ?? this.budgetBlock(now);
+    const stop = this.halted();
     if (stop) return { started: false, jobs: 0, reason: stop };
     // F-13: no nightly batch while GitHub or Anthropic has an open major/critical incident (jobs stay queued; the digest says so)
     const outage = this.vendorOutage();
@@ -1000,7 +1007,7 @@ export class BrainDO extends DurableObject<Env> {
 
   /** Mac fallback: the mac-local hands claim queued nightly work themselves when awake. */
   async claim(providerName: string, max: number, now: number = Date.now()): Promise<HandsBatch | { refused: string }> {
-    const stop = this.halted();
+    const stop = this.halted(providerName.startsWith('mac'), now);
     if (stop) return { refused: stop };
     // F-07: the Mac has a daily job cap too (it spends Ahmad's own plan quota); counted from the jobs claimed today
     const macCap = intVar(this.env.HANDS_MAC_JOBS_PER_DAY, 5);
@@ -1185,9 +1192,6 @@ export class BrainDO extends DurableObject<Env> {
     if (bugs > 0) needs.push(`OS bug: ${bugs} finding(s) left unacted for over 24 h`);
     const refused = this.getMeta<{ at: number; reason: string }>('usage:refused');
     if (refused && now - refused.at < DAY) needs.push(`Hands paused: ${refused.reason}`);
-    const sp = this.spent(now);
-    const bud = this.budgets();
-    if (bud.monthly > 0 && sp.month >= 0.8 * bud.monthly) needs.push(`Hands spend: $${sp.month.toFixed(2)} of $${bud.monthly} this month`);
     const fp = this.getMeta<Footprint>('footprint:last');
     if (fp?.unknown) needs.push(`Cloudflare footprint unknown (${fp.note ?? 'read failed'})`);
     const requeued = this.getMeta<{ at: number; n: number }>('sweep:requeued');
@@ -1311,7 +1315,7 @@ export class BrainDO extends DurableObject<Env> {
       advisories: this.getMeta<AdvisoryRunSummary>('advisories:last'),
       unconfigured: this.rows(`SELECT key FROM findings WHERE kind = 'monitor-unconfigured' AND status NOT IN ('resolved')`).map((r) => String(r.key).split(':')[0]!).sort(),
       halt: this.halted(),
-      spend: { ...this.spent(now), dailyBudget: this.budgets().daily, monthlyBudget: this.budgets().monthly, byModel: this.getMeta<Record<string, number>>(`spend:model:${monthKey(now)}`) ?? {} },
+      spend: { ...this.spent(now), byModel: this.getMeta<Record<string, number>>(`spend:model:${monthKey(now)}`) ?? {} },
       footprint: this.getMeta<Footprint>('footprint:last'),
       cfLimits: (() => { const stop = numberVar(this.env.CF_STOP_USD, 20); return { warnUsd: Math.min(numberVar(this.env.CF_WARN_USD, 10), stop), stopUsd: stop }; })(),
       gaps: this.rows(`SELECT key, title FROM findings WHERE kind = 'monitor-unconfigured' AND status NOT IN ('resolved') ORDER BY key`).map((r) => ({ id: String(r.key).split(':')[0]!, missing: String(r.title).replace(/^watcher \S+ is not running: /, '').replace(/ is not set$/, '') })),

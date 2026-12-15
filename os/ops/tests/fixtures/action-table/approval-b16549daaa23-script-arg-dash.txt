@@ -1,0 +1,1 @@
+python3 /private/tmp/claude-501/-Users-ahmadsharaf/x/scratchpad/fable-regup.py 'UX: storefront controls still under 44 px on pages the tap-target guard does not walk' 'FOUND' '2026-12-01 ~15:35Z verifier V2 web 8c95db256 both hosts (500px viewport, Chrome min) - 44 → 40 px'

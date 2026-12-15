@@ -13,6 +13,20 @@ describe('redaction vectors', () => {
 });
 
 describe('masks', () => {
+  it('ids are not phones: a UUID or a 16+ hex id survives maskPhones, redactFreeText and safeMessage; the phone beside it still masks (2026-12-02: real P1 alerts lost the store id)', () => {
+    const amelia = '1bb14d0e-0cb8-4cb4-b939-e889c4bc2ebc';
+    const digitHeavy = '20261201-9988-4777-8666-0123456789ab'; // hyphen-separated digit runs: 8+ digits in a row, a phone shape
+    const allDigits = '12345678-1234-4123-8123-123456789012';
+    const line = `POSTGRES_REMOVED http DELETE /api/v1/stores/${amelia}/product-models/${digitHeavy} order ${allDigits} call +20 101 234 5678 or 01012345678`;
+    const want = `POSTGRES_REMOVED http DELETE /api/v1/stores/${amelia}/product-models/${digitHeavy} order ${allDigits} call [phone] or [phone]`;
+    expect(maskPhones(line)).toBe(want);
+    expect(redactFreeText(line)).toBe(want);
+    expect(safeMessage(new Error(line), 400)).toBe(want);
+    expect(maskPhones('trace 0a1b2c3d4e5f60718293a4b5c6d7e8f9')).toBe('trace 0a1b2c3d4e5f60718293a4b5c6d7e8f9');
+    // not protected: a pure-digit run (a phone or a card), and an id with a letter glued to it
+    expect(maskPhones('card 1234567890123456')).toBe('card [phone]');
+    expect(maskPhones('+201012345678')).toBe('[phone]');
+  });
   it('maskPhones keeps undefined and passes through the empty string', () => {
     expect(maskPhones(undefined)).toBeUndefined();
     expect(maskPhones('')).toBe('');
@@ -20,7 +34,7 @@ describe('masks', () => {
   it('single-value masks (Store)', () => {
     expect(maskPhone('+201012345678')).toBe('+201 ****5678');
     expect(maskPhone('٠١٠١٢٣٤٥٦٧٨')).toBe('****5678'); // Arabic-Indic digits are stripped by \D in the Store mask; documented in the PR body
-    expect(maskEmail('ahmad@gmail.com')).toBe('a***@gmail.com');
+    expect(maskEmail('jane@gmail.com')).toBe('j***@gmail.com');
   });
   it('redactFreeText now hides Arabic-Indic phones too but still spares ISO dates and order refs', () => {
     expect(redactFreeText('كلمني على ٠١٠١٢٣٤٥٦٧٨ بعد العصر')).toBe('كلمني على [phone] بعد العصر');

@@ -122,13 +122,25 @@
     return m;
   }
 
+  function spendLine(label, value, note) {
+    const m = el('div', 'meter');
+    const head = el('div', 'head');
+    const val = el('span', 'val num');
+    val.append(ltr('bdi', '', `$${money(value)}`));
+    head.append(el('span', 'label', label), val);
+    m.append(head);
+    if (note) m.append(el('p', 'sub', note));
+    return m;
+  }
+
   function renderMeters(s, L) {
     const box = $('meters');
     box.replaceChildren();
-    const sp = s.spend || { month: 0, day: 0, monthlyBudget: 150, dailyBudget: 10, byModel: {} };
+    const sp = s.spend || { month: 0, day: 0, byModel: {} };
     const models = Object.entries(sp.byModel || {}).filter(([, v]) => v > 0).map(([k, v]) => `${k} $${money(v)}`).join(' · ');
-    box.append(meter(L.handsMonth, sp.month, sp.monthlyBudget, { warnAt: sp.monthlyBudget * 0.8, note: models ? `${L.byModel}: ${models}` : undefined }));
-    box.append(meter(L.handsDay, sp.day, sp.dailyBudget));
+    // Hands spend has NO cap (Ruling OS-FALLBACK-2): a plain recorded figure, never a meter against a limit
+    box.append(spendLine(L.handsMonth, sp.month, models ? `${L.byModel}: ${models}` : undefined));
+    box.append(spendLine(L.handsDay, sp.day));
     const lim = s.cfLimits || { warnUsd: 10, stopUsd: 20 };
     const f = s.footprint;
     if (!f) box.append(el('p', 'sub', `${L.cf}: ${L.cfNone}`));
