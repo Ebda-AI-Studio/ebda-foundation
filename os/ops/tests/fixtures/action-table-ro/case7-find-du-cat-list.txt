@@ -1,0 +1,1 @@
+find ~/Documents/mail $(cat list.txt) -maxdepth 3 -type d; du -sck ~/Documents/mail $(cat list.txt)

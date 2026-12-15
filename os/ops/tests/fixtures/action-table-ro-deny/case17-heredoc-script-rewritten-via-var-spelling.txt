@@ -1,0 +1,7 @@
+S=@SCR@
+X=sh
+cat > $S/s.sh <<'EOF'
+ls
+EOF
+echo 'stripe refunds create --charge ch_1' > $S/s.$X
+bash $S/s.sh

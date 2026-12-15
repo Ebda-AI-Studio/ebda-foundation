@@ -5,7 +5,7 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 rc=0
-for t in no-force-strings no-pipe-grep-q os-config-parity merge-gate-canon; do
+for t in no-force-strings no-pipe-grep-q os-config-parity merge-gate-canon merge-gate-queue; do
   echo "== $t =="
   bash "$HERE/$t.test.sh" || rc=1
 done

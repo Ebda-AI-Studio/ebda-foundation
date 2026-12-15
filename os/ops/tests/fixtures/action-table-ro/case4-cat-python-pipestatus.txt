@@ -1,0 +1,1 @@
+cd @SCR@ && cat a.txt b.txt > c.txt && python3 -I count.py c.txt | tail -3; echo "${pipestatus[1]}"

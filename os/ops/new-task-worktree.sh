@@ -62,14 +62,23 @@ fi
 # Open-PR cap (constitution M05, OS_OPEN_PR_CAP in os/config/os.env, default 15): too many open PRs for the repo = no new worktree.
 # Unreadable GitHub (no gh, no network, no origin slug) cannot be counted, so it does not block (the cap is a WIP limit, not a safety gate).
 # WT_FORCE=1 overrides, like the disk floor. The cap is per repo, counted with `gh pr list --state open`.
+# PR-CAP-EXISTING-1 (Ahmad 2026-12-14): above the cap a NEW branch is still refused, but a branch that already has an OPEN PR in
+# this repo is allowed (a fixer must be able to resume work on a PR that is already counted). Looked up with
+# `gh pr list --head "$BRANCH" --state open`; if that lookup errors or finds nothing, behave as before (refuse at the cap).
 CAP="${OS_OPEN_PR_CAP:-15}"
 SLUGPATH="$(git -C "$ROOT" remote get-url origin 2>/dev/null | sed -E 's#/+$##; s#^.*[:/]([^/:]+/[^/]+)$#\1#; s#\.git$##')"
 if [ "${WT_FORCE:-0}" != "1" ] && [ -n "$SLUGPATH" ]; then
   open_n="$(gh pr list --repo "$SLUGPATH" --state open --limit 200 --json number --jq length 2>/dev/null || true)"
   case "$open_n" in ''|*[!0-9]*) ;; *)
     if [ "$open_n" -gt "$CAP" ]; then
+      existing_pr="$(gh pr list --repo "$SLUGPATH" --state open --head "$BRANCH" --json number --jq '.[0].number // empty' 2>/dev/null || true)"
+      case "$existing_pr" in ''|*[!0-9]*) existing_pr="" ;; esac
+      if [ -n "$existing_pr" ]; then
+        printf 'ALLOWED over the cap: %s has %s open PRs (cap %s) but branch %s already has open PR #%s (PR-CAP-EXISTING-1).\n' "$SLUGPATH" "$open_n" "$CAP" "$BRANCH" "$existing_pr" >&2
+      else
       printf 'REFUSING: %s has %s open PRs, above the cap of %s (OS_OPEN_PR_CAP, constitution M05). Merge or close PRs first; WT_FORCE=1 overrides.\n' "$SLUGPATH" "$open_n" "$CAP" >&2
       exit 4
+      fi
     fi ;;
   esac
 fi
@@ -95,6 +104,10 @@ fi
 # Reuse the branch if it already exists (e.g. resuming), else create off fresh default.
 if git -C "$ROOT" show-ref --verify --quiet "refs/heads/$BRANCH"; then
   git -C "$ROOT" worktree add "$WT" "$BRANCH"
+elif git -C "$ROOT" show-ref --verify --quiet "refs/remotes/origin/$BRANCH"; then
+  # PR-CAP-EXISTING-1: the branch exists only on origin (an open PR's branch): track it, never start a new branch off $DEF
+  # (pushing that would diverge from / clobber the PR). No start commit: the branch already has its own commits.
+  git -C "$ROOT" worktree add --track -b "$BRANCH" "$WT" "origin/$BRANCH"
 else
   git -C "$ROOT" worktree add "$WT" -b "$BRANCH" "origin/$DEF"
   # Empty start commit (2026-10-25): a brand-new branch sits at origin/$DEF, 0 commits ahead - indistinguishable from

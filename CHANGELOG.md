@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## v0.4.16
+- ACTION-TABLE-READONLY-1 (os/ops/hooks/action-table.sh, os/config/action-table.json, os/ops/tests/action-table.test.sh): the action table no longer denies read-only work (input redirects, data files after a script, single-quoted backticks, inline code that cannot run anything, heredoc shell scripts, find/du with substituted args); gh pr merge reached by variable, xargs, find -exec or inline code is queued; Ahmad merges and installs.
+- FALLBACK-FLAKE-1 (os/ops/tests/fallback.test.sh, os/ops/run-tests.sh, .github/workflows/fallback-stress.yml): the fallback suite prints its own evidence on a failure and a change to it must pass 20 runs in CI
+- FALLBACK-ISSUE-LOOKUP-1 (ops/merge-gate.sh, os/ops/merge-gate.sh, os/ops/fallback.sh, os/tests/merge-gate-canon.test.sh): the gate issue lookup is time-bounded (fail closed on a timeout); fallback waits up to 5 s for a started drain loop to show (CI main red after #327)
+- OPEN-MAIN-RED-1 (ops/merge-gate.sh, os/ops/merge-gate.sh, os/tests/merge-gate-canon.test.sh, os/tests/merge-gate-queue.test.sh, os/standard/merge-gate.md): the merge gate also refuses non-fixes-main-red PRs while an open ci-main-red issue exists (fail closed on a lookup error, refusal prints the ci.yml dispatch that closes it); on a merge-queue repo it enqueues with the full sha and no --delete-branch and confirms isInMergeQueue
+- SURFACE-CSS-1 (packages/foundation/src/tokens.ts): `surfaceCss(fontBaseUrl)` is the ONE CSS string for code-built pages (accounts, status): colour roles + font variable from the tokens, the self-hosted Plex @font-face block, and the Arabic letter-spacing reset (registers 687, 688)
+
+## v0.4.15
+- NOTICE-ONE-LOOK-1 (packages/foundation/src/tech.css, tech.ts, design/DESIGN.md): one notification look for every site, the light banner of a phone with the real app icon; `.ebda-notices` shows them one after the other.
+
 ## v0.4.14
 - FOUNDATION-ONE (.github/workflows/cf-brain-deploy.yml, ci.yml, ops/brain-drift.mjs, ops/bump-consumers.mjs, os/tests/repo-wide.sh, packages/foundation/src/design-guards.ts, components.css, create/, CLAUDE.md): a brain deploy that did not happen is red; the bump bot checks its commit before it pushes; repo-wide guards run on every PR; new guards for copied colours, unloaded tokens or fonts and blue info; the journey has no boxes (v2.2); a new product starts with the canon and its gates
 - OLD-PRS-1 (.github/workflows, package.json, os/tests/no-force-strings.test.sh, os/cloud/brain/src/prod-watch.ts, os/ops/lib/ebda-logs-core.mjs, create/new.mjs, test/no-personal-mailbox.test.ts): setup-node 7.2.0 and nine npm minor/patch updates (audit 0); the predecessor-string guard skips a lock file's integrity hash lines only; page-load and journey-monitor run hourly, the demo-shop probes hourly while healthy and every 10 min once one has failed (frugal monitoring); a prod-watch run that skipped a probe never resolves `probe:all` and never says "every host"; `ebda-foundation new` takes the first commit's author from --author-name/--author-email or git config instead of a fixed address; a test fails on an address at a listed free-mail provider in a tracked text file, except exact made-up fixtures
