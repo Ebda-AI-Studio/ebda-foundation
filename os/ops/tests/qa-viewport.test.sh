@@ -65,6 +65,10 @@ refused "--state that does not exist"    --url https://ebda.app/ --out "$T/out" 
 # --- the measuring function, on a fake DOM-free call: exported and a function
 node --input-type=module -e "import('$OPS/qa-viewport.mjs').then(m=>{if(typeof m.measurePage!=='function'||!m.hostAllowed('x.ebda.app')||m.hostAllowed('ebda.app.evil.com'))process.exit(1)})" && pass "module exports measurePage and hostAllowed" || fail "module exports"
 
+# --- the redirect rule (no browser) and, with QA_VIEWPORT_BROWSER=1, the overflow self-check on a fixture wider than 390
+o="$(node "$OPS/tests/qa-viewport.test.mjs" 2>&1)"; rc=$?
+[ "$rc" = 0 ] && pass "qa-viewport.test.mjs (redirect rule; overflow fixture when the browser is on)" || fail "qa-viewport.test.mjs (rc=$rc: $o)"
+
 # --- the real browser run (needs Chromium + network): skipped in CI
 if [ "${QA_VIEWPORT_BROWSER:-0}" = 1 ]; then
   o="$(bash "$Q" --url https://ebda.app/ --out "$T/out" --width 390 2>&1)"; rc=$?

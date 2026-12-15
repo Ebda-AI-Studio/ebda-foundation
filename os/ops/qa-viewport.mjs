@@ -107,9 +107,31 @@ export function parseArgs(argv, env = process.env) {
   return { url: url.href, host: url.hostname, width, lang, state: checkState(o.state, env), out: checkOut(o.out, env), checkOnly: Boolean(o['check-only']) };
 }
 
-/** Runs inside the page: measures overflow, small tap targets. No clicks, no input. */
-export function measurePage(minTap) {
-  const vw = window.innerWidth;
+/**
+ * Offending hosts among the URLs a navigation passed through (the redirect hops, the final page, every frame): a main-frame URL
+ * off the allow-list. Pure, so the redirect rule is testable without a browser. `about:blank` is not a host.
+ */
+export function offListHosts(urls) {
+  const bad = [];
+  for (const raw of urls) {
+    let u;
+    try {
+      u = new URL(String(raw));
+    } catch {
+      continue;
+    }
+    if (u.protocol === 'about:' || u.protocol === 'blob:' || u.protocol === 'data:') continue;
+    if (u.protocol !== 'https:' || !hostAllowed(u.hostname)) bad.push(u.host || u.protocol);
+  }
+  return [...new Set(bad)];
+}
+
+/**
+ * Runs inside the page: measures overflow, small tap targets. No clicks, no input. `width` is the layout viewport the run asked
+ * for (--width): overflow is `scrollWidth > width`, never judged against a zoomed-out `innerWidth`.
+ */
+export function measurePage({ minTap, width }) {
+  const vw = width || window.innerWidth;
   const doc = document.documentElement;
   const shown = el => {
     const cs = getComputedStyle(el);
@@ -153,7 +175,8 @@ export function measurePage(minTap) {
     }
   }
   return {
-    innerWidth: vw,
+    innerWidth: window.innerWidth,
+    layoutWidth: vw,
     scrollWidth: doc.scrollWidth,
     overflow: doc.scrollWidth > vw,
     offenders,
@@ -196,18 +219,42 @@ function chromiumPath(chromium, env = process.env) {
   return undefined;
 }
 
+/**
+ * Self-check for the overflow measurement: loads `html` (never a URL) at `width` in the same browser setup and measures it.
+ * A page wider than the width MUST report overflow; the tests use it with a fixture 600 px wide at 390.
+ */
+export async function measureFixture(html, width = 390) {
+  const { chromium } = loadPlaywright();
+  const executablePath = chromiumPath(chromium);
+  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
+  try {
+    const ctx = await browser.newContext(viewportOptions(width));
+    const page = await ctx.newPage();
+    await page.setContent(html);
+    return await page.evaluate(measurePage, { minTap: MIN_TAP, width });
+  } finally {
+    await browser.close();
+  }
+}
+
+/**
+ * A phone-width viewport WITHOUT mobile emulation's zoom-out: with `isMobile` a page wider than the device is scaled down to fit and
+ * `innerWidth` follows, so overflow would read as "no". Touch stays on.
+ */
+function viewportOptions(width) {
+  return { viewport: { width, height: 844 }, deviceScaleFactor: 2, isMobile: false, hasTouch: true };
+}
+
 async function run(plan) {
   const { chromium } = loadPlaywright();
   const executablePath = chromiumPath(chromium);
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
   const consoleErrors = [];
   const blocked = [];
+  const hops = [];
   try {
     const ctx = await browser.newContext({
-      viewport: { width: plan.width, height: 844 },
-      deviceScaleFactor: 2,
-      isMobile: true,
-      hasTouch: true,
+      ...viewportOptions(plan.width),
       locale: LANGS[plan.lang].locale,
       extraHTTPHeaders: { 'Accept-Language': LANGS[plan.lang].accept },
       acceptDownloads: false,
@@ -233,8 +280,41 @@ async function run(plan) {
     page.on('requestfailed', r => {
       if (!ours.test(r.failure()?.errorText || '')) consoleErrors.push({ type: 'requestfailed', text: `${r.method()} ${r.url().slice(0, 200)}` });
     });
-    const resp = await page.goto(plan.url, { waitUntil: 'networkidle', timeout: 45000 });
-    const m = await page.evaluate(measurePage, MIN_TAP);
+    // Playwright does not call route handlers for REDIRECTED requests, so a 3xx to another host is not stopped by the route above.
+    // Every main-frame request and response is recorded here; the run stops the moment one is off the allow-list, and the final
+    // page and every frame are checked again after the load.
+    const offList = new Set();
+    const note = url => {
+      hops.push(url);
+      for (const h of offListHosts([url])) offList.add(h);
+    };
+    page.on('request', r => {
+      if (r.isNavigationRequest() && r.frame() === page.mainFrame()) note(r.url());
+    });
+    page.on('response', r => {
+      if (r.request().frame() !== page.mainFrame() || !r.request().isNavigationRequest()) return;
+      const loc = r.status() >= 300 && r.status() < 400 ? r.headers()['location'] : null;
+      if (loc) {
+        try {
+          note(new URL(loc, r.url()).href);
+        } catch {
+          /* an unparsable Location is not followed */
+        }
+      }
+    });
+    page.on('framenavigated', f => note(f.url()));
+    let resp = null;
+    try {
+      resp = await page.goto(plan.url, { waitUntil: 'networkidle', timeout: 45000 });
+    } catch (e) {
+      if (offList.size === 0) throw e;
+    }
+    for (const f of page.frames()) note(f.url());
+    if (offList.size > 0) {
+      await page.close().catch(() => undefined);
+      throw new Error(`redirected off the allow-list: ${[...offList].join(', ')} (hops: ${hops.slice(0, 8).join(' -> ')}); nothing measured`);
+    }
+    const m = await page.evaluate(measurePage, { minTap: MIN_TAP, width: plan.width });
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const base = path.join(plan.out, `qa-viewport-${plan.host}-${plan.width}-${plan.lang}-${stamp}`);
     fs.mkdirSync(plan.out, { recursive: true });
@@ -264,7 +344,7 @@ async function main() {
   }
   try {
     const { report, json } = await run(plan);
-    console.log(`qa-viewport ${report.url} @${report.width} ${report.lang}: status ${report.status}; overflow ${report.overflow ? `YES (scrollWidth ${report.scrollWidth} > ${report.innerWidth}, ${report.offenders.length} element(s))` : 'no'}; tap targets under ${MIN_TAP}px ${report.tapTargets.underMin}/${report.tapTargets.checked}; console errors ${report.consoleErrors.length}`);
+    console.log(`qa-viewport ${report.url} @${report.width} ${report.lang}: status ${report.status}; overflow ${report.overflow ? `YES (scrollWidth ${report.scrollWidth} > ${report.layoutWidth}, ${report.offenders.length} element(s))` : 'no'}; tap targets under ${MIN_TAP}px ${report.tapTargets.underMin}/${report.tapTargets.checked}; console errors ${report.consoleErrors.length}`);
     console.log(`png:  ${report.png}`);
     console.log(`json: ${json}`);
   } catch (e) {
