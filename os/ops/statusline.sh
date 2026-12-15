@@ -73,9 +73,13 @@ fi
 author_section=""
 if [ -n "$proj" ] && [ -d "$proj/.git" ] && cd "$proj" 2>/dev/null; then
   email=$(git config user.email 2>/dev/null)
+  # the expected author is the owner's own global git email (or OS_AUTHOR_EMAIL); with neither set this part is left out
+  expected_email="${OS_AUTHOR_EMAIL:-$(git config --global user.email 2>/dev/null)}"
   if [ -z "$email" ]; then
     author_section="${RED}✗ no git email${R}"
-  elif [ "$email" = "ahmed0montaser@gmail.com" ]; then
+  elif [ -z "$expected_email" ]; then
+    author_section=""
+  elif [ "$email" = "$expected_email" ]; then
     author_section="${GREEN}✓ @ahmad${R}"
   else
     short=${email%%@*}

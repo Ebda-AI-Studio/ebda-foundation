@@ -8,7 +8,7 @@
 //   --consumer-dir     read the lock from / work in a local checkout instead of a remote clone (tests)
 // env: GH_TOKEN (fine-grained PAT EBDA_FOUNDATION_BUMP_TOKEN: contents:write + pull-requests:write on each consumer); EBDA_BUMP_GH = gh binary override (tests).
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -43,11 +43,16 @@ Automated re-vendor of \`@ebda/foundation\` in ${name}: ${from} -> ${to} (founda
 
 ## Verified
 - \`ebda-foundation sync\` ran against this repo's own lock (dir + parity path taken from it) at ${to}.
-- \`ebda-foundation check\` after the sync: ${problems.length ? `${problems.length} problem(s), listed below; PR opened as a draft` : 'in sync, 0 problems'}.${problems.length ? `\n${problems.map((p) => `  - ${p}`).join('\n')}` : ''}
+- \`ebda-foundation check\` on a clean checkout of this PR's commit (lock and files agree as committed): ${problems.length ? `${problems.length} problem(s), listed below; PR opened as a draft` : 'in sync, 0 problems'}.${problems.length ? `\n${problems.map((p) => `  - ${p}`).join('\n')}` : ''}
 
 ## Not verified
 - ${name}'s own typecheck, unit tests and the vendored-parity test: they run in this PR's CI, not in the bot. A red CI means the new foundation tag needs a consumer-side change; do not merge on the bot's word.
 - Nothing was deployed; behaviour changes in ${to} reach production only after this merges and ${name} deploys.
+
+## A human must look at
+- Tests that pin the foundation's output by hash or snapshot${name === 'ebda-store' ? ' (`tests/unit/studio-pages-foundation.test.ts`: the 404 and coming-soon pages)' : ''}. Red there = the page really changed: open the old and the new page side by side in Arabic and English, and only then take the new hash.
+- Copies of foundation CSS or colours in ${name}: the bump does not change them. Compare them with the new \`tokens.css\`, \`components.css\` and \`tech.css\`.
+- The foundation CHANGELOG from ${from} to ${to}: every line that names something ${name} uses.
 
 ## Cost-if-wrong
 A bad bump merges into ${name} and breaks its build or a shared behaviour; it is caught by this PR's CI and the merge gate before any deploy, and reverted by reverting the single commit (the lock pins the previous tag).
@@ -59,6 +64,17 @@ function gh(args, opts = {}) {
 }
 function git(cwd, ...args) {
   return execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+}
+
+/** `check` on a clean checkout of the COMMIT (BUMP-COMMIT-CHECK-1). The work tree can be right while the commit lacks a file (not staged, ignored, rewritten by a filter). */
+export function checkCommitted(target) {
+  const tmp = mkdtempSync(join(tmpdir(), 'bump-verify-'));
+  try {
+    git(tmp, 'clone', '-q', '--shared', resolve(target), 'c');
+    return check(join(tmp, 'c'));
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 }
 
 function parseList(s, what) {
@@ -116,11 +132,13 @@ export async function run(argv, log = console.log, { root = SRC_ROOT } = {}) {
       }
       git(target, 'checkout', '-q', '-b', branch);
       const fresh = sync({ target, dir: lock.dir, parity: lock.parity, root });
-      const problems = check(target);
       // the bump re-vendors the consumer's ops scripts too (lock.opsDir): stage them, or the lock names hashes for files the PR never adds and foundation-parity fails
       const opsDir = JSON.parse(readFileSync(join(target, 'foundation.lock.json'), 'utf8')).opsDir;
       git(target, 'add', 'foundation.lock.json', lock.dir, lock.parity, ...(opsDir ? [opsDir] : []));
       git(target, '-c', 'user.name=ebda-foundation-bot', '-c', 'user.email=ebda-foundation-bot@users.noreply.github.com', 'commit', '-qm', `chore(foundation): bump to ${tag}`);
+      const problems = checkCommitted(target);
+      const broken = problems.filter((p) => /^(missing|modified|extra file)/.test(p));
+      if (broken.length) throw new Error(`the bump commit does not match its own lock, nothing pushed: ${broken.slice(0, 3).join('; ')}`);
       git(target, 'push', '-q', '-u', 'origin', branch);
       try { gh(['label', 'create', LABEL, '-R', slug, '--color', 'B08D57', '--description', 'Automated ebda-foundation re-vendor']); } catch { /* exists */ }
       const body = prBody({ name, from: lock.tag, to: tag, problems, supersedes: d.supersedes, commit: fresh.commit });

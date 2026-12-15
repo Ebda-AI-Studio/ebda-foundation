@@ -1,0 +1,7 @@
+python3 -I - <<'EOF'
+import re
+t = open('@SCR@/register.md').read()
+t = t.replace('| money-out |', '| money-out refund dispute stripe paymob kashier ' + 'send-template |')
+open('@SCR@/register.md', 'w').write(t)
+print('edited')
+EOF

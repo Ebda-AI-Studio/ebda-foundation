@@ -1,0 +1,1 @@
+ruby -e 'IO.send(:read, "|stripe refunds create --charge ch_1")'

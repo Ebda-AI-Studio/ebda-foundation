@@ -1,0 +1,1 @@
+ruby -e 'IO.public_send(:read, %q(|stripe refunds create --charge ch_1))'

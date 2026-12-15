@@ -3,7 +3,7 @@
 import assert from 'node:assert';
 import {
   parseKeyWindow, keysInWindow, dayPrefixes, normalizePath, matches, aggregate, callers,
-  evaluateLogAlerts, evaluateProbeAlerts, fxStaleAlert, decide, KEY_REPEAT_MS, digestText, DEFAULT_RULES, LOG_ALERT_PREFIXES, brainListing, brainKind, messageScope,
+  evaluateLogAlerts, evaluateProbeAlerts, fxStaleAlert, decide, KEY_REPEAT_MS, digestText, DEFAULT_RULES, LOG_ALERT_PREFIXES, brainListing, brainKind, messageScope, judgeProbe,
 } from '../lib/ebda-logs-core.mjs';
 
 const T0 = Date.UTC(2026, 10, 10, 12, 0, 0);
@@ -93,6 +93,20 @@ ps = evaluateProbeAlerts([{ ...up }, { ...up, name: 'web' }], { streaks: ps.stre
 assert.equal(ps.streaks.api, 0, 'a success resets the streak');
 const allDown = evaluateProbeAlerts([down('a'), down('b'), down('c')], { streaks: { a: 1, b: 1, c: 1 } });
 assert.deepEqual(allDown.alerts.map((x) => x.key), ['probe:all'], 'every host down = ONE probe:all alert');
+// a run that skipped a probe (hourly cadence on the brain) knows nothing about it: no "every host", and probe:all is not resolved
+{
+  const part = evaluateProbeAlerts([down('a'), down('b')], { streaks: { a: 1, b: 1, shop: 0 } }, 2, 0, ['shop']);
+  assert.deepEqual(part.alerts.map((x) => x.key), ['probe:a', 'probe:b'], 'not every host was looked at: name the failing ones');
+  const sent = { first: 0, last: 0, n: 1 };
+  const openAll = { open: ['probe:all', 'probe:shop'], sent: { 'probe:all': sent, 'probe:shop': sent } };
+  const partOk = evaluateProbeAlerts([{ ...up, name: 'a' }, { ...up, name: 'b' }], {}, 2, 0, ['shop']);
+  const kept = decide(partOk.alerts, openAll, 1, { unknownKeys: partOk.unknownKeys });
+  assert.deepEqual([kept.messages, kept.state.open], [[], ['probe:all', 'probe:shop']], 'a skipped probe keeps probe:all and its own key open');
+  const fullOk = evaluateProbeAlerts([{ ...up, name: 'a' }, { ...up, name: 'b' }, { ...up, name: 'shop' }], {}, 2, 0);
+  assert.deepEqual(decide(fullOk.alerts, openAll, 1, { unknownKeys: fullOk.unknownKeys }).state.open, [], 'a full healthy run resolves both');
+  const folded = decide(allDown.alerts, { open: ['probe:a'], sent: { 'probe:a': sent } }, 1, { unknownKeys: allDown.unknownKeys });
+  assert.ok(!folded.messages.some((m) => m.startsWith('resolved')), 'a single alert that folds into probe:all is still failing: not resolved');
+}
 
 // --- FX staleness watchdog (wa /health fxAgeHours): > 48 h alerts, null is "no data yet" until 2026-11-14T00:00Z, then alerts too
 const FX_CUT = Date.UTC(2026, 10, 14, 0, 0, 0);
@@ -197,5 +211,26 @@ assert.deepEqual(sc.unknownPrefixes, ['probe:']);
 sc = messageScope(both, { brainUp: false, logsRead: false });
 assert.deepEqual(sc.alerts.map((a) => a.key), ['probe:api', 'storefront-5xx'], 'brain down: this run messages the probes (must fire)');
 assert.deepEqual(sc.unknownPrefixes, LOG_ALERT_PREFIXES);
+
+// --- judgeProbe: the old-address forward (expect [301,302] + location) and the plain 200 + body check
+{
+  const old = { url: 'https://storedemo-souq.ebda.app/ar', expect: [301, 302], location: '^https://storedemo-souq\\.myebda\\.com/ar(\\?|#|$)' };
+  const good = 'https://storedemo-souq.myebda.com/ar';
+  assert.equal(judgeProbe(old, 302, '', good).ok, true, '302 to the same shop and path is healthy');
+  assert.equal(judgeProbe(old, 301, '', good).ok, true, 'the later permanent 301 must NOT alarm');
+  assert.equal(judgeProbe(old, 302, '', '/ar').ok, false, 'a relative Location resolves against the old host: wrong target');
+  assert.equal(judgeProbe(old, 302, '', 'https://storedemo-souq.myebda.com/en').ok, false, 'wrong path must fire');
+  assert.equal(judgeProbe(old, 302, '', 'https://other-shop.myebda.com/ar').ok, false, 'wrong shop must fire');
+  assert.equal(judgeProbe(old, 302, '', 'https://storedemo-souq.myebda.com.evil.test/ar').ok, false, 'lookalike host must fire');
+  assert.equal(judgeProbe(old, 302, '', null).ok, false, 'a redirect without Location must fire');
+  assert.equal(judgeProbe(old, 200, '<html>', null).ok, false, 'a 200 here means the forward is gone');
+  assert.equal(judgeProbe(old, 404, '', null).error, 'HTTP 404');
+  assert.equal(judgeProbe(old, 500, '', null).error, 'HTTP 500');
+  const shop = { url: 'https://storedemo-souq.myebda.com/ar', expect: 200, contains: 'data-zone=' };
+  assert.equal(judgeProbe(shop, 200, '<div data-zone=x>', null).ok, true);
+  assert.equal(judgeProbe(shop, 200, 'nope', null).error, 'body check failed');
+  assert.equal(judgeProbe(shop, 302, '', good).ok, false, 'the new shop address must answer 200, not forward');
+  assert.equal(judgeProbe({ url: 'u' }, 200, '', null).ok, true, 'expect defaults to 200');
+}
 
 console.log('ebda-logs: PASS');

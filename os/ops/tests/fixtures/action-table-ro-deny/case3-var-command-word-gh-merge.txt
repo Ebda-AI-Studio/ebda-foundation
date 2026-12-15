@@ -1,0 +1,1 @@
+X=gh; $X pr merge 1

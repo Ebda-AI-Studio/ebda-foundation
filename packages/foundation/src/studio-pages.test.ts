@@ -30,7 +30,8 @@ describe('studio pages (shared 404 shell)', () => {
       expect(html).toContain('action="https://help.ebda.test/' + (lang === 'ar' ? '' : 'en/') + 'search/"');
       expect(html).toContain('<script src="https://help.ebda.test/assets/typeahead.js" defer></script>');
       expect(html).toContain('mailto:support@ebda.test');
-      expect(html).toContain('https://wa.me/201514191411');
+      expect(html).toContain('https://wa.me/201514191411?text=');
+      expect(html).toContain('nav.map li a{display:inline-flex;align-items:center;min-block-size:44px}');
     }
     expect(studio.renderStudioPage({ lang: 'en', kind: 'not-found' })).toContain('The page you&#39;re looking for can&#39;t be found.');
   });
@@ -49,6 +50,16 @@ describe('studio pages (shared 404 shell)', () => {
       expect(crm).toContain(lang === 'ar' ? 'ابدأ CRM' : 'Ebda CRM');
       expect(crm).toContain('aria-current="page"');
       expect(crm).not.toContain('typeahead.js');
+    }
+  });
+  it('the "coming soon" group is on the 404 only while a product is coming', () => {
+    const none = createStudioPages({ ...BRAND, comingProducts: [] }, mark);
+    const groups = (html: string) => main(html).match(/<h2>/g)?.length;
+    for (const lang of LANGS) {
+      expect(groups(studio.renderStudioPage({ lang, kind: 'not-found' }))).toBe(3);
+      const html = none.renderStudioPage({ lang, kind: 'not-found' });
+      expect(groups(html)).toBe(2);
+      expect(html).not.toMatch(/<ul>\s*<\/ul>/);
     }
   });
   it('the reserved page names no product and keeps the search', () => {

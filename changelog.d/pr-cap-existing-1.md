@@ -1,0 +1,1 @@
+- PR-CAP-EXISTING-1 (os/ops/new-task-worktree.sh, os/tests/open-pr-cap.test.sh, os/config/os.env, rules.yaml): above OS_OPEN_PR_CAP a new branch is still refused (exit 4), but a branch that already has an open PR is allowed (prints the PR number) and a remote-only PR branch is checked out tracking origin/<branch>; a failed head lookup refuses as before; WT_FORCE unchanged

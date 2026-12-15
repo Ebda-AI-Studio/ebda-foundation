@@ -1,0 +1,1 @@
+node -e "const f = fetch; f('https://x.test/refund-all'); /* shell */"

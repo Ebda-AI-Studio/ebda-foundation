@@ -1,0 +1,1 @@
+ruby -e 'IO.write("|stripe refunds create --charge ch_1", "")'

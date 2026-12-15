@@ -1,0 +1,1 @@
+ruby -e 'x = "|stripe refunds create --charge ch_1"; IO.read(x)'
