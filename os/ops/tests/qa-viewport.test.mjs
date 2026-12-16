@@ -1,6 +1,6 @@
 // qa-viewport unit tests that need no browser (redirect rule), plus the overflow self-check that does (QA_VIEWPORT_BROWSER=1).
 import assert from 'node:assert';
-import { hostAllowed, offListHosts, frameVerdict, measureFixture, requestVerdict, checkCartProduct, cartHostAllowed, Refused, MAX_CART_WRITES } from '../qa-viewport.mjs';
+import { hostAllowed, offListHosts, frameVerdict, measureFixture, requestVerdict, ADD_BUTTON_NAME, isCartAddRequest, cartAddVerdict, checkCartProduct, cartHostAllowed, Refused, MAX_CART_WRITES } from '../qa-viewport.mjs';
 
 // --- the allow rules of the cart run (requestVerdict): read-only everywhere, one cart write during the add click on the QA store
 const add = { cart: true, phase: 'add', writesLeft: MAX_CART_WRITES };
@@ -31,6 +31,26 @@ assert.throws(() => checkCartProduct('/products/x', 'shop.myebda.com'), Refused)
 for (const bad of ['products/x', '//evil.example/x', '/../x', '/products/x?add=1', 'https://ameliaaurum.com/x', '/a b'])
   assert.throws(() => checkCartProduct(bad, 'ameliaaurum.com'), Refused, `refused: ${bad}`);
 console.log('PASS: cart allow rules (requestVerdict, checkCartProduct)');
+
+// --- the add button: the real storefront labels (ebda-store apps/web), whole-name match
+for (const ok of ['Add to cart', 'Add to bag', 'Add to Cart', 'add to cart', 'إضافة للسلة', 'أضف إلى السلة'])
+  assert.ok(ADD_BUTTON_NAME.test(ok), `the add button "${ok}" is found`);
+for (const no of ['Add to wishlist', 'Add to compare', 'إضافة للمفضلة', 'إضافة إلى المقارنة', 'أضف الكل إلى السلة', 'Added to cart', 'اتضاف للسلة', 'Pre-order', 'Buy now', 'Checkout', 'ضيف قسم'])
+  assert.ok(!ADD_BUTTON_NAME.test(no), `"${no}" is not the add button`);
+// --- the add's outcome comes from the RESPONSE, not from the request being let through
+assert.equal(isCartAddRequest('POST', `${A}/api/v1/stores/s1/cart/items`), true);
+assert.equal(isCartAddRequest('GET', `${A}/api/v1/stores/s1/cart/items`), false);
+assert.equal(isCartAddRequest('POST', `${A}/api/v1/stores/s1/cart/sync`), false, 'the sync is not the add');
+for (const s of [200, 201, 204]) assert.deepEqual([cartAddVerdict(s).added, cartAddVerdict(s).error], [true, null], `${s} is added`);
+for (const s of [400, 409, 429, 422, 500, 302]) {
+  const v = cartAddVerdict(s);
+  assert.equal(v.added, false, `${s} is not added`);
+  assert.equal(v.status, s);
+  assert.match(v.error, new RegExp(String(s)));
+}
+assert.equal(cartAddVerdict(null).added, false, 'no response is not added');
+assert.equal(cartAddVerdict(undefined).status, null);
+console.log('PASS: add button labels and add outcome (cartAddVerdict)');
 
 // --- the redirect rule: every URL a navigation passes through is checked, not only the one that was typed
 assert.deepEqual(offListHosts(['https://ebda.app/']), [], 'a plain allowed page is fine');

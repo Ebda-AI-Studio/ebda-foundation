@@ -46,6 +46,30 @@ export function cartHostAllowed(host) {
   return CART_HOSTS.includes(String(host || '').toLowerCase());
 }
 
+/**
+ * The add-to-cart button's accessible name, as the storefront labels it (ebda-store apps/web ProductDetailClient and the commerce
+ * components: t('Add to cart', 'إضافة للسلة'), t('Add to bag', 'إضافة للسلة'), t('Add to Cart', 'أضف إلى السلة')). The whole name must match, so
+ * "Add to wishlist", "Add to compare" and "أضف الكل إلى السلة" (add all) are not it. There is no stable data-testid on that button.
+ */
+export const ADD_BUTTON_NAME = /^\s*(add to (cart|bag)|إضافة للسلة|اضافة للسلة|أضف إلى السلة|اضف الى السلة)\s*$/i;
+
+/** The request whose response says whether the add worked: POST/PUT/PATCH to .../cart/items. */
+export function isCartAddRequest(method, rawUrl) {
+  if (!CART_WRITE_METHODS.has(String(method).toUpperCase())) return false;
+  try {
+    return /(^|\/)cart\/items\/?$/i.test(new URL(String(rawUrl)).pathname);
+  } catch {
+    return false;
+  }
+}
+
+/** What the add's response means: 2xx = added; any other status, or no response (null), = not added, with why. Pure. */
+export function cartAddVerdict(status) {
+  if (typeof status !== 'number') return { added: false, status: null, error: 'no response from the cart request (timed out or failed); the add button may need an option first' };
+  if (status >= 200 && status < 300) return { added: true, status, error: null };
+  return { added: false, status, error: `the cart request answered ${status}${[400, 409, 429].includes(status) ? ' (refused: invalid, conflict or rate-limited)' : ''}` };
+}
+
 /** A product path on the store: starts with one slash, plain path characters, no query, no `..`, no scheme or `//`. */
 export function checkCartProduct(raw, host) {
   if (!cartHostAllowed(host)) throw new Refused(`--cart-product is only allowed on the QA store (${CART_HOSTS.join(', ')}), not ${host}`);
@@ -467,21 +491,30 @@ async function run(plan) {
       report.cart = cart;
       try {
         await page.goto(origin + plan.cartProduct, { waitUntil: 'networkidle', timeout: 45000 });
-        const btn = page.getByRole('button', { name: /add to (cart|bag|basket)|أضف|اضف|ضيف/i }).first();
+        const btn = page.getByRole('button', { name: ADD_BUTTON_NAME }).first();
         gate.phase = 'add';
         try {
+          // The response is awaited explicitly (the page was already idle, so a network-idle wait would return at once).
+          const answered = page.waitForResponse(r => isCartAddRequest(r.request().method(), r.url()), { timeout: 10000 });
+          answered.catch(() => undefined); // a timeout is read below; never an unhandled rejection
           await btn.click({ timeout: 8000 });
           cart.clicked = true;
-          await page.waitForLoadState('networkidle', { timeout: 6000 }).catch(() => undefined);
+          const res = await answered.catch(() => null);
+          Object.assign(cart, cartAddVerdict(res ? res.status() : null));
         } finally {
           gate.phase = 'idle';
         }
-        cart.added = cartWrites.length > 0;
-        if (!cart.added) cart.error = 'the add button was clicked but no cart request went out (an option may be required)';
       } catch (e) {
+        cart.added = false;
         cart.error = `add to cart failed: ${String(e.message).split('\n')[0]}`;
       }
-      for (const name of ['cart', 'checkout']) {
+      if (!cart.added) {
+        // Never measure an empty cart as if it were full: the run says it failed and /cart and /checkout are not opened.
+        cart.failed = true;
+        report.cartRunFailed = true;
+        for (const name of ['cart', 'checkout']) cart.pages.push({ name, error: 'skipped: the cart add did not succeed, so the page would be an empty cart' });
+      }
+      for (const name of cart.failed ? [] : ['cart', 'checkout']) {
         try {
           const before = offList.size;
           await page.goto(`${origin}/${name}`, { waitUntil: 'networkidle', timeout: 45000 }).catch(e => {
@@ -523,7 +556,7 @@ async function main() {
     const { report, json } = await run(plan);
     console.log(`qa-viewport ${report.url} @${report.width} ${report.lang}: status ${report.status}; overflow ${report.overflow ? `YES (scrollWidth ${report.scrollWidth} > ${report.layoutWidth}, ${report.offenders.length} element(s))` : 'no'}; tap targets under ${MIN_TAP}px ${report.tapTargets.underMin}/${report.tapTargets.checked} effective (${report.tapTargets.underMinRaw} raw, ${report.tapTargets.ignoredSrOnly} sr-only ignored); console errors ${report.consoleErrors.length}`);
     if (report.cart) {
-      console.log(`cart: ${report.cart.product} clicked ${report.cart.clicked} added ${report.cart.added}${report.cart.error ? ` (${report.cart.error})` : ''}`);
+      console.log(`cart: ${report.cart.failed ? 'RUN FAILED - ' : ''}${report.cart.product} clicked ${report.cart.clicked} added ${report.cart.added}${report.cart.status ? ` (status ${report.cart.status})` : ''}${report.cart.error ? ` (${report.cart.error})` : ''}`);
       for (const p of report.cart.pages) console.log(p.error ? `  ${p.name}: ${p.error}` : `  ${p.name}: overflow ${p.overflow ? 'YES' : 'no'}; tap targets under ${MIN_TAP}px ${p.tapTargets.underMin}/${p.tapTargets.checked} effective (${p.tapTargets.underMinRaw} raw)`);
     }
     console.log(`png:  ${report.png}`);
