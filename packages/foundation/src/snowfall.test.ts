@@ -77,6 +77,18 @@ describe("snowGate: when the snow may render", () => {
       "/en/checkout",
       "/shop/cart",
       "/ar/account",
+      // the guest order-status page: status, total, InstaPay transfer instructions (review of #355)
+      "/o/x",
+      "/ar/o/x",
+      "/en/o/x",
+      "/my-shop/o/abc123",
+      "/review/o1/p1",
+      "/returns",
+      "/en/returns",
+      "/pay/1",
+      "/invoice/1",
+      "/track/1",
+      "/affiliate",
     ])
       expect(snowGate({ ...ok, pathname: p }), p).toBe(false);
     for (const p of [

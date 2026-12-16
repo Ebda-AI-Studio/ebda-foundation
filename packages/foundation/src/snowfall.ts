@@ -29,6 +29,19 @@ export const SNOW_EXCLUDED_SEGMENTS: ReadonlySet<string> = new Set([
   "register",
   "orders",
   "order",
+  // the guest order-status page (/o/<token>): order status, the total and the InstaPay transfer instructions
+  "o",
+  // order-linked and money screens: review of a bought product, guest returns, payment / invoice / tracking pages, affiliate earnings
+  "review",
+  "returns",
+  "return",
+  "pay",
+  "payment",
+  "payments",
+  "invoice",
+  "invoices",
+  "track",
+  "affiliate",
 ]);
 
 /** A six-arm flake, 24 x 24 viewBox, stroke only (one path, so every flake reuses the same `<symbol>`). */
