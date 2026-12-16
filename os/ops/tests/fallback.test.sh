@@ -404,7 +404,7 @@ cat > "$T/psshim/ps" <<EOF
 out="\$("$REAL_PS" "\$@")"; rc=\$?
 case " \$* " in *" -o command= -p "*)
   if [ -f "$T/ps.glitch" ]; then
-    if [ ! -f "$T/ps.seen" ]; then printf '%s' "\$out" | grep -q 'drain.sh' && : > "$T/ps.seen"
+    if [ ! -f "$T/ps.seen" ]; then case "\$out" in *drain.sh*) : > "$T/ps.seen" ;; esac
     elif [ ! -f "$T/ps.glitched" ]; then : > "$T/ps.glitched"; exit 0; fi
   fi ;;
 esac
