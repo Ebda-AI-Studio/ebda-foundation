@@ -224,3 +224,7 @@ Problem measured 2026-12-01: storefront content stops at a 1280 px cap and type 
 baseline that may only shrink; an empty baseline is the exit gate. Reference implementation: ebda-store `tests/unit/admin-design-tokens.test.ts`.
 
 `src/glossary.ts` exports G8 (`glossaryIssues`): the banned-variant list of `design/copy-glossary.md` (Arabic auth and onboarding vocabulary) checked over each product's `messages/*.json` inside `GLOSSARY_SCOPES`; the product test lists any hit, no baseline (the namespaces start clean after the B1/B2 copy changes, or carry a shrink-only baseline until then).
+
+## Snowfall (SNOW-EFFECT-1216)
+
+A merchant may switch a seasonal falling-snow layer on for their storefront (default OFF). The component is `@ebda/foundation/snowfall` (pure: flake count, sizes and positions are deterministic, plus the `snowGate` decision) and `@ebda/foundation/snow.css` (CSS transforms only, a fixed layer). Rules: never on checkout, cart, account, auth or order pages; nothing when `prefers-reduced-motion: reduce`; paused while the tab is hidden; 18 flakes (low) or 32 (medium), never more than 40; flakes 14-25 px; the layer is `aria-hidden`, `pointer-events: none`, above the page (z 40) and below dialogs; the start edge is logical (`inset-inline-start`) and the drift symmetric, so RTL and LTR match; the host loads it after idle and not at all when the switch is off (zero bytes). Colour is a pale ice blue with a hairline dark edge so it reads on a white page too; it is not an accent and never orange.

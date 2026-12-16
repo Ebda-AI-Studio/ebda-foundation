@@ -41,6 +41,8 @@
     "./slugs": "./src/slugs.ts",
     "./smart-layer": "./src/smart-layer/index.ts",
     "./smart-layer-bypass": "./src/smart-layer-bypass.ts",
+    "./snow.css": "./src/snow.css",
+    "./snowfall": "./src/snowfall.ts",
     "./social-icons": "./src/social-icons.ts",
     "./studio-pages": "./src/studio-pages.ts",
     "./tech": "./src/tech.ts",
