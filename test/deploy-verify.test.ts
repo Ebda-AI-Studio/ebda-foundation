@@ -19,7 +19,7 @@ const green = {
   '/actions/runs': { workflow_runs: [run({})] },
   '/health': { ok: true, commit: SHA.slice(0, 9) },
   '/schedules': { success: true, result: { schedules: [{ cron: '17 1 * * *' }] } },
-  '/graphql': { data: { viewer: { accounts: [{ workersInvocationsScheduled: [{ sum: { requests: 2 }, dimensions: { status: 'success', cron: '17 1 * * *' } }] }] } } },
+  '/graphql': { data: { viewer: { accounts: [{ workersInvocationsScheduled: [{ count: 2, dimensions: { status: 'success', cron: '17 1 * * *' } }] }] } } },
 };
 const byName = (r: { name: string; ok: boolean | null; detail: string }[], n: string) => r.find((x) => x.name === n)!;
 
@@ -72,7 +72,7 @@ describe('deploy-verify', () => {
   it('no scheduled invocation in the window fails check 4; only failed invocations fail it too', async () => {
     const none = await runChecks({ ...base, fetchImpl: fakeFetch({ ...green, '/graphql': { data: { viewer: { accounts: [{ workersInvocationsScheduled: [] }] } } } }) });
     expect(byName(none, 'one tick seen').ok).toBe(false);
-    const failedOnly = await runChecks({ ...base, fetchImpl: fakeFetch({ ...green, '/graphql': { data: { viewer: { accounts: [{ workersInvocationsScheduled: [{ sum: { requests: 1 }, dimensions: { status: 'exception' } }] }] } } } }) });
+    const failedOnly = await runChecks({ ...base, fetchImpl: fakeFetch({ ...green, '/graphql': { data: { viewer: { accounts: [{ workersInvocationsScheduled: [{ count: 1, dimensions: { status: 'exception' } }] }] } } } }) });
     expect(byName(failedOnly, 'one tick seen').ok).toBe(false);
   });
   it('a 200 with GraphQL errors fails check 4 and names the first error, never the token', async () => {
@@ -84,6 +84,34 @@ describe('deploy-verify', () => {
     expect(t.detail).not.toContain('second');
     const empty = byName(await runChecks({ ...base, fetchImpl: fakeFetch({ ...green, '/graphql': { data: { viewer: { accounts: [{}] } } } }) }), 'one tick seen');
     expect(empty.detail).toContain('no workersInvocationsScheduled rows');
+  });
+  it('the query asks the dataset for `count`, never `sum` (store run 49783125357: unknown field "sum")', async () => {
+    let sent = '';
+    const f = fakeFetch({ ...green, '/graphql': (init?: RequestInit) => { sent = String(init?.body); return green['/graphql']; } });
+    await runChecks({ ...base, fetchImpl: f });
+    const q = JSON.parse(sent).query as string;
+    expect(q).toContain('workersInvocationsScheduled(');
+    expect(q).toMatch(/\{count dimensions\{status cron\}\}/);
+    expect(q).not.toMatch(/\bsum\b/);
+  });
+  it('the real failure shape (unknown field "sum") is shown to the person reading the run', async () => {
+    const real = { data: null, errors: [{ message: 'unknown field "sum"', path: null, extensions: { code: 'bad_request' } }] };
+    const t = byName(await runChecks({ ...base, fetchImpl: fakeFetch({ ...green, '/graphql': real }) }), 'one tick seen');
+    expect(t.detail).toBe('could not read the invocation analytics (status 200): unknown field "sum"');
+  });
+  it('counts invocations per group from `count`, and a group of failures does not make a tick', async () => {
+    const two = { data: { viewer: { accounts: [{ workersInvocationsScheduled: [{ count: 3, dimensions: { status: 'success', cron: 'a' } }, { count: 1, dimensions: { status: 'exception', cron: 'a' } }] }] } } };
+    expect(byName(await runChecks({ ...base, fetchImpl: fakeFetch({ ...green, '/graphql': two }) }), 'one tick seen')).toMatchObject({ ok: true, detail: expect.stringContaining('4 scheduled invocation(s)') });
+  });
+  it('the error text never carries the account id, is one line, and a non-JSON answer says so (reviewer notes of #348)', async () => {
+    const acc = 'acc-1234567890abcdef';
+    const errs = { data: null, errors: [{ message: `no access to account ${acc}\nin\n  the path` }] };
+    const t = byName(await runChecks({ ...base, cfAccount: acc, fetchImpl: fakeFetch({ ...green, '/graphql': errs }) }), 'one tick seen');
+    expect(t.detail).toContain('no access to account [account] in the path');
+    expect(t.detail).not.toContain(acc);
+    expect(t.detail).not.toMatch(/\n/);
+    const html = (async (url: string) => (String(url).includes('/graphql') ? new Response('<html>502</html>', { status: 502 }) : (fakeFetch(green) as any)(url))) as unknown as typeof fetch;
+    expect(byName(await runChecks({ ...base, fetchImpl: html }), 'one tick seen').detail).toContain('the answer was not JSON');
   });
   it('a check it cannot run is SKIP with the reason, never PASS; strict turns skips into failures', async () => {
     const r = await runChecks({ ...base, ghToken: undefined, cfToken: undefined, fetchImpl: fakeFetch(green) });
