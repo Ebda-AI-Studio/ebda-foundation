@@ -61,6 +61,9 @@ export const FACTS = {
     /** The name where a legal identity is stated (terms, notices, invoices, structured data): name + form. Brand copy keeps the short names below. */
     legalFullNameAr: 'ابدأ ستوديو لتكنولوجيا المعلومات شركة شخص واحد محدودة المسئولية',
     legalFullNameEn: 'Ebda Studio, One-Person Limited Liability Company',
+    /** The seat (COMPANY-LEGAL-1215). The commercial register and the tax card are NOT issued yet: no registration number is stated anywhere. */
+    seatCityAr: 'القاهرة',
+    seatCityEn: 'Cairo',
     shortNameAr: 'ابدأ ستوديو للذكاء الاصطناعي',
     shortNameEn: 'Ebda AI Studio',
     /** Legal founding: the date of the founding contract (2026-12-01). Not the start of the product (LEGAL-MATCH-CONTRACT-1). */

@@ -10,7 +10,7 @@ Arabic version prevails.
 
 # Ebda Chat Terms of Service
 
-These terms are between you (the "Merchant") and Ebda Studio, One-Person Limited Liability Company, known as Ebda AI Studio ("we", "us"). They govern your use of Ebda Chat, a service for managing WhatsApp Business conversations, sending campaigns and running an optional AI agent (the "Service"). By creating an account, connecting a number or using the Service you accept these terms. If you accept them for a company, you confirm you may bind it.
+These terms are between you (the "Merchant") and Ebda Studio, One-Person Limited Liability Company, known as Ebda AI Studio, based in Cairo, Egypt ("we", "us"). They govern your use of Ebda Chat, a service for managing WhatsApp Business conversations, sending campaigns and running an optional AI agent (the "Service"). By creating an account, connecting a number or using the Service you accept these terms. If you accept them for a company, you confirm you may bind it.
 
 ## 1. What the Service is
 

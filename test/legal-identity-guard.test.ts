@@ -32,6 +32,11 @@ describe('legal identity (EBDA and FACTS carry the contract wording)', () => {
     it(`${label}: the legal founding is the contract date, not the product start`, () => {
       expect(c.foundedOn).toBe('2026-12-01');
     });
+    it(`${label}: the seat is Cairo and NO registration number is stated (the commercial register and the tax card are not issued yet, COMPANY-LEGAL-1215)`, () => {
+      expect(c.seatCityEn).toBe('Cairo');
+      expect(c.seatCityAr).toBe('القاهرة');
+      expect(Object.keys(c).filter((k) => /regist|tax|vat|cr[A-Z_]|commercial|licen[cs]e/i.test(k))).toEqual([]);
+    });
     it(`${label}: the brand stays the brand (no legal form on it, no registered-mark sign)`, () => {
       expect(c.shortNameEn).toBe('Ebda AI Studio');
       expect(c.shortNameAr).toBe('ابدأ ستوديو للذكاء الاصطناعي');
@@ -60,6 +65,18 @@ describe('no retired legal name or spelling ships anywhere in the foundation sou
     });
 });
 
+describe('no commercial register or tax number is printed in the shipped legal text', () => {
+  // the papers are NOT issued yet (COMPANY-LEGAL-1215): a register or tax number in a legal text would be an invented one
+  const NUMBERED = /(?:commercial (?:register|registration)|tax (?:card|id|number|registration)|السجل التجاري|البطاقة الضريبية|رقم ضريبي|الرقم الضريبي)[^\n]{0,60}\d{4,}/i;
+  const files = [...walk(join(ROOT, 'legal')), ...walk(join(ROOT, 'packages/foundation/src'))].filter(
+    (f) => /\.(ts|md)$/.test(f) && !f.endsWith('legal-identity-guard.test.ts')
+  );
+  it('has none', () => {
+    const hits = files.filter((f) => NUMBERED.test(readFileSync(f, 'utf8'))).map((f) => f.slice(ROOT.length + 1));
+    expect(hits).toEqual([]);
+  });
+});
+
 describe('the Chat legal documents name the legal entity as the contracting party', () => {
   const docs = ['terms', 'privacy', 'dpa'].flatMap((d) => [`ar/whatsapp-${d}.md`, `en/whatsapp-${d}.md`]);
   for (const f of docs)
@@ -67,5 +84,6 @@ describe('the Chat legal documents name the legal entity as the contracting part
       const text = readFileSync(join(ROOT, 'legal/whatsapp', f), 'utf8');
       const ar = f.startsWith('ar/');
       expect(text).toContain(ar ? `${EBDA.company.legalFullNameAr}، المعروفة باسم ${EBDA.nameAr}` : `${EBDA.company.legalFullNameEn}, known as ${EBDA.name}`);
+      expect(text).toContain(ar ? `ومقرها ${EBDA.company.seatCityAr}، مصر` : `based in ${EBDA.company.seatCityEn}, Egypt`);
     });
 });

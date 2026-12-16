@@ -10,7 +10,7 @@ Arabic version prevails.
 
 # Ebda Chat Privacy Policy
 
-This policy explains how Ebda Studio, One-Person Limited Liability Company, known as Ebda AI Studio ("we", "us"), handles personal data in Ebda Chat (the "Service"). It applies to merchants who use the Service and, through them, to the merchants' customers who message them on WhatsApp.
+This policy explains how Ebda Studio, One-Person Limited Liability Company, known as Ebda AI Studio, based in Cairo, Egypt ("we", "us"), handles personal data in Ebda Chat (the "Service"). It applies to merchants who use the Service and, through them, to the merchants' customers who message them on WhatsApp.
 
 ## 1. Who is responsible for what
 
