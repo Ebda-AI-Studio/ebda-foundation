@@ -4,7 +4,10 @@
 #
 #   qa-viewport.sh --url https://<store>.myebda.com/ --out <scratchpad dir> [--width 390] [--lang ar|en] [--state ~/.claude/qa-state/x.json]
 #
-# Read-only: it navigates and measures, never clicks or submits. See qa-viewport.mjs for the full contract and exit codes.
+#   optional: --cart-product /products/<slug>   (QA store only: one add-to-cart click, then /cart and /checkout are measured)
+#
+# Read-only: it navigates and measures, never submits and never places an order; the one click is the QA-store add-to-cart.
+# See qa-viewport.mjs for the full contract and exit codes.
 set -euo pipefail
 SRC="${BASH_SOURCE[0]}"
 while [ -L "$SRC" ]; do
