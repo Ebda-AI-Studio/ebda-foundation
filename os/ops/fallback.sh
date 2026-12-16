@@ -71,6 +71,17 @@ pid_is_drain() { # <pid> <name> : the literal pid is alive and its command line 
   case "$cmd" in *drain.sh*"--name $name "*) return 0 ;; esac
   return 1
 }
+# <pid> <name> <tenths> : the drain shows up in ANY sample of the next <tenths>/10 s (a single `ps` can catch the child between fork and exec, or inside the exec
+# itself, with an empty command line); a pid that no longer exists can never come back, so that ends the wait at once as "no".
+pid_alive_as_drain() {
+  local pid="$1" name="$2" n="${3:-20}" i=0
+  while :; do
+    pid_is_drain "$pid" "$name" && return 0
+    kill -0 "$pid" 2>/dev/null || return 1
+    [ "$i" -ge "$n" ] && return 1
+    sleep 0.1; i=$((i+1))
+  done
+}
 our_pid() { head -1 "$FB/$1.pid" 2>/dev/null; }
 lock_pid() { head -1 "$LOCKS/drain-$1/pid" 2>/dev/null; }
 
@@ -280,7 +291,11 @@ start_loop() {
     # gets up to 5 s (a loaded CI VM took longer than 1 s: main run 49228768179 lost the first loop) to show up as the drain before it counts as gone
     local tries=0; until pid_is_drain "$npid" "$name" || [ "$tries" -ge 50 ]; do sleep 0.1; tries=$((tries+1)); done
     [ "$aw" -gt 0 ] 2>/dev/null && sleep "$aw"
-    if ! pid_is_drain "$npid" "$name"; then
+    # The second look is NOT one `ps` sample (main run 49680055971): the child is `perl ... exec bash drain.sh`, and while perl execs, /proc/<pid>/cmdline is
+    # briefly empty, so a sample taken in that instant reads "not the drain" about a loop that is alive and was seen as the drain a moment before (the diag `ps`
+    # showed it running, ELAPSED 1 s, after `on` had said NOT RUNNING and removed its state). The loop counts as gone only when its pid is dead, or when it
+    # does not show up as the drain in any sample of the next 2 s.
+    if ! pid_alive_as_drain "$npid" "$name" 20; then
       rm -f "$FB/$name.pid"
       # A failed FIRST start leaves nothing behind (no marker, no switch): a later normal drain must not hold PRs. A failed RESTART keeps BOTH the switch (the
       # next poll may try again, 5 an hour) and the reviewed-only marker: mode stays on, so a drain launched by launchd meanwhile must still obey FALLBACK-REVIEWED-1.

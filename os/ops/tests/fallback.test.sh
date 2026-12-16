@@ -396,6 +396,27 @@ got=json.loads(plist["EnvironmentVariables"]["DRAIN_REQUIRED_JSON"])
 want=[r for r in json.load(open(ops+"/../config/fallback.repos.json"))["repos"] if r["name"]=="ebda-foundation"][0]["requiredJson"]
 sys.exit(0 if got==want else 1)' "$OPS" && pass "the foundation drain plist's required checks equal fallback.repos.json (PR sanity included)" || fail "plist required checks differ from fallback.repos.json"
 
+# the exec race behind main red run 49680055971: right after the loop was seen as the drain, one `ps` answers with an EMPTY command line (the child is inside perl's
+# exec). `on` must not call a live loop "gone" and delete its state on one sample; it counts a loop as gone only when its pid is dead or it never shows as the drain.
+mkdir -p "$T/psshim"; REAL_PS="$(command -v ps)"
+cat > "$T/psshim/ps" <<EOF
+#!/bin/bash
+out="\$("$REAL_PS" "\$@")"; rc=\$?
+case " \$* " in *" -o command= -p "*)
+  if [ -f "$T/ps.glitch" ]; then
+    if [ ! -f "$T/ps.seen" ]; then case "\$out" in *drain.sh*) : > "$T/ps.seen" ;; esac
+    elif [ ! -f "$T/ps.glitched" ]; then : > "$T/ps.glitched"; exit 0; fi
+  fi ;;
+esac
+printf '%s\n' "\$out"; exit \$rc
+EOF
+chmod +x "$T/psshim/ps"
+rm -f "$T/ps.seen" "$T/ps.glitched" "$T/state/drain/"*.stop; : > "$T/ps.glitch"; : > "$T/drain.args"
+FB env PATH="$T/psshim:$T/bin:$PATH" bash "$OPS/fallback.sh" on > "$T/glitch.out" 2>&1
+rm -f "$T/ps.glitch"
+{ [ -f "$T/ps.glitched" ] && grep -q 't-store: drain started' "$T/glitch.out" && [ -f "$T/state/drain/t-store.enabled" ] && [ -s "$T/state/fallback/t-store.pid" ]; } && pass "one empty ps answer right after the loop was seen does not make 'on' call a live loop gone" || { fail "exec-race sample"; cat "$T/glitch.out"; ls "$T/state/drain" "$T/state/fallback"; }
+FB bash "$OPS/fallback.sh" off >/dev/null 2>&1
+
 # --- 9. iPhone Smart Punctuation: an em dash, an en dash or a minus sign where "--" was typed must still parse (2026-12-01: "/fallback on —hands —force" was rejected)
 python3 -I -c '
 import json,sys
