@@ -25,7 +25,7 @@ export function bareHits(files: Record<string, string>): string[] {
   return Object.entries(files).flatMap(([f, text]) => {
     const parts = f.endsWith('.ts') ? stringLiterals(text) : text.split('\n');
     // the registered legal entity name (LEGAL-NAME-2) is the one literal allowed to be "Ebda Studio"; the Store's guard exempts it the same way
-    return parts.filter((s) => (BARE_EN.test(s) || BARE_AR.test(s)) && !(/foundation\/src\/(brand|facts)\.ts$/.test(f) && s === 'Ebda Studio')).map((s) => `${f}: ${s.trim().slice(0, 100)}`);
+    return parts.filter((s) => (BARE_EN.test(s) || BARE_AR.test(s)) && !(/foundation\/src\/(brand|facts)\.ts$/.test(f) && /^Ebda Studio(, One-Person Limited Liability Company)?$/.test(s))).map((s) => `${f}: ${s.trim().slice(0, 100)}`);
   });
 }
 
