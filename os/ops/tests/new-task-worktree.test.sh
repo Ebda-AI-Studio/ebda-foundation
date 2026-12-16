@@ -35,4 +35,16 @@ ok "the refusal says how to get the breakdown" "$(grep -c 'WT_REPORT=1' "$TMP/ou
 ok "no worktree was created by the refused call" "$([ -d "$PROJECTS_ROOT/_worktrees/demo__feat-refused" ] && echo yes || echo no)" "no"
 PATH="$TMP/bin:$PATH" WT_REPORT=1 WT_MIN_FREE_GB=999999 WT_SKIP_DEPS=1 bash "$OPS/new-task-worktree.sh" demo feat/refused >"$TMP/out4" 2>&1
 ok "WT_REPORT=1 still gives the du breakdown on request" "$([ "$(grep -c . "$TMP/du.calls")" -ge 1 ] && echo yes || echo no)" "yes"
+# CAP-P1-1216: the open-PR cap (default 20, non-draft PRs) refuses a NEW branch above it; WT_PRIORITY=p1 passes.
+# A fake gh answers the non-draft count from FAKE_OPEN and nothing for the --head lookup (no existing PR for the branch).
+mkdir -p "$TMP/ghbin"
+printf '#!/bin/sh\ncase "$*" in *--head*) exit 0 ;; esac\necho "${FAKE_OPEN:-0}"\n' > "$TMP/ghbin/gh"; chmod +x "$TMP/ghbin/gh"
+PATH="$TMP/ghbin:$PATH" FAKE_OPEN=21 WT_MIN_FREE_GB=0 WT_SKIP_DEPS=1 bash "$OPS/new-task-worktree.sh" demo feat/over-cap >"$TMP/out5" 2>&1; rc=$?
+ok "above the cap (21 > 20) a new branch is refused (exit 4)" "$rc" "4"
+ok "no worktree for the refused branch" "$([ -d "$PROJECTS_ROOT/_worktrees/demo__feat-over-cap" ] && echo yes || echo no)" "no"
+PATH="$TMP/ghbin:$PATH" FAKE_OPEN=20 WT_MIN_FREE_GB=0 WT_SKIP_DEPS=1 bash "$OPS/new-task-worktree.sh" demo feat/at-cap >"$TMP/out6" 2>&1
+ok "at the cap (20) a new branch is allowed (default raised from 15)" "$([ -d "$PROJECTS_ROOT/_worktrees/demo__feat-at-cap" ] && echo yes || echo no)" "yes"
+PATH="$TMP/ghbin:$PATH" FAKE_OPEN=99 WT_PRIORITY=p1 WT_MIN_FREE_GB=0 WT_SKIP_DEPS=1 bash "$OPS/new-task-worktree.sh" demo fix/p1-urgent >"$TMP/out7" 2>&1
+ok "WT_PRIORITY=p1 is allowed over the cap" "$([ -d "$PROJECTS_ROOT/_worktrees/demo__fix-p1-urgent" ] && echo yes || echo no)" "yes"
+ok "the p1 pass is logged" "$(grep -c 'CAP-P1-1216' "$TMP/out7")" "1"
 echo "---"; echo "new-task-worktree: $pass passed, $fail failed"; [ "$fail" = 0 ]
