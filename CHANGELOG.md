@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+## v0.4.18
+- DEPLOY-VERIFY-TICK-ERROR-1216 (ops/deploy-verify.mjs, test/deploy-verify.test.ts): when the "one tick seen" check gets a 200 with GraphQL errors it now prints the first error message (token and Bearer text redacted, 300 characters) instead of only the status, so a bad query and a token without Analytics:Read are told apart; found on store run 49756275511, which had failed every run since it was added
+
 ## v0.4.17
 - AGENT-CHECKOUT-LINK-1, AGENT-MERCHANT-RULE-1 (docs/standard/ai-agents.md): standard for AI agents and AI-native surfaces; a shopper's assistant prepares and the shopper confirms, a merchant's assistant acts fast with undo and risky changes wait for the merchant
 - CANONICAL-JSON-DATE-1 (packages/foundation/src/smart-layer/release.ts, release.test.ts): `canonicalJson` turns a Date into its ISO string (an invalid Date is `null`); it used to return `{}`, so two different dates hashed the same (found on store#1434, which patched around it in journal.ts)
