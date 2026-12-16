@@ -20,6 +20,7 @@ echo "== handoff-lint =="; T0=$SECONDS; bash "$ROOT/os/tests/handoff-lint.test.s
 echo "== hook-boundary =="; T0=$SECONDS; bash "$ROOT/os/tests/hook-boundary.test.sh" || rc=1; slow "hook-boundary"
 echo "== os-config-parity =="; T0=$SECONDS; bash "$ROOT/os/tests/os-config-parity.test.sh" || rc=1; slow "os-config-parity"
 echo "== open-pr-cap =="; T0=$SECONDS; bash "$ROOT/os/tests/open-pr-cap.test.sh" || rc=1; slow "open-pr-cap"
+echo "== pr-chain =="; T0=$SECONDS; bash "$ROOT/os/tests/pr-chain.test.sh" || rc=1; slow "pr-chain"
 echo "== install-dryrun =="; T0=$SECONDS; bash "$ROOT/os/tests/install-dryrun.test.sh" || rc=1; slow "install-dryrun"
 echo "== wt-safety (lib) =="; T0=$SECONDS; for t in "$ROOT"/os/ops/lib/__tests__/wt-*.test.sh; do bash "$t" || rc=1; done; slow "wt-safety (lib)"
 echo "== no-bare-fetch-default =="; T0=$SECONDS; bash "$ROOT/os/tests/no-bare-fetch-default.test.sh" || rc=1; slow "no-bare-fetch-default"
