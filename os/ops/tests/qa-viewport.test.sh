@@ -38,6 +38,14 @@ refused "not a URL"                    --url nonsense --out "$T/out"
 refused "no --url"            --out "$T/out"
 refused "no --out"            --url https://ebda.app/
 refused "unknown option"      --url https://ebda.app/ --out "$T/out" --evil 1
+# --- --cart-product: the QA store only, a plain product path only
+ok      "cart product on the QA store"       --url https://ameliaaurum.com/ --out "$T/out" --cart-product /products/gold-ring
+ok      "cart product on the QA myebda host" --url https://ameliaaurum.myebda.com/ --out "$T/out" --cart-product /products/gold-ring
+refused "cart product on another storefront" --url https://amelia.myebda.com/ --out "$T/out" --cart-product /products/x
+refused "cart product on ebda.app"           --url https://ebda.app/ --out "$T/out" --cart-product /products/x
+refused "cart product with a full URL"       --url https://ameliaaurum.com/ --out "$T/out" --cart-product https://ameliaaurum.com/products/x
+refused "cart product with a query"          --url https://ameliaaurum.com/ --out "$T/out" --cart-product "/products/x?a=1"
+refused "cart product with .."               --url https://ameliaaurum.com/ --out "$T/out" --cart-product /../checkout
 refused "stray positional"    --url https://ebda.app/ --out "$T/out" extra
 refused "option twice"        --url https://ebda.app/ --url https://ebda.app/x --out "$T/out"
 refused "missing value"       --url https://ebda.app/ --out

@@ -10,8 +10,14 @@
 //   --width  200..1600 (default 390)      --lang  ar | en (default en): browser locale + Accept-Language
 //   --check-only  validate the arguments, print the resolved plan as JSON, open nothing (used by the tests and in CI)
 //
-// READ-ONLY by construction: the page is only navigated and measured. It never clicks, types or submits; every request that is not
-// GET/HEAD/OPTIONS is aborted, and a main-frame navigation to a host off the allow-list is aborted.
+//   --cart-product <path>  QA store only (ameliaaurum.com, www.ameliaaurum.com, ameliaaurum.myebda.com): after the main measure, open that
+//          product page, click its own add-to-cart button ONCE (the only non-GET allowed: POST/PUT/PATCH to the store's cart items/sync
+//          endpoint, at most 3, only during that click), then open /cart and /checkout and measure them. Never places an order.
+//
+// READ-ONLY by construction: the page is only navigated and measured. It never types or submits; every request that is not
+// GET/HEAD/OPTIONS is aborted (the one cart exception above, and a checkout/order/payment path is blocked even then), and a
+// main-frame navigation to a host off the allow-list is aborted. Tap targets skip sr-only elements and count the ::before/::after
+// extension of a hit area (reported raw and effective).
 // Exit codes: 0 report written (findings are in the report, not the exit code) | 2 refused arguments | 3 browser / navigation failure.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -26,6 +32,52 @@ const MIN_TAP = 44;
 const READ_ONLY_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 export class Refused extends Error {}
+
+// --- the cart run (qa-viewport v2): ONLY the QA store may add one product to a cart. Everything else stays read-only.
+export const CART_HOSTS = ['ameliaaurum.com', 'www.ameliaaurum.com', 'ameliaaurum.myebda.com'];
+/** The only non-GET requests the page's own add-to-cart click may make: the store's cart endpoints (add one item, sync the cart). */
+const CART_WRITE_PATH = /(^|\/)cart\/(items|sync)\/?$/i;
+/** Anything that looks like placing an order or paying is blocked first, whatever else matches. */
+const NEVER_PATH = /checkout|order|pay(ment|ments|ment-intent)?(\/|$|-|_)|place|submit|confirm|charge|intent|session|complete|webhook/i;
+const CART_WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH']);
+export const MAX_CART_WRITES = 3;
+
+export function cartHostAllowed(host) {
+  return CART_HOSTS.includes(String(host || '').toLowerCase());
+}
+
+/** A product path on the store: starts with one slash, plain path characters, no query, no `..`, no scheme or `//`. */
+export function checkCartProduct(raw, host) {
+  if (!cartHostAllowed(host)) throw new Refused(`--cart-product is only allowed on the QA store (${CART_HOSTS.join(', ')}), not ${host}`);
+  const p = String(raw);
+  if (!/^\/[A-Za-z0-9._~%\-/]{1,200}$/.test(p) || p.includes('//') || p.split('/').includes('..')) throw new Refused(`--cart-product must be a plain product path like /products/x (got ${raw})`);
+  return p;
+}
+
+/**
+ * The one rule for every request of a run: 'allow' | 'block' with a reason. Pure, so the allow rules are tested without a browser.
+ * gate = { cart: boolean (cart run on the QA store), phase: 'idle' | 'add' (only while the add button is being clicked), writesLeft }.
+ * A non-GET is allowed only in the add phase, only POST/PUT/PATCH to the store's own cart endpoint on an allow-listed host, a few times
+ * at most. A checkout or order-looking path is blocked before any other rule, in every phase.
+ */
+export function requestVerdict(method, rawUrl, gate = {}) {
+  const m = String(method || 'GET').toUpperCase();
+  if (READ_ONLY_METHODS.has(m)) return { verdict: 'allow', reason: 'read-only' };
+  let u;
+  try {
+    u = new URL(String(rawUrl));
+  } catch {
+    return { verdict: 'block', reason: 'unparsable url' };
+  }
+  if (NEVER_PATH.test(u.pathname)) return { verdict: 'block', reason: 'checkout/order/payment path is never allowed' };
+  if (!gate.cart) return { verdict: 'block', reason: 'not a cart run: read-only' };
+  if (gate.phase !== 'add') return { verdict: 'block', reason: 'outside the add-to-cart click' };
+  if (!CART_WRITE_METHODS.has(m)) return { verdict: 'block', reason: `method ${m} is not a cart write` };
+  if (u.protocol !== 'https:' || !hostAllowed(u.hostname)) return { verdict: 'block', reason: 'host is off the allow-list' };
+  if (!CART_WRITE_PATH.test(u.pathname)) return { verdict: 'block', reason: 'not the cart items/sync endpoint' };
+  if (!(gate.writesLeft > 0)) return { verdict: 'block', reason: 'cart write limit reached' };
+  return { verdict: 'allow', reason: 'cart write during the add click' };
+}
 
 export function hostAllowed(host) {
   const h = String(host || '').toLowerCase();
@@ -81,7 +133,7 @@ export function checkState(raw, env = process.env) {
   return p;
 }
 
-const KNOWN = new Set(['url', 'width', 'lang', 'state', 'out', 'check-only']);
+const KNOWN = new Set(['url', 'width', 'lang', 'state', 'out', 'check-only', 'cart-product']);
 export function parseArgs(argv, env = process.env) {
   const o = {};
   for (let i = 0; i < argv.length; i++) {
@@ -104,7 +156,8 @@ export function parseArgs(argv, env = process.env) {
   if (!Number.isInteger(width) || width < 200 || width > 1600) throw new Refused('--width must be a whole number from 200 to 1600');
   const lang = o.lang ?? 'en';
   if (!(lang in LANGS)) throw new Refused('--lang must be ar or en');
-  return { url: url.href, host: url.hostname, width, lang, state: checkState(o.state, env), out: checkOut(o.out, env), checkOnly: Boolean(o['check-only']) };
+  const cartProduct = o['cart-product'] === undefined ? null : checkCartProduct(o['cart-product'], url.hostname);
+  return { url: url.href, host: url.hostname, width, lang, state: checkState(o.state, env), out: checkOut(o.out, env), checkOnly: Boolean(o['check-only']), cartProduct };
 }
 
 /**
@@ -174,15 +227,71 @@ export function measurePage({ minTap, width }) {
       offenders.push({ el: label(el), left: Math.round(r.left), right: Math.round(r.right), width: Math.round(r.width) });
   }
   const sel = 'a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],[role=tab],[role=switch],[role=checkbox],[role=menuitem],[role=option]';
+  // Visually hidden text (sr-only / visually-hidden: 1x1 and clipped) is not a tap target a finger can hit: not counted.
+  const srOnly = el => {
+    const cs = getComputedStyle(el);
+    const r = el.getBoundingClientRect();
+    const clipRect = /^rect\(\s*0(px)?[ ,]+0(px)?[ ,]+0(px)?[ ,]+0(px)?\s*\)$/.test(cs.clip) || /inset\(\s*(50|100)%/.test(cs.clipPath);
+    const tiny = r.width <= 1 && r.height <= 1;
+    return tiny || (clipRect && (cs.position === 'absolute' || cs.position === 'fixed') && r.width <= 2 && r.height <= 2);
+  };
+  // The effective hit area: the element's box united with its ::before / ::after boxes when those extend it (the common
+  // "stretched link" and "expanded tap area" tricks). A pseudo box is read from its computed style; only an absolutely placed one
+  // whose containing block is the element itself (the element is positioned) is resolved, which is where those tricks live.
+  const px = v => (v && v !== 'auto' && v !== 'normal' ? parseFloat(v) : NaN);
+  const pseudoBox = (el, which, r) => {
+    const ps = getComputedStyle(el, which);
+    if (ps.content === 'none' || ps.content === 'normal' || ps.display === 'none' || ps.pointerEvents === 'none' || ps.visibility === 'hidden') return null;
+    if (ps.position !== 'absolute' && ps.position !== 'fixed') return null;
+    if (getComputedStyle(el).position === 'static' && ps.position === 'absolute') return null;
+    const w = px(ps.width);
+    const h = px(ps.height);
+    if (!(w > 0) || !(h > 0)) return null;
+    const es = getComputedStyle(el);
+    const left = px(ps.left);
+    const right = px(ps.right);
+    const top = px(ps.top);
+    const bottom = px(ps.bottom);
+    let x = !Number.isNaN(left) ? r.left + px(es.borderLeftWidth) + left : !Number.isNaN(right) ? r.right - px(es.borderRightWidth) - right - w : r.left;
+    let y = !Number.isNaN(top) ? r.top + px(es.borderTopWidth) + top : !Number.isNaN(bottom) ? r.bottom - px(es.borderBottomWidth) - bottom - h : r.top;
+    const t = /^matrix\(([^)]+)\)$/.exec(ps.transform || '');
+    if (t) {
+      const parts = t[1].split(',').map(Number);
+      x += parts[4] || 0;
+      y += parts[5] || 0;
+    }
+    return { left: x, top: y, right: x + w, bottom: y + h };
+  };
+  const effectiveBox = (el, r) => {
+    let box = { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+    for (const which of ['::before', '::after']) {
+      const p = pseudoBox(el, which, r);
+      if (p) box = { left: Math.min(box.left, p.left), top: Math.min(box.top, p.top), right: Math.max(box.right, p.right), bottom: Math.max(box.bottom, p.bottom) };
+    }
+    return box;
+  };
   const small = [];
   let checked = 0;
+  let underMinRaw = 0;
+  let ignoredSrOnly = 0;
   for (const el of document.querySelectorAll(sel)) {
-    if (!shown(el) || el.disabled) continue;
+    if (el.disabled) continue;
+    const r0 = el.getBoundingClientRect();
+    if (r0.width > 0 && r0.height > 0 && srOnly(el)) {
+      ignoredSrOnly++;
+      continue;
+    }
+    if (!shown(el)) continue;
     checked++;
     const r = el.getBoundingClientRect();
-    if (r.width < minTap || r.height < minTap) {
+    const eb = effectiveBox(el, r);
+    const effW = eb.right - eb.left;
+    const effH = eb.bottom - eb.top;
+    const rawSmall = r.width < minTap || r.height < minTap;
+    if (rawSmall) underMinRaw++;
+    if (effW < minTap || effH < minTap) {
       const inline = el.tagName === 'A' && getComputedStyle(el).display === 'inline';
-      small.push({ el: label(el), width: Math.round(r.width), height: Math.round(r.height), inline });
+      small.push({ el: label(el), width: Math.round(r.width), height: Math.round(r.height), effectiveWidth: Math.round(effW), effectiveHeight: Math.round(effH), inline });
     }
   }
   return {
@@ -191,7 +300,8 @@ export function measurePage({ minTap, width }) {
     scrollWidth: doc.scrollWidth,
     overflow: doc.scrollWidth > vw,
     offenders,
-    tapTargets: { checked, underMin: small.length, minPx: minTap, items: small.slice(0, 60) },
+    // underMin = by the EFFECTIVE hit area (element + extending pseudo-elements); underMinRaw = by the element box alone
+    tapTargets: { checked, underMin: small.length, underMinRaw, ignoredSrOnly, minPx: minTap, items: small.slice(0, 60) },
   };
 }
 
@@ -271,11 +381,19 @@ async function run(plan) {
       acceptDownloads: false,
       ...(plan.state ? { storageState: plan.state } : {}),
     });
+    const gate = { cart: Boolean(plan.cartProduct), phase: 'idle', writesLeft: MAX_CART_WRITES };
+    const cartWrites = [];
     await ctx.route('**/*', route => {
       const req = route.request();
-      if (!READ_ONLY_METHODS.has(req.method())) {
+      const v = requestVerdict(req.method(), req.url(), gate);
+      if (v.verdict === 'block') {
         blocked.push(`${req.method()} ${new URL(req.url()).host}`);
         return route.abort('blockedbyclient');
+      }
+      if (!READ_ONLY_METHODS.has(req.method())) {
+        gate.writesLeft--;
+        const u = new URL(req.url());
+        cartWrites.push(`${req.method()} ${u.host}${u.pathname}`);
       }
       if (req.isNavigationRequest() && req.frame() === page.mainFrame() && !hostAllowed(new URL(req.url()).hostname)) {
         blocked.push(`navigation ${new URL(req.url()).host}`);
@@ -340,6 +458,45 @@ async function run(plan) {
     fs.mkdirSync(plan.out, { recursive: true });
     await page.screenshot({ path: `${base}.png`, fullPage: true });
     const report = { url: plan.url, finalUrl: page.url(), status: resp?.status() ?? null, width: plan.width, lang: plan.lang, at: new Date().toISOString(), png: `${base}.png`, ...m, consoleErrors, blockedRequests: blocked, thirdPartyFrames: [...thirdParty] };
+    if (plan.cartProduct) {
+      // The cart run (QA store only): the product page's own add button is clicked ONCE, in the add phase (the gate lets only the
+      // store's cart items/sync request through); then /cart and /checkout are opened (GET) and measured. No order is placed:
+      // checkout/order/payment requests are blocked by requestVerdict in every phase, and nothing on /checkout is clicked or typed.
+      const origin = new URL(plan.url).origin;
+      const cart = { product: plan.cartProduct, clicked: false, added: false, error: null, allowedWrites: cartWrites, pages: [] };
+      report.cart = cart;
+      try {
+        await page.goto(origin + plan.cartProduct, { waitUntil: 'networkidle', timeout: 45000 });
+        const btn = page.getByRole('button', { name: /add to (cart|bag|basket)|أضف|اضف|ضيف/i }).first();
+        gate.phase = 'add';
+        try {
+          await btn.click({ timeout: 8000 });
+          cart.clicked = true;
+          await page.waitForLoadState('networkidle', { timeout: 6000 }).catch(() => undefined);
+        } finally {
+          gate.phase = 'idle';
+        }
+        cart.added = cartWrites.length > 0;
+        if (!cart.added) cart.error = 'the add button was clicked but no cart request went out (an option may be required)';
+      } catch (e) {
+        cart.error = `add to cart failed: ${String(e.message).split('\n')[0]}`;
+      }
+      for (const name of ['cart', 'checkout']) {
+        try {
+          const before = offList.size;
+          await page.goto(`${origin}/${name}`, { waitUntil: 'networkidle', timeout: 45000 }).catch(e => {
+            if (offList.size === before) throw e;
+          });
+          if (offList.size > before) throw new Error(`redirected off the allow-list: ${[...offList].join(', ')}; nothing measured`);
+          const pm = await page.evaluate(measurePage, { minTap: MIN_TAP, width: plan.width });
+          const png = `${base}-${name}.png`;
+          await page.screenshot({ path: png, fullPage: true });
+          cart.pages.push({ name, finalUrl: page.url(), png, ...pm });
+        } catch (e) {
+          cart.pages.push({ name, error: String(e.message).split('\n')[0] });
+        }
+      }
+    }
     fs.writeFileSync(`${base}.json`, JSON.stringify(report, null, 2));
     return { report, json: `${base}.json` };
   } finally {
@@ -364,7 +521,11 @@ async function main() {
   }
   try {
     const { report, json } = await run(plan);
-    console.log(`qa-viewport ${report.url} @${report.width} ${report.lang}: status ${report.status}; overflow ${report.overflow ? `YES (scrollWidth ${report.scrollWidth} > ${report.layoutWidth}, ${report.offenders.length} element(s))` : 'no'}; tap targets under ${MIN_TAP}px ${report.tapTargets.underMin}/${report.tapTargets.checked}; console errors ${report.consoleErrors.length}`);
+    console.log(`qa-viewport ${report.url} @${report.width} ${report.lang}: status ${report.status}; overflow ${report.overflow ? `YES (scrollWidth ${report.scrollWidth} > ${report.layoutWidth}, ${report.offenders.length} element(s))` : 'no'}; tap targets under ${MIN_TAP}px ${report.tapTargets.underMin}/${report.tapTargets.checked} effective (${report.tapTargets.underMinRaw} raw, ${report.tapTargets.ignoredSrOnly} sr-only ignored); console errors ${report.consoleErrors.length}`);
+    if (report.cart) {
+      console.log(`cart: ${report.cart.product} clicked ${report.cart.clicked} added ${report.cart.added}${report.cart.error ? ` (${report.cart.error})` : ''}`);
+      for (const p of report.cart.pages) console.log(p.error ? `  ${p.name}: ${p.error}` : `  ${p.name}: overflow ${p.overflow ? 'YES' : 'no'}; tap targets under ${MIN_TAP}px ${p.tapTargets.underMin}/${p.tapTargets.checked} effective (${p.tapTargets.underMinRaw} raw)`);
+    }
     console.log(`png:  ${report.png}`);
     console.log(`json: ${json}`);
   } catch (e) {

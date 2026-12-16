@@ -1,6 +1,36 @@
 // qa-viewport unit tests that need no browser (redirect rule), plus the overflow self-check that does (QA_VIEWPORT_BROWSER=1).
 import assert from 'node:assert';
-import { hostAllowed, offListHosts, frameVerdict, measureFixture } from '../qa-viewport.mjs';
+import { hostAllowed, offListHosts, frameVerdict, measureFixture, requestVerdict, checkCartProduct, cartHostAllowed, Refused, MAX_CART_WRITES } from '../qa-viewport.mjs';
+
+// --- the allow rules of the cart run (requestVerdict): read-only everywhere, one cart write during the add click on the QA store
+const add = { cart: true, phase: 'add', writesLeft: MAX_CART_WRITES };
+const A = 'https://ameliaaurum.com';
+assert.equal(requestVerdict('GET', `${A}/cart`, {}).verdict, 'allow', 'a GET is always fine');
+assert.equal(requestVerdict('POST', `${A}/api/v1/stores/s1/cart/items`, {}).verdict, 'block', 'no cart run: every POST is blocked');
+assert.equal(requestVerdict('POST', `${A}/api/v1/stores/s1/cart/items`, { cart: true, phase: 'idle', writesLeft: 3 }).verdict, 'block', 'a cart POST outside the add click is blocked');
+assert.equal(requestVerdict('POST', `${A}/api/v1/stores/s1/cart/items`, add).verdict, 'allow', 'the add-to-cart POST during the click is allowed');
+assert.equal(requestVerdict('POST', 'https://api.ebda.app/api/v1/stores/s1/cart/items', add).verdict, 'allow', 'the store API on an allow-listed host is allowed');
+assert.equal(requestVerdict('POST', `${A}/api/v1/stores/s1/cart/sync`, add).verdict, 'allow', 'the cart sync of the add is allowed');
+assert.equal(requestVerdict('POST', `${A}/api/v1/stores/s1/cart/items`, { ...add, writesLeft: 0 }).verdict, 'block', 'at most a few cart writes');
+assert.equal(requestVerdict('DELETE', `${A}/api/v1/stores/s1/cart/items`, add).verdict, 'block', 'only POST/PUT/PATCH');
+assert.equal(requestVerdict('POST', 'https://evil.example/api/v1/stores/s1/cart/items', add).verdict, 'block', 'an off-list host is blocked');
+assert.equal(requestVerdict('POST', `${A}/api/v1/stores/s1/cart/acknowledge-prices`, add).verdict, 'block', 'other cart endpoints are not allowed');
+// no order is ever placed: checkout / order / payment requests are blocked in EVERY phase, even with the add gate open
+for (const u of [`${A}/checkout`, `${A}/api/v1/stores/s1/checkout`, `${A}/api/v1/stores/s1/orders`, `${A}/api/v1/stores/s1/orders/create`, `${A}/api/v1/stores/s1/payments/intent`, `${A}/api/v1/stores/s1/checkout/cart/items`, `${A}/api/v1/stores/s1/cart/items/place-order`, `${A}/api/v1/stores/s1/cart/submit`])
+  for (const m of ['POST', 'PUT', 'PATCH'])
+    assert.equal(requestVerdict(m, u, add).verdict, 'block', `${m} ${u} must be blocked`);
+assert.equal(requestVerdict('POST', `${A}/checkout`, { cart: true, phase: 'idle', writesLeft: 3 }).verdict, 'block', 'a checkout submit is blocked while idle too');
+// --cart-product is only for the QA store, and only a plain product path
+assert.equal(cartHostAllowed('ameliaaurum.com'), true);
+assert.equal(cartHostAllowed('ameliaaurum.myebda.com'), true);
+assert.equal(cartHostAllowed('amelia.myebda.com'), false, 'another storefront is not the QA store');
+assert.equal(cartHostAllowed('ebda.app'), false);
+assert.equal(checkCartProduct('/products/gold-ring', 'ameliaaurum.com'), '/products/gold-ring');
+assert.throws(() => checkCartProduct('/products/x', 'ebda.app'), Refused, 'another host is refused');
+assert.throws(() => checkCartProduct('/products/x', 'shop.myebda.com'), Refused);
+for (const bad of ['products/x', '//evil.example/x', '/../x', '/products/x?add=1', 'https://ameliaaurum.com/x', '/a b'])
+  assert.throws(() => checkCartProduct(bad, 'ameliaaurum.com'), Refused, `refused: ${bad}`);
+console.log('PASS: cart allow rules (requestVerdict, checkCartProduct)');
 
 // --- the redirect rule: every URL a navigation passes through is checked, not only the one that was typed
 assert.deepEqual(offListHosts(['https://ebda.app/']), [], 'a plain allowed page is fine');
@@ -46,6 +76,23 @@ if (process.env.QA_VIEWPORT_BROWSER === '1') {
   assert.equal(fits.tapTargets.underMin, 1, 'the 30 px button is a small tap target');
   const scroller = await measureFixture('<!doctype html><body style="margin:0"><div style="width:390px;overflow-x:auto"><div style="width:900px;height:20px">strip</div></div></body>', 390);
   assert.equal(scroller.overflow, false, 'a wide strip inside its own scroller is not page overflow');
+  // sr-only elements are not tap targets; a pseudo-element that extends the hit area counts (raw and effective both reported)
+  const fx = await measureFixture(
+    `<!doctype html><meta name="viewport" content="width=device-width"><body style="margin:0;padding:20px">
+     <a href="#a" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap">skip to content</a>
+     <a href="#b" style="display:inline-block;width:1px;height:1px;margin:0">tiny</a>
+     <style>.stretch{position:relative;display:inline-block;width:20px;height:20px}.stretch::after{content:"";position:absolute;top:-14px;left:-14px;width:48px;height:48px}
+     .nopseudo{display:inline-block;width:20px;height:20px}</style>
+     <div style="margin-top:60px"><a class="stretch" href="#c">c</a> <a class="nopseudo" href="#d">d</a></div></body>`,
+    390
+  );
+  assert.equal(fx.tapTargets.ignoredSrOnly, 2, 'the clipped skip link and the 1x1 link are ignored');
+  assert.equal(fx.tapTargets.checked, 2, 'only the two real links are counted');
+  assert.equal(fx.tapTargets.underMinRaw, 2, 'raw: both 20 px links are small');
+  assert.equal(fx.tapTargets.underMin, 1, 'effective: the 48 px ::after rescues the stretched link, the plain one stays small');
+  assert.ok(fx.tapTargets.items[0].el.includes('nopseudo'), 'the plain link is the one reported');
+  assert.equal(fx.tapTargets.items[0].effectiveWidth, 20);
+  console.log('PASS: tap-target self-check (sr-only ignored, pseudo-element hit area counted)');
   console.log('PASS: overflow self-check (wide fixture reports overflow, fitting and scroller fixtures do not)');
 } else {
   console.log('SKIP: overflow self-check (set QA_VIEWPORT_BROWSER=1 with Chromium)');
