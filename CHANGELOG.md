@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v0.4.20
+- DEPLOY-VERIFY-TICK-COUNT-1216 (ops/deploy-verify.mjs, test/deploy-verify.test.ts): the "one tick seen" query asked workersInvocationsScheduled for `sum { requests }` (store run 49783125357: unknown field "sum"), so the check failed on every run; that dataset is RAW, one row per invocation with flat fields, so it now selects `datetime scheduledDatetime cron status` (newest first, limit 500) and counts rows (total = rows, succeeded = status success). An empty answer says it can be an analytics lag. The failure text also drops the account id, is one line, and says "the answer was not JSON" for a non-JSON body (reviewer notes of #348)
+- FLOW-OPT-1 v3 (docs/standard/delivery-flow.md): parts 16-20: session trailer on every commit, bring a waiting approved PR up to date before the stamp, show the error before guessing the fix, budgets keep headroom + flaky queue-only tests are findings, cost stays bounded by design (per-plan caps on all stores, cost per 100 stores).
+
 ## v0.4.19
 - CAP-P1-1216 (os/ops/new-task-worktree.sh, os/config/os.env, docs/standard/delivery-flow.md): the open-PR cap counts non-draft PRs only, default 15 -> 20, and WT_PRIORITY=p1 (P1, money, security, red main) is never held by it (logged).
 - FLOW-OPT-1 v2 (docs/standard/delivery-flow.md, os/ops/pr-chain.sh, os/tests/pr-chain.test.sh, os/tests/run-all.sh, rules.yaml): portable 15-part delivery flow (team shape, cheap preflight + heavy tests on CI via draft PRs, CI-first review, controller fixes paper failures, triage findings against main, design after repeated rounds, live money tests, visual OK, alert hygiene); the controller's merge chain moves into os/ops with a test; M05 text says 20 non-draft + p1.
