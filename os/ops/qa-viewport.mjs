@@ -70,12 +70,34 @@ export function cartAddVerdict(status) {
   return { added: false, status, error: `the cart request answered ${status}${[400, 409, 429].includes(status) ? ' (refused: invalid, conflict or rate-limited)' : ''}` };
 }
 
-/** A product path on the store: starts with one slash, plain path characters, no query, no `..`, no scheme or `//`. */
+/**
+ * A product path on the store, as `/products/x`, `/ar/products/x` or `/en/products/x`: an optional /ar or /en prefix, then segments of
+ * Unicode letters, digits, marks and `. _ ~ -` (an Arabic slug is fine, a segment that is already percent-encoded is fine). No query or
+ * fragment, no `..` (also not hidden as %2e%2e), no encoded slash, no scheme or `//`. Returns the path with every segment percent-encoded,
+ * which is what the browser is sent to.
+ */
 export function checkCartProduct(raw, host) {
   if (!cartHostAllowed(host)) throw new Refused(`--cart-product is only allowed on the QA store (${CART_HOSTS.join(', ')}), not ${host}`);
   const p = String(raw);
-  if (!/^\/[A-Za-z0-9._~%\-/]{1,200}$/.test(p) || p.includes('//') || p.split('/').includes('..')) throw new Refused(`--cart-product must be a plain product path like /products/x (got ${raw})`);
-  return p;
+  const bad = () => new Refused(`--cart-product must be a plain product path like /products/x or /ar/products/x (got ${raw})`);
+  if (p.length < 2 || p.length > 200 || !p.startsWith('/') || p.includes('//')) throw bad();
+  const segments = p.slice(1).split('/');
+  if (segments[0] === 'ar' || segments[0] === 'en') segments.shift();
+  if (segments.length === 0) throw bad();
+  const out = [];
+  for (const seg of segments) {
+    if (!/^[\p{L}\p{N}\p{M}._~%-]+$/u.test(seg)) throw bad(); // no ? # \ space or control character
+    let decoded;
+    try {
+      decoded = decodeURIComponent(seg);
+    } catch {
+      throw bad();
+    }
+    if (decoded === '.' || decoded === '..' || decoded.includes('/') || decoded.includes('\\') || /[\p{Cc}?#]/u.test(decoded)) throw bad();
+    out.push(encodeURIComponent(decoded));
+  }
+  const prefix = p.slice(1).split('/')[0];
+  return '/' + (prefix === 'ar' || prefix === 'en' ? prefix + '/' : '') + out.join('/');
 }
 
 /**

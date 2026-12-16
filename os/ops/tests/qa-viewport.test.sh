@@ -41,6 +41,8 @@ refused "unknown option"      --url https://ebda.app/ --out "$T/out" --evil 1
 # --- --cart-product: the QA store only, a plain product path only
 ok      "cart product on the QA store"       --url https://ameliaaurum.com/ --out "$T/out" --cart-product /products/gold-ring
 ok      "cart product on the QA myebda host" --url https://ameliaaurum.myebda.com/ --out "$T/out" --cart-product /products/gold-ring
+ok      "cart product with a language prefix and an Arabic slug" --url https://ameliaaurum.com/ --out "$T/out" --cart-product "/ar/products/qa-منتج-اختبار"
+refused "cart product with an encoded .."    --url https://ameliaaurum.com/ --out "$T/out" --cart-product "/ar/products/%2e%2e/x"
 refused "cart product on another storefront" --url https://amelia.myebda.com/ --out "$T/out" --cart-product /products/x
 refused "cart product on ebda.app"           --url https://ebda.app/ --out "$T/out" --cart-product /products/x
 refused "cart product with a full URL"       --url https://ameliaaurum.com/ --out "$T/out" --cart-product https://ameliaaurum.com/products/x
