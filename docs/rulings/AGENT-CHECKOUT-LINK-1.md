@@ -1,0 +1,3 @@
+# AGENT-CHECKOUT-LINK-1
+
+Ruling AGENT-CHECKOUT-LINK-1 (Ahmad, 2026-12-07: "i agree : The fix I recommend: the agent prepares, the shopper confirms") - A shopper's AI assistant searches and fills a cart without a store key and returns a checkout link; the shopper sees the full total with delivery, chooses how to pay and confirms. A keyed order tool is for partners a store chose. Anonymous carts hold no stock, expire and are rate limited. Standard: `docs/standard/ai-agents.md`. Cost if wrong: one extra tap for the shopper; ordering without the shopper would expose cash-on-delivery merchants to fake orders.
