@@ -1,0 +1,1 @@
+- SNOW-EFFECT-1216 (packages/foundation/src/{snowfall.ts,snow.css}, design/DESIGN.md): the seasonal snowfall layer a merchant switches on: pure flake generator + gate (never on checkout/cart/account, none for reduced motion, phones optional, 18/32 flakes, max 40) and a transform-only CSS layer.
