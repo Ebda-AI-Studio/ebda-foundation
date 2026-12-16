@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.4.19
+- CAP-P1-1216 (os/ops/new-task-worktree.sh, os/config/os.env, docs/standard/delivery-flow.md): the open-PR cap counts non-draft PRs only, default 15 -> 20, and WT_PRIORITY=p1 (P1, money, security, red main) is never held by it (logged).
+- FLOW-OPT-1 v2 (docs/standard/delivery-flow.md, os/ops/pr-chain.sh, os/tests/pr-chain.test.sh, os/tests/run-all.sh, rules.yaml): portable 15-part delivery flow (team shape, cheap preflight + heavy tests on CI via draft PRs, CI-first review, controller fixes paper failures, triage findings against main, design after repeated rounds, live money tests, visual OK, alert hygiene); the controller's merge chain moves into os/ops with a test; M05 text says 20 non-draft + p1.
+- FLOW-OPT-1 (docs/standard/delivery-flow.md, docs/rulings/FLOW-OPT-1.md, docs/RULINGS.md): the delivery flow standard: measure first, preflight before every push, review in parallel with CI, one chain per PR, land before launching more, split verifiers, design after repeated rounds, ask Ahmad at once, computed ETA.
+- STREETWEAR-DIRECTION-1216 (design/looks/qamar-drop.md): the Qamar look 4 "Drop" (streetwear): near-black + bone + one acid-lime accent, Anton over Lalezar, square, compact; the Store builds it as data after pinning this version.
+
 ## v0.4.18
 - DEPLOY-VERIFY-TICK-ERROR-1216 (ops/deploy-verify.mjs, test/deploy-verify.test.ts): when the "one tick seen" check gets a 200 with GraphQL errors it now prints the first error message (token and Bearer text redacted, 300 characters) instead of only the status, so a bad query and a token without Analytics:Read are told apart; found on store run 49756275511, which had failed every run since it was added
 
