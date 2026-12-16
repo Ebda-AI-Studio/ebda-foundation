@@ -91,7 +91,7 @@ export async function runChecks({ base, expectCommit, repo, workflow, worker, cr
   else {
     try {
       const since = new Date(now() - tickWindowMin * 60_000).toISOString();
-      const query = 'query($acc:String!,$script:String!,$since:Time!){viewer{accounts(filter:{accountTag:$acc}){workersInvocationsScheduled(limit:50,filter:{scriptName:$script,datetime_geq:$since}){count dimensions{status cron}}}}}';
+      const query = 'query($acc:String!,$script:String!,$since:Time!){viewer{accounts(filter:{accountTag:$acc}){workersInvocationsScheduled(limit:500,orderBy:[datetime_DESC],filter:{scriptName:$script,datetime_geq:$since}){datetime scheduledDatetime cron status}}}}';
       const { res, body } = await json(`${CF}/graphql`, { method: 'POST', headers: { authorization: `Bearer ${cfToken}`, 'content-type': 'application/json' }, body: JSON.stringify({ query, variables: { acc: cfAccount, script: worker, since } }) });
       const rows = body?.data?.viewer?.accounts?.[0]?.workersInvocationsScheduled;
       if (!res.ok || body?.errors || !Array.isArray(rows)) {
@@ -103,11 +103,12 @@ export async function runChecks({ base, expectCommit, repo, workflow, worker, cr
         add('one tick seen', false, `could not read the invocation analytics (status ${res.status})${why ? `: ${why}` : ''}`);
       }
       else {
-        // one row per (status, cron) group: `count` is the number of invocations in it (the dataset has no `sum`: store run 49783125357 said unknown field "sum")
-        const n = (r) => (typeof r.count === 'number' ? r.count : 0);
-        const total = rows.reduce((t, r) => t + n(r), 0);
-        const okCount = rows.filter((r) => r.dimensions?.status === 'success').reduce((t, r) => t + n(r), 0);
-        add('one tick seen', okCount > 0, `${total} scheduled invocation(s) in the last ${tickWindowMin} min, ${okCount} succeeded`);
+        // workersInvocationsScheduled is a RAW dataset: one row per invocation, flat fields, no `count`, `sum` or `dimensions`
+        // (store run 49783125357 said unknown field "sum"). Rows are the count; newest first, up to the query limit.
+        const total = rows.length;
+        const okCount = rows.filter((r) => String(r?.status ?? '').toLowerCase() === 'success').length;
+        // the dataset has been reported empty while crons ran: say so, instead of only "0 invocations"
+        add('one tick seen', okCount > 0, `${total} scheduled invocation(s) in the last ${tickWindowMin} min, ${okCount} succeeded${total === 0 ? ' (an empty answer can also be a lag in the analytics: check the Worker cron triggers if the schedules check passed)' : ''}`);
       }
     } catch (e) {
       add('one tick seen', false, `unreachable: ${e.message}`);
