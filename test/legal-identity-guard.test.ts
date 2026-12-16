@@ -8,7 +8,9 @@ import { FACTS } from '../packages/foundation/src/facts';
 // The strings are written as code points on purpose, so an editor or a "fix the hamza" pass cannot silently change them.
 const LEGAL_NAME_AR = 'ابدأ ستوديو لتكنولوجيا المعلومات';
 const LEGAL_FORM_AR = 'شركة شخص واحد محدودة المسئولية';
-const LEGAL_NAME_EN = 'Ebda Studio';
+// LEGALNAME-ARABIC-1 (DECISIONS.md, 2026-12-14): the legal name is the Arabic one ONLY until the papers give an official English form; the
+// English surfaces print the Arabic name, and "Ebda AI Studio" is the trading name (never a legal name).
+const LEGAL_NAME_EN = LEGAL_NAME_AR;
 const LEGAL_FORM_EN = 'One-Person Limited Liability Company';
 
 const ROOT = resolve(__dirname, '..');
@@ -50,6 +52,7 @@ describe('no retired legal name or spelling ships anywhere in the foundation sou
     [/ابدأ استوديو/, 'the Arabic brand is spelled «ستوديو», without the alef (AR-STUDIO-NAME-1)'],
     [/للذكاء الاصطناعي والبرمجيات والتسويق الرقمي/, 'the retired legal name'],
     [/Ebda Studio for Artificial Intelligence/, 'the retired English legal name'],
+    [/\bEbda Studio\b/, 'there is no English legal name until the papers give one: the legal name is the Arabic one only (LEGALNAME-ARABIC-1)'],
     [/شركة شخص واحد محدودة المسؤولية|شركة الشخص الواحد/, 'the legal form is spelled as the contract spells it'],
     [/Ebda AI Studio (?:LLC|Ltd|Limited|Inc)\b/, 'the brand is not a legal entity'],
   ];
@@ -83,7 +86,7 @@ describe('the Chat legal documents name the legal entity as the contracting part
     it(`${f} identifies the company with its legal name and form, and the brand only as "known as"`, () => {
       const text = readFileSync(join(ROOT, 'legal/whatsapp', f), 'utf8');
       const ar = f.startsWith('ar/');
-      expect(text).toContain(ar ? `${EBDA.company.legalFullNameAr}، المعروفة باسم ${EBDA.nameAr}` : `${EBDA.company.legalFullNameEn}, known as ${EBDA.name}`);
+      expect(text).toContain(ar ? `${EBDA.company.legalFullNameAr}، المعروفة باسم ${EBDA.nameAr}` : `${EBDA.company.legalFullNameEn}, trading as ${EBDA.name}`);
       expect(text).toContain(ar ? `ومقرها ${EBDA.company.seatCityAr}، مصر` : `based in ${EBDA.company.seatCityEn}, Egypt`);
     });
 });

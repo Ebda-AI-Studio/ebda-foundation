@@ -12,9 +12,9 @@ const PINS: Record<string, string> = {
   'whatsapp/ar/whatsapp-dpa.md': '2b25207d8079944f8eb671e656ca0b04c23089f7ad689d2a3adac3dae073b12f',
   'whatsapp/ar/whatsapp-privacy.md': '9b618de874c84e8f66a29bda05e08e8bf78fef9ca2993cd61e52e2738fd110d4',
   'whatsapp/ar/whatsapp-terms.md': '824ddd5901e11ec823eba6ffd78684b52442fca4dfdb0b39269b927e3b98151d',
-  'whatsapp/en/whatsapp-dpa.md': 'ea3a3768a4b437984621ef5fba9b5a4843ed7888806d017569eed0884d45324a',
-  'whatsapp/en/whatsapp-privacy.md': '486b9a0bd374d507d1abcf42a1b5ceebe35188451e2f57bc7d9ccd4ca7fd3d5a',
-  'whatsapp/en/whatsapp-terms.md': '2021816a61296aac02436a5e38ff374667aff6b6462602d70b6dc815c888c4fb',
+  'whatsapp/en/whatsapp-dpa.md': 'e07e37c5c320cd850e77a03e9bc33869daee3dbedec93b057df8620ef201a1d2',
+  'whatsapp/en/whatsapp-privacy.md': 'c86d4914caa44219f6443413a869e3802de7977df4f0e221e227b3dafdb99d8b',
+  'whatsapp/en/whatsapp-terms.md': 'c520804b1cc9b137d53dcf43852e1a833c4ccc2df990f4041c5a7958f61b7672',
 };
 const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)]));
 
