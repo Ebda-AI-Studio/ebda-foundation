@@ -90,10 +90,8 @@ sleep 1
 { [ "$(wc -l < "$T/drain.args" | tr -d ' ')" = 2 ] && grep -q 't-wa: refused, its gate' "$T/on.out"; } && pass "a repo whose gate file is missing is refused (no drain, no default gate)" || { fail "wa refusal"; cat "$T/on.out"; }
 grep -q '"A check", "B check"' "$T/drain.req" && pass "the foundation's required-checks JSON reaches drain as DRAIN_REQUIRED_JSON" || { fail "required json"; cat "$T/drain.req"; }
 grep -q -- '--freeze' "$T/drain.args" && fail "freeze present" || pass "no --freeze (fallback only merges)"
-# bounded poll (20 s), never a bare sleep: on a loaded runner the loop's state shows a moment after `on` returned
-for _i in $(seq 1 200); do [ -f "$T/state/drain/t-store.enabled" ] && [ -s "$T/state/fallback/t-store.pid" ] && alive "$(cat "$T/state/fallback/t-store.pid")" && break; sleep 0.1; done
 { [ -f "$T/state/drain/t-store.enabled" ] && [ ! -f "$T/state/drain/t-store.stop" ] && [ "$(cat "$T/state/fallback/mode")" = on ]; } && pass "on: enabled file touched, stop file absent, mode=on" || { fail "on state"; diag; }
-P1="$(cat "$T/state/fallback/t-store.pid" 2>/dev/null)"; alive "$P1" && pass "recorded pid is live" || { fail "pid not live"; diag; }
+P1="$(cat "$T/state/fallback/t-store.pid")"; alive "$P1" && pass "recorded pid is live" || { fail "pid not live"; diag; }
 [ "$rc" = 0 ] && pass "on exits 0 when at least one loop runs" || fail "on rc=$rc"
 
 [ "$(grep -c -- '--reviewed-only' "$T/drain.args")" = 2 ] && [ -f "$T/state/drain/t-store.reviewed-only" ] && pass "every loop gets --reviewed-only, and the marker makes any other drain of the repo obey it" || { fail "reviewed-only"; cat "$T/drain.args"; }
@@ -397,6 +395,27 @@ plist=plistlib.load(open(ops+"/launchd/com.ebda.os.drain-ebda-foundation.plist",
 got=json.loads(plist["EnvironmentVariables"]["DRAIN_REQUIRED_JSON"])
 want=[r for r in json.load(open(ops+"/../config/fallback.repos.json"))["repos"] if r["name"]=="ebda-foundation"][0]["requiredJson"]
 sys.exit(0 if got==want else 1)' "$OPS" && pass "the foundation drain plist's required checks equal fallback.repos.json (PR sanity included)" || fail "plist required checks differ from fallback.repos.json"
+
+# the exec race behind main red run 49680055971: right after the loop was seen as the drain, one `ps` answers with an EMPTY command line (the child is inside perl's
+# exec). `on` must not call a live loop "gone" and delete its state on one sample; it counts a loop as gone only when its pid is dead or it never shows as the drain.
+mkdir -p "$T/psshim"; REAL_PS="$(command -v ps)"
+cat > "$T/psshim/ps" <<EOF
+#!/bin/bash
+out="\$("$REAL_PS" "\$@")"; rc=\$?
+case " \$* " in *" -o command= -p "*)
+  if [ -f "$T/ps.glitch" ]; then
+    if [ ! -f "$T/ps.seen" ]; then printf '%s' "\$out" | grep -q 'drain.sh' && : > "$T/ps.seen"
+    elif [ ! -f "$T/ps.glitched" ]; then : > "$T/ps.glitched"; exit 0; fi
+  fi ;;
+esac
+printf '%s\n' "\$out"; exit \$rc
+EOF
+chmod +x "$T/psshim/ps"
+rm -f "$T/ps.seen" "$T/ps.glitched" "$T/state/drain/"*.stop; : > "$T/ps.glitch"; : > "$T/drain.args"
+FB env PATH="$T/psshim:$T/bin:$PATH" bash "$OPS/fallback.sh" on > "$T/glitch.out" 2>&1
+rm -f "$T/ps.glitch"
+{ [ -f "$T/ps.glitched" ] && grep -q 't-store: drain started' "$T/glitch.out" && [ -f "$T/state/drain/t-store.enabled" ] && [ -s "$T/state/fallback/t-store.pid" ]; } && pass "one empty ps answer right after the loop was seen does not make 'on' call a live loop gone" || { fail "exec-race sample"; cat "$T/glitch.out"; ls "$T/state/drain" "$T/state/fallback"; }
+FB bash "$OPS/fallback.sh" off >/dev/null 2>&1
 
 # --- 9. iPhone Smart Punctuation: an em dash, an en dash or a minus sign where "--" was typed must still parse (2026-12-01: "/fallback on —hands —force" was rejected)
 python3 -I -c '

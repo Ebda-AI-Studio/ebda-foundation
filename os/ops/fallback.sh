@@ -71,6 +71,17 @@ pid_is_drain() { # <pid> <name> : the literal pid is alive and its command line 
   case "$cmd" in *drain.sh*"--name $name "*) return 0 ;; esac
   return 1
 }
+# <pid> <name> <tenths> : the drain shows up in ANY sample of the next <tenths>/10 s (a single `ps` can catch the child between fork and exec, or inside the exec
+# itself, with an empty command line); a pid that no longer exists can never come back, so that ends the wait at once as "no".
+pid_alive_as_drain() {
+  local pid="$1" name="$2" n="${3:-20}" i=0
+  while :; do
+    pid_is_drain "$pid" "$name" && return 0
+    kill -0 "$pid" 2>/dev/null || return 1
+    [ "$i" -ge "$n" ] && return 1
+    sleep 0.1; i=$((i+1))
+  done
+}
 our_pid() { head -1 "$FB/$1.pid" 2>/dev/null; }
 lock_pid() { head -1 "$LOCKS/drain-$1/pid" 2>/dev/null; }
 
@@ -277,16 +288,14 @@ start_loop() {
     [ -z "${FALLBACK_NO_GRACE:-}" ] && sleep 1
     local aw="${FALLBACK_ALIVE_WAIT:-3}"; [ -n "${FALLBACK_NO_GRACE:-}" ] && aw="${FALLBACK_ALIVE_WAIT:-0}"
     # fork-to-exec window: right after the fork `ps` can still show THIS script's command line (Linux CI: every loop looked dead at wait 0), so the child
-    # gets a BOUNDED poll (default 30 s, FALLBACK_START_TENTHS tenths of a second; it returns the moment the drain shows up) to appear as the drain before it
-    # counts as gone: a loaded CI VM took longer than 1 s, then longer than 5 s (main run 49680055971: the loop was alive 1 s after `on` had already reported it
-    # gone, and its state was removed under it)
-    # (a pid that no longer exists can never come back: that ends the wait at once)
-    local tries=0; until pid_is_drain "$npid" "$name" || ! kill -0 "$npid" 2>/dev/null || [ "$tries" -ge "${FALLBACK_START_TENTHS:-300}" ]; do sleep 0.1; tries=$((tries+1)); done
+    # gets up to 5 s (a loaded CI VM took longer than 1 s: main run 49228768179 lost the first loop) to show up as the drain before it counts as gone
+    local tries=0; until pid_is_drain "$npid" "$name" || [ "$tries" -ge 50 ]; do sleep 0.1; tries=$((tries+1)); done
     [ "$aw" -gt 0 ] 2>/dev/null && sleep "$aw"
-    if ! pid_is_drain "$npid" "$name"; then
-      # the loop we started (this literal pid) may still come up after the window: it must not run on without its state (we say NOT RUNNING and
-      # remove the switch), so it is stopped here, never left as an untracked drain
-      kill "$npid" 2>/dev/null
+    # The second look is NOT one `ps` sample (main run 49680055971): the child is `perl ... exec bash drain.sh`, and while perl execs, /proc/<pid>/cmdline is
+    # briefly empty, so a sample taken in that instant reads "not the drain" about a loop that is alive and was seen as the drain a moment before (the diag `ps`
+    # showed it running, ELAPSED 1 s, after `on` had said NOT RUNNING and removed its state). The loop counts as gone only when its pid is dead, or when it
+    # does not show up as the drain in any sample of the next 2 s.
+    if ! pid_alive_as_drain "$npid" "$name" 20; then
       rm -f "$FB/$name.pid"
       # A failed FIRST start leaves nothing behind (no marker, no switch): a later normal drain must not hold PRs. A failed RESTART keeps BOTH the switch (the
       # next poll may try again, 5 an hour) and the reviewed-only marker: mode stays on, so a drain launched by launchd meanwhile must still obey FALLBACK-REVIEWED-1.
