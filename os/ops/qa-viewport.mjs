@@ -53,6 +53,16 @@ export function cartHostAllowed(host) {
  */
 export const ADD_BUTTON_NAME = /^\s*(add to (cart|bag)|إضافة للسلة|اضافة للسلة|أضف إلى السلة|اضف الى السلة)\s*$/i;
 
+/**
+ * The cookie banner's privacy-preserving choice: "decline all / essential only" (Ebda's banner reads «رفض الكل» / "Reject all"). Whole name
+ * only, so "قبول" / "Accept" and "تخصيص" / "Customise" are never clicked. Only buttons inside a dialog or a cookie / consent region are looked at.
+ */
+export const DECLINE_COOKIES_NAME = /^\s*(رفض الكل|رفض|رفض الجميع|الضروري فقط|الأساسية فقط|ملفات أساسية فقط|reject all|reject|decline all|decline|essential only|necessary only|only essential|only necessary)\s*$/i;
+const COOKIE_REGION = '[role=dialog], [aria-modal=true], [class*=cookie i], [id*=cookie i], [class*=consent i], [id*=consent i], [aria-label*=cookie i], [aria-label*="ملفات"]';
+
+/** What the product's add button reads when it cannot be used: out of stock / unavailable (it is disabled). */
+export const UNAVAILABLE_BUTTON_NAME = /^\s*(غير متوفر|نفدت الكمية|نفد المخزون|out of stock|sold out|unavailable)\s*$/i;
+
 /** The request whose response says whether the add worked: POST/PUT/PATCH to .../cart/items. */
 export function isCartAddRequest(method, rawUrl) {
   if (!CART_WRITE_METHODS.has(String(method).toUpperCase())) return false;
@@ -404,12 +414,63 @@ export async function measureFixture(html, width = 390) {
   }
 }
 
+/** Runs `fn(page)` on a fixture page (HTML, never a URL) in the same browser setup; the tests use it for the click helpers. */
+export async function withFixturePage(html, width, fn) {
+  const { chromium } = loadPlaywright();
+  const executablePath = chromiumPath(chromium);
+  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
+  try {
+    const ctx = await browser.newContext(viewportOptions(width));
+    const page = await ctx.newPage();
+    await page.setContent(html);
+    return await fn(page);
+  } finally {
+    await browser.close();
+  }
+}
+
 /**
  * A phone-width viewport WITHOUT mobile emulation's zoom-out: with `isMobile` a page wider than the device is scaled down to fit and
  * `innerWidth` follows, so overflow would read as "no". Touch stays on.
  */
 function viewportOptions(width) {
   return { viewport: { width, height: 844 }, deviceScaleFactor: 2, isMobile: false, hasTouch: true };
+}
+
+/**
+ * Declines the cookie banner with its privacy-preserving choice before anything is measured (it overlays the bottom of a phone screen and
+ * hides buttons from a click). Returns 'declined' | 'none' | 'still-visible'. Never accepts or customises. The click is made with the
+ * read-only gate closed: if the site records the choice with a POST, that POST is aborted and the banner may stay (reported).
+ */
+export async function dismissCookieBanner(page) {
+  try {
+    const btn = page.locator(COOKIE_REGION).getByRole('button', { name: DECLINE_COOKIES_NAME }).first();
+    if (!(await btn.isVisible({ timeout: 1500 }).catch(() => false))) return 'none';
+    await btn.click({ timeout: 5000 });
+    await page.waitForTimeout(400);
+    return (await btn.isVisible().catch(() => false)) ? 'still-visible' : 'declined';
+  } catch {
+    return 'none';
+  }
+}
+
+/** A required option (size, colour...) that blocks the add button: picks the FIRST in-stock choice. Returns true when it picked one. */
+export async function pickFirstInStockOption(page) {
+  const select = page.locator('select:not([disabled])').first();
+  if (await select.count()) {
+    const value = await select.evaluate(el => [...el.options].find(o => !o.disabled && o.value)?.value ?? null).catch(() => null);
+    if (value) {
+      await select.selectOption(value, { timeout: 4000 });
+      return true;
+    }
+  }
+  const choice = page.locator('[role=radio]:not([disabled]):not([aria-disabled=true]):not([aria-checked=true]), input[type=radio]:not([disabled]):not(:checked), button[aria-pressed=false]:not([disabled]):not([aria-label*="مفضلة"]):not([aria-label*=wish i]):not([aria-label*=favou?rite i]):not([aria-label*=compare i])').first();
+  if (await choice.count()) {
+    await choice.scrollIntoViewIfNeeded({ timeout: 4000 }).catch(() => undefined);
+    await choice.click({ timeout: 4000 });
+    return true;
+  }
+  return false;
 }
 
 async function run(plan) {
@@ -498,12 +559,13 @@ async function run(plan) {
       await page.close().catch(() => undefined);
       throw new Error(`redirected off the allow-list: ${[...offList].join(', ')} (hops: ${hops.slice(0, 8).join(' -> ')}); nothing measured`);
     }
+    const cookieBanner = await dismissCookieBanner(page);
     const m = await page.evaluate(measurePage, { minTap: MIN_TAP, width: plan.width });
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const base = path.join(plan.out, `qa-viewport-${plan.host}-${plan.width}-${plan.lang}-${stamp}`);
     fs.mkdirSync(plan.out, { recursive: true });
     await page.screenshot({ path: `${base}.png`, fullPage: true });
-    const report = { url: plan.url, finalUrl: page.url(), status: resp?.status() ?? null, width: plan.width, lang: plan.lang, at: new Date().toISOString(), png: `${base}.png`, ...m, consoleErrors, blockedRequests: blocked, thirdPartyFrames: [...thirdParty] };
+    const report = { url: plan.url, finalUrl: page.url(), status: resp?.status() ?? null, width: plan.width, lang: plan.lang, at: new Date().toISOString(), png: `${base}.png`, cookieBanner, ...m, consoleErrors, blockedRequests: blocked, thirdPartyFrames: [...thirdParty] };
     if (plan.cartProduct) {
       // The cart run (QA store only): the product page's own add button is clicked ONCE, in the add phase (the gate lets only the
       // store's cart items/sync request through); then /cart and /checkout are opened (GET) and measured. No order is placed:
@@ -513,12 +575,27 @@ async function run(plan) {
       report.cart = cart;
       try {
         await page.goto(origin + plan.cartProduct, { waitUntil: 'networkidle', timeout: 45000 });
+        cart.cookieBanner = await dismissCookieBanner(page);
         const btn = page.getByRole('button', { name: ADD_BUTTON_NAME }).first();
+        // A required option (size, colour) keeps the add button disabled ("غير متوفر" / "Out of stock") until one is chosen: pick the first in-stock one.
+        if (!(await btn.isVisible({ timeout: 3000 }).catch(() => false))) {
+          cart.optionPicked = await pickFirstInStockOption(page).catch(() => false);
+          if (cart.optionPicked) await page.waitForTimeout(600);
+        }
+        if (!(await btn.isVisible({ timeout: 3000 }).catch(() => false))) {
+          const gone = page.getByRole('button', { name: UNAVAILABLE_BUTTON_NAME }).first();
+          throw new Error(
+            (await gone.isVisible().catch(() => false))
+              ? `the product cannot be bought: its button reads "${(await gone.innerText().catch(() => '')).trim()}" (disabled)${cart.optionPicked ? '' : ' and no option is in stock'}`
+              : 'no add-to-cart button was found on the product page'
+          );
+        }
         gate.phase = 'add';
         try {
           // The response is awaited explicitly (the page was already idle, so a network-idle wait would return at once).
           const answered = page.waitForResponse(r => isCartAddRequest(r.request().method(), r.url()), { timeout: 10000 });
           answered.catch(() => undefined); // a timeout is read below; never an unhandled rejection
+          await btn.scrollIntoViewIfNeeded({ timeout: 4000 }).catch(() => undefined);
           await btn.click({ timeout: 8000 });
           cart.clicked = true;
           const res = await answered.catch(() => null);
