@@ -6,6 +6,7 @@
 - CAP-P1-1216 (os/ops/new-task-worktree.sh, os/config/os.env, docs/standard/delivery-flow.md): the open-PR cap counts non-draft PRs only, default 15 -> 20, and WT_PRIORITY=p1 (P1, money, security, red main) is never held by it (logged).
 - FLOW-OPT-1 v2 (docs/standard/delivery-flow.md, os/ops/pr-chain.sh, os/tests/pr-chain.test.sh, os/tests/run-all.sh, rules.yaml): portable 15-part delivery flow (team shape, cheap preflight + heavy tests on CI via draft PRs, CI-first review, controller fixes paper failures, triage findings against main, design after repeated rounds, live money tests, visual OK, alert hygiene); the controller's merge chain moves into os/ops with a test; M05 text says 20 non-draft + p1.
 - FLOW-OPT-1 (docs/standard/delivery-flow.md, docs/rulings/FLOW-OPT-1.md, docs/RULINGS.md): the delivery flow standard: measure first, preflight before every push, review in parallel with CI, one chain per PR, land before launching more, split verifiers, design after repeated rounds, ask Ahmad at once, computed ETA.
+- SNOW-EFFECT-1216 (packages/foundation/src/{snowfall.ts,snow.css}, design/DESIGN.md): the seasonal snowfall layer a merchant switches on: pure flake generator + gate (never on checkout/cart/account, none for reduced motion, phones optional, 18/32 flakes, max 40) and a transform-only CSS layer.
 - STREETWEAR-DIRECTION-1216 (design/looks/qamar-drop.md): the Qamar look 4 "Drop" (streetwear): near-black + bone + one acid-lime accent, Anton over Lalezar, square, compact; the Store builds it as data after pinning this version.
 
 ## v0.4.18
