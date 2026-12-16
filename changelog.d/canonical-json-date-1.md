@@ -1,1 +1,0 @@
-- CANONICAL-JSON-DATE-1 (packages/foundation/src/smart-layer/release.ts, release.test.ts): `canonicalJson` turns a Date into its ISO string (an invalid Date is `null`); it used to return `{}`, so two different dates hashed the same (found on store#1434, which patched around it in journal.ts)
