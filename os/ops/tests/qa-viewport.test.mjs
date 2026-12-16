@@ -26,6 +26,18 @@ assert.equal(cartHostAllowed('ameliaaurum.myebda.com'), true);
 assert.equal(cartHostAllowed('amelia.myebda.com'), false, 'another storefront is not the QA store');
 assert.equal(cartHostAllowed('ebda.app'), false);
 assert.equal(checkCartProduct('/products/gold-ring', 'ameliaaurum.com'), '/products/gold-ring');
+// a language prefix and an Arabic slug (real Ebda product paths), percent-encoded for the browser
+const AR = '/ar/products/qa-منتج-اختبار';
+const AR_ENC = '/ar/products/qa-%D9%85%D9%86%D8%AA%D8%AC-%D8%A7%D8%AE%D8%AA%D8%A8%D8%A7%D8%B1';
+assert.equal(checkCartProduct(AR, 'ameliaaurum.com'), AR_ENC, 'an Arabic slug is accepted and encoded');
+assert.equal(checkCartProduct(AR_ENC, 'ameliaaurum.com'), AR_ENC, 'an already-encoded path is not encoded twice');
+assert.equal(checkCartProduct('/en/products/gold-ring', 'ameliaaurum.com'), '/en/products/gold-ring');
+assert.equal(checkCartProduct('/products/منتج', 'ameliaaurum.myebda.com'), '/products/%D9%85%D9%86%D8%AA%D8%AC', 'no prefix, Arabic slug');
+assert.equal(checkCartProduct('/ar/products/x', 'ameliaaurum.com'), '/ar/products/x');
+for (const bad of ['/ar', '/ar/', '/ar/products/../x', '/ar/products/%2e%2e/x', '/ar/products/a%2Fb', '/ar/products/x?a=1', '/ar/products/x#y', '/ar/products/a\\b', '/ar/products/a%0Ab', '/ar/products/%E0%A4', '/fr/..', '//evil.example/ar/x'])
+  assert.throws(() => checkCartProduct(bad, 'ameliaaurum.com'), Refused, `refused: ${bad}`);
+assert.throws(() => checkCartProduct(AR, 'ebda.app'), Refused, 'an Arabic path on another host is still refused');
+assert.throws(() => checkCartProduct(AR, 'amelia.myebda.com'), Refused);
 assert.throws(() => checkCartProduct('/products/x', 'ebda.app'), Refused, 'another host is refused');
 assert.throws(() => checkCartProduct('/products/x', 'shop.myebda.com'), Refused);
 for (const bad of ['products/x', '//evil.example/x', '/../x', '/products/x?add=1', 'https://ameliaaurum.com/x', '/a b'])
