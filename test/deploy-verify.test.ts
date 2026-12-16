@@ -75,6 +75,16 @@ describe('deploy-verify', () => {
     const failedOnly = await runChecks({ ...base, fetchImpl: fakeFetch({ ...green, '/graphql': { data: { viewer: { accounts: [{ workersInvocationsScheduled: [{ sum: { requests: 1 }, dimensions: { status: 'exception' } }] }] } } } }) });
     expect(byName(failedOnly, 'one tick seen').ok).toBe(false);
   });
+  it('a 200 with GraphQL errors fails check 4 and names the first error, never the token', async () => {
+    const errs = { data: null, errors: [{ message: 'authz: the token tok-secret-123 does not have access to the path Bearer tok-secret-123' }, { message: 'second' }] };
+    const r = await runChecks({ ...base, cfToken: 'tok-secret-123', fetchImpl: fakeFetch({ ...green, '/graphql': errs }) });
+    const t = byName(r, 'one tick seen');
+    expect(t.ok).toBe(false);
+    expect(t.detail).toContain('(status 200): authz: the token [token] does not have access to the path Bearer [token]');
+    expect(t.detail).not.toContain('second');
+    const empty = byName(await runChecks({ ...base, fetchImpl: fakeFetch({ ...green, '/graphql': { data: { viewer: { accounts: [{}] } } } }) }), 'one tick seen');
+    expect(empty.detail).toContain('no workersInvocationsScheduled rows');
+  });
   it('a check it cannot run is SKIP with the reason, never PASS; strict turns skips into failures', async () => {
     const r = await runChecks({ ...base, ghToken: undefined, cfToken: undefined, fetchImpl: fakeFetch(green) });
     expect(byName(r, 'deploy job green')).toMatchObject({ ok: null, detail: expect.stringContaining('GH_TOKEN') });
