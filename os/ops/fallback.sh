@@ -277,10 +277,16 @@ start_loop() {
     [ -z "${FALLBACK_NO_GRACE:-}" ] && sleep 1
     local aw="${FALLBACK_ALIVE_WAIT:-3}"; [ -n "${FALLBACK_NO_GRACE:-}" ] && aw="${FALLBACK_ALIVE_WAIT:-0}"
     # fork-to-exec window: right after the fork `ps` can still show THIS script's command line (Linux CI: every loop looked dead at wait 0), so the child
-    # gets up to 5 s (a loaded CI VM took longer than 1 s: main run 49228768179 lost the first loop) to show up as the drain before it counts as gone
-    local tries=0; until pid_is_drain "$npid" "$name" || [ "$tries" -ge 50 ]; do sleep 0.1; tries=$((tries+1)); done
+    # gets a BOUNDED poll (default 30 s, FALLBACK_START_TENTHS tenths of a second; it returns the moment the drain shows up) to appear as the drain before it
+    # counts as gone: a loaded CI VM took longer than 1 s, then longer than 5 s (main run 49680055971: the loop was alive 1 s after `on` had already reported it
+    # gone, and its state was removed under it)
+    # (a pid that no longer exists can never come back: that ends the wait at once)
+    local tries=0; until pid_is_drain "$npid" "$name" || ! kill -0 "$npid" 2>/dev/null || [ "$tries" -ge "${FALLBACK_START_TENTHS:-300}" ]; do sleep 0.1; tries=$((tries+1)); done
     [ "$aw" -gt 0 ] 2>/dev/null && sleep "$aw"
     if ! pid_is_drain "$npid" "$name"; then
+      # the loop we started (this literal pid) may still come up after the window: it must not run on without its state (we say NOT RUNNING and
+      # remove the switch), so it is stopped here, never left as an untracked drain
+      kill "$npid" 2>/dev/null
       rm -f "$FB/$name.pid"
       # A failed FIRST start leaves nothing behind (no marker, no switch): a later normal drain must not hold PRs. A failed RESTART keeps BOTH the switch (the
       # next poll may try again, 5 an hour) and the reviewed-only marker: mode stays on, so a drain launched by launchd meanwhile must still obey FALLBACK-REVIEWED-1.

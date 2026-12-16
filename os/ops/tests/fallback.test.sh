@@ -90,8 +90,10 @@ sleep 1
 { [ "$(wc -l < "$T/drain.args" | tr -d ' ')" = 2 ] && grep -q 't-wa: refused, its gate' "$T/on.out"; } && pass "a repo whose gate file is missing is refused (no drain, no default gate)" || { fail "wa refusal"; cat "$T/on.out"; }
 grep -q '"A check", "B check"' "$T/drain.req" && pass "the foundation's required-checks JSON reaches drain as DRAIN_REQUIRED_JSON" || { fail "required json"; cat "$T/drain.req"; }
 grep -q -- '--freeze' "$T/drain.args" && fail "freeze present" || pass "no --freeze (fallback only merges)"
+# bounded poll (20 s), never a bare sleep: on a loaded runner the loop's state shows a moment after `on` returned
+for _i in $(seq 1 200); do [ -f "$T/state/drain/t-store.enabled" ] && [ -s "$T/state/fallback/t-store.pid" ] && alive "$(cat "$T/state/fallback/t-store.pid")" && break; sleep 0.1; done
 { [ -f "$T/state/drain/t-store.enabled" ] && [ ! -f "$T/state/drain/t-store.stop" ] && [ "$(cat "$T/state/fallback/mode")" = on ]; } && pass "on: enabled file touched, stop file absent, mode=on" || { fail "on state"; diag; }
-P1="$(cat "$T/state/fallback/t-store.pid")"; alive "$P1" && pass "recorded pid is live" || { fail "pid not live"; diag; }
+P1="$(cat "$T/state/fallback/t-store.pid" 2>/dev/null)"; alive "$P1" && pass "recorded pid is live" || { fail "pid not live"; diag; }
 [ "$rc" = 0 ] && pass "on exits 0 when at least one loop runs" || fail "on rc=$rc"
 
 [ "$(grep -c -- '--reviewed-only' "$T/drain.args")" = 2 ] && [ -f "$T/state/drain/t-store.reviewed-only" ] && pass "every loop gets --reviewed-only, and the marker makes any other drain of the repo obey it" || { fail "reviewed-only"; cat "$T/drain.args"; }
