@@ -23,6 +23,15 @@ describe('release', () => {
   it('is independent of key order and tool order is significant only by content', async () => {
     expect(canonicalJson({ b: 1, a: { d: 1, c: 2 } })).toBe(canonicalJson({ a: { c: 2, d: 1 }, b: 1 }));
   });
+  it('a Date is its ISO string, so two different dates hash differently (it used to canonicalize to {})', async () => {
+    const a = new Date('2026-12-01T00:00:00.000Z');
+    const b = new Date('2026-12-16T00:00:00.000Z');
+    expect(canonicalJson(a)).toBe('"2026-12-01T00:00:00.000Z"');
+    expect(canonicalJson({ at: a })).not.toBe(canonicalJson({ at: b }));
+    expect(await sha256Hex(canonicalJson({ at: a }))).not.toBe(await sha256Hex(canonicalJson({ at: b })));
+    expect(canonicalJson({ at: a })).toBe(canonicalJson({ at: new Date(a.getTime()) }));
+    expect(canonicalJson(new Date(Number.NaN))).toBe('null'); // as JSON.stringify spells an invalid Date
+  });
   it('sha256Hex matches the known vector', async () => {
     expect(await sha256Hex('abc')).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
   });
