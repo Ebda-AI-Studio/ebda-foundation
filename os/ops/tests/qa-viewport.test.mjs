@@ -1,6 +1,6 @@
 // qa-viewport unit tests that need no browser (redirect rule), plus the overflow self-check that does (QA_VIEWPORT_BROWSER=1).
 import assert from 'node:assert';
-import { hostAllowed, offListHosts, frameVerdict, measureFixture, requestVerdict, ADD_BUTTON_NAME, isCartAddRequest, cartAddVerdict, checkCartProduct, cartHostAllowed, Refused, MAX_CART_WRITES } from '../qa-viewport.mjs';
+import { hostAllowed, offListHosts, frameVerdict, measureFixture, requestVerdict, DECLINE_COOKIES_NAME, UNAVAILABLE_BUTTON_NAME, dismissCookieBanner, pickFirstInStockOption, withFixturePage, ADD_BUTTON_NAME, isCartAddRequest, cartAddVerdict, checkCartProduct, cartHostAllowed, Refused, MAX_CART_WRITES } from '../qa-viewport.mjs';
 
 // --- the allow rules of the cart run (requestVerdict): read-only everywhere, one cart write during the add click on the QA store
 const add = { cart: true, phase: 'add', writesLeft: MAX_CART_WRITES };
@@ -49,6 +49,16 @@ for (const ok of ['Add to cart', 'Add to bag', 'Add to Cart', 'add to cart', 'إ
   assert.ok(ADD_BUTTON_NAME.test(ok), `the add button "${ok}" is found`);
 for (const no of ['Add to wishlist', 'Add to compare', 'إضافة للمفضلة', 'إضافة إلى المقارنة', 'أضف الكل إلى السلة', 'Added to cart', 'اتضاف للسلة', 'Pre-order', 'Buy now', 'Checkout', 'ضيف قسم'])
   assert.ok(!ADD_BUTTON_NAME.test(no), `"${no}" is not the add button`);
+// --- the cookie banner: only the privacy-preserving choice is ever clicked (Ebda's banner: «رفض الكل» / «قبول» / «تخصيص»)
+for (const ok of ['رفض الكل', 'رفض', 'Reject all', 'Decline', 'Essential only', 'necessary only'])
+  assert.ok(DECLINE_COOKIES_NAME.test(ok), `"${ok}" is the decline choice`);
+for (const no of ['قبول', 'قبول الكل', 'Accept', 'Accept all', 'تخصيص', 'Customise', 'اعرف المزيد', 'إضافة للسلة'])
+  assert.ok(!DECLINE_COOKIES_NAME.test(no), `"${no}" is never clicked`);
+// --- what the add button reads when it cannot be used
+for (const ok of ['غير متوفر', 'نفدت الكمية', 'Out of stock', 'Sold out'])
+  assert.ok(UNAVAILABLE_BUTTON_NAME.test(ok), `"${ok}" is the unavailable label`);
+assert.ok(!UNAVAILABLE_BUTTON_NAME.test('إضافة للسلة') && !UNAVAILABLE_BUTTON_NAME.test('Add to cart'));
+console.log('PASS: cookie decline and unavailable labels');
 // --- the add's outcome comes from the RESPONSE, not from the request being let through
 assert.equal(isCartAddRequest('POST', `${A}/api/v1/stores/s1/cart/items`), true);
 assert.equal(isCartAddRequest('GET', `${A}/api/v1/stores/s1/cart/items`), false);
@@ -124,6 +134,44 @@ if (process.env.QA_VIEWPORT_BROWSER === '1') {
   assert.equal(fx.tapTargets.underMin, 1, 'effective: the 48 px ::after rescues the stretched link, the plain one stays small');
   assert.ok(fx.tapTargets.items[0].el.includes('nopseudo'), 'the plain link is the one reported');
   assert.equal(fx.tapTargets.items[0].effectiveWidth, 20);
+  // the cookie banner is declined (never accepted or customised); no banner is 'none'
+  const banner = (extra = '') => `<!doctype html><meta name="viewport" content="width=device-width"><body style="margin:0">
+    <main><p>page</p><button id="add" style="margin-top:700px">إضافة للسلة</button></main>
+    <div role="dialog" aria-label="إعدادات ملفات الارتباط" id="ck" style="position:fixed;bottom:0;left:0;right:0;background:#fff;padding:12px">
+      <button id="accept" onclick="window.__c='accept';document.getElementById('ck').remove()">قبول</button>
+      <button id="decline" onclick="window.__c='decline';document.getElementById('ck').remove()">رفض الكل</button>
+      <button id="custom" onclick="window.__c='custom'">تخصيص</button>${extra}</div></body>`;
+  await withFixturePage(banner(), 390, async page => {
+    assert.equal(await dismissCookieBanner(page), 'declined');
+    assert.equal(await page.evaluate(() => window.__c), 'decline', 'only the decline button was clicked');
+    assert.equal(await dismissCookieBanner(page), 'none', 'no banner left: nothing to do');
+  });
+  await withFixturePage('<!doctype html><body><button>إضافة للسلة</button></body>', 390, async page => {
+    assert.equal(await dismissCookieBanner(page), 'none', 'a page with no banner');
+  });
+  // a banner with only accept / customise is left alone
+  await withFixturePage('<!doctype html><body><div role="dialog"><button onclick="window.__c=1">قبول</button><button onclick="window.__c=2">تخصيص</button></div></body>', 390, async page => {
+    assert.equal(await dismissCookieBanner(page), 'none');
+    assert.equal(await page.evaluate(() => window.__c), undefined, 'nothing was clicked');
+  });
+  // a required option: the first IN-STOCK choice is picked, a disabled one never; the wishlist toggle is not an option
+  await withFixturePage(
+    `<!doctype html><body><button aria-pressed="false" aria-label="إضافة للمفضلة">♡</button>
+     <div role="radiogroup"><button role="radio" aria-checked="false" disabled>صغير</button><button role="radio" aria-checked="false" id="b" onclick="window.__o='b'">كبير</button></div></body>`,
+    390,
+    async page => {
+      assert.equal(await pickFirstInStockOption(page), true);
+      assert.equal(await page.evaluate(() => window.__o), 'b', 'the in-stock option was chosen');
+    }
+  );
+  await withFixturePage('<!doctype html><body><select><option value="">اختر</option><option value="s" disabled>S</option><option value="m">M</option></select></body>', 390, async page => {
+    assert.equal(await pickFirstInStockOption(page), true);
+    assert.equal(await page.evaluate(() => document.querySelector('select').value), 'm', 'the first enabled option');
+  });
+  await withFixturePage('<!doctype html><body><div role="radiogroup"><button role="radio" aria-checked="false" disabled>صغير</button><button role="radio" aria-checked="false" disabled>كبير</button></div></body>', 390, async page => {
+    assert.equal(await pickFirstInStockOption(page), false, 'every option out of stock: nothing to pick');
+  });
+  console.log('PASS: cookie decline and option pick on fixtures');
   console.log('PASS: tap-target self-check (sr-only ignored, pseudo-element hit area counted)');
   console.log('PASS: overflow self-check (wide fixture reports overflow, fitting and scroller fixtures do not)');
 } else {
