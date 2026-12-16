@@ -1,0 +1,1 @@
+- FLOW-OPT-1 v3 (docs/standard/delivery-flow.md): parts 16-20: session trailer on every commit, bring a waiting approved PR up to date before the stamp, show the error before guessing the fix, budgets keep headroom + flaky queue-only tests are findings, cost stays bounded by design (per-plan caps on all stores, cost per 100 stores).

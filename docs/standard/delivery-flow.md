@@ -80,6 +80,26 @@ An ETA names which numbers are measured (counts from the script, merge and close
 
 Every change of method lands here (foundation first), in the decisions log, and in the agents' memory in the same step, so the next session starts optimized.
 
+## 16. Every commit carries the session trailer
+
+Every commit an agent makes ends with its session trailer (`Claude-Session: …`). The merge gate refuses a sensitive-path PR whose head commit lacks it (reviewer != author cannot be proven), and adding it later costs a push, a CI run and a fresh review.
+
+## 17. An approved PR that waited is brought up to date before the stamp
+
+A PR that sat approved while main moved can fail fresh checks for reasons that are not its own (baselines, migration numbers, budgets). Merge main into it (merge commit with the trailer, never a force-push of a reviewed branch), let CI run, review the new head, then stamp. Keep approved PRs moving into the queue so they do not age.
+
+## 18. Show the error before guessing the fix
+
+When a check fails without saying why, the first fix makes it say why; the real fix comes after. 2026-12-16: the deploy check's hidden error looked like a missing token permission (which would have meant changing a secret); once printed it was a wrong query field. A guessed fix of the same query was then blocked by review because it guessed the data shape too.
+
+## 19. Budgets have headroom; a flaky queue-only test is a finding
+
+A size or time budget that sits exactly at main's current value fails every PR by a few bytes; keep explicit headroom (recorded with the owner's decision) and keep the check that matters for users (startup time) strict. A test that runs only in the merge queue and fails intermittently (timing gates, races) ejects good PRs: open a finding, make it deterministic, and have it print the server's answer.
+
+## 20. Cost stays bounded by design
+
+Every feature that stores or computes per store has a per-plan cap applied to all stores (existing and new), measured usage, and a projected cost per 100 stores; the platform bill is reviewed against those projections. A store over a cap keeps its data and stops growing until it upgrades.
+
 ## Ebda wiring (enforcers, constitution rule 2)
 
 | Part | Enforcer | State |
