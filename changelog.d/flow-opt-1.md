@@ -1,0 +1,1 @@
+- FLOW-OPT-1 (docs/standard/delivery-flow.md, docs/rulings/FLOW-OPT-1.md, docs/RULINGS.md): the delivery flow standard: measure first, preflight before every push, review in parallel with CI, one chain per PR, land before launching more, split verifiers, design after repeated rounds, ask Ahmad at once, computed ETA.
