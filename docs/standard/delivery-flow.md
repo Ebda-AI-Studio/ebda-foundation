@@ -34,7 +34,7 @@ A merge chain refuses to start when one is already running on that PR. Chains ru
 
 ## 5. Land before launching more
 
-Respect the open-PR cap (M05). When open PRs near the cap, merge first, then open. Build in groups (one PR per group of rows), and split a group when one part needs a stricter review (money, auth) so the rest is not held by it.
+Respect the open-PR cap (M05, amended by CAP-P1-1216: 20 NON-DRAFT open PRs). When open PRs near the cap, merge first, then open. Urgent work never waits on the cap: a P1 finding, money, security or red-main fix starts with `WT_PRIORITY=p1` (allowed and logged); waiting on a WIP limit for a P1 is the waste the cap exists to prevent. Build in groups (one PR per group of rows), and split a group when one part needs a stricter review (money, auth) so the rest is not held by it.
 
 ## 6. Verification is split by tool, and kept ahead of merges
 
@@ -58,5 +58,5 @@ An ETA states which numbers are measured (counts from the script, merge and clos
 |---|---|---|
 | 2. Preflight | `scripts/ci/preflight.sh` in each product + PR body check requiring `## Preflight` (warn-only first) | being added in ebda-store (2026-12-16) |
 | 3, 4. Parallel review, one chain per PR | the controller's chain script (review in parallel, same-head stamp, refuses a second chain) | controller script; move into `os/ops/` next |
-| 5. Open-PR cap | `new-task-worktree.sh` cap check (M05) | enforced |
+| 5. Open-PR cap + p1 pass | `os/ops/new-task-worktree.sh` cap check (M05, CAP-P1-1216), `os/ops/tests/new-task-worktree.test.sh` | enforced |
 | 1, 6, 7, 8, 9 | | stated-only (controller procedure, `loop/LOOP.md`) |

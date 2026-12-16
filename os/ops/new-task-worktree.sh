@@ -65,10 +65,15 @@ fi
 # PR-CAP-EXISTING-1 (Ahmad 2026-12-14): above the cap a NEW branch is still refused, but a branch that already has an OPEN PR in
 # this repo is allowed (a fixer must be able to resume work on a PR that is already counted). Looked up with
 # `gh pr list --head "$BRANCH" --state open`; if that lookup errors or finds nothing, behave as before (refuse at the cap).
-CAP="${OS_OPEN_PR_CAP:-15}"
+# CAP-P1-1216 (Ahmad 2026-12-16: "remove the cap or raise in those situations"): drafts do not count (they hold no review/CI
+# slot), and urgent work never waits on the cap: WT_PRIORITY=p1 (P1 finding, money, security, red main) is allowed over it
+# and logged. Default cap raised 15 -> 20 (os/config/os.env).
+CAP="${OS_OPEN_PR_CAP:-20}"
 SLUGPATH="$(git -C "$ROOT" remote get-url origin 2>/dev/null | sed -E 's#/+$##; s#^.*[:/]([^/:]+/[^/]+)$#\1#; s#\.git$##')"
-if [ "${WT_FORCE:-0}" != "1" ] && [ -n "$SLUGPATH" ]; then
-  open_n="$(gh pr list --repo "$SLUGPATH" --state open --limit 200 --json number --jq length 2>/dev/null || true)"
+if [ "${WT_PRIORITY:-}" = "p1" ]; then
+  printf 'ALLOWED regardless of the open-PR cap: WT_PRIORITY=p1 for %s (CAP-P1-1216).\n' "$BRANCH" >&2
+elif [ "${WT_FORCE:-0}" != "1" ] && [ -n "$SLUGPATH" ]; then
+  open_n="$(gh pr list --repo "$SLUGPATH" --state open --limit 200 --json number,isDraft --jq '[.[] | select(.isDraft | not)] | length' 2>/dev/null || true)"
   case "$open_n" in ''|*[!0-9]*) ;; *)
     if [ "$open_n" -gt "$CAP" ]; then
       existing_pr="$(gh pr list --repo "$SLUGPATH" --state open --head "$BRANCH" --json number --jq '.[0].number // empty' 2>/dev/null || true)"
