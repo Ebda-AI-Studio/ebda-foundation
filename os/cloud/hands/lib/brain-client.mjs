@@ -26,7 +26,8 @@ export function brainClient({ url, token, runId, fetchImpl = fetch }) {
   return {
     call,
     getRun: (runId) => call('GET', `/hands/runs/${encodeURIComponent(runId)}`),
-    claim: (provider, max) => call('POST', '/hands/claim', { provider, max }),
+    /** auth 'api': this Mac runs on the API key, so it gets PR repairs only and no weekly plan limit applies (only while the release is live) */
+    claim: (provider, max, auth) => call('POST', '/hands/claim', { provider, max, ...(auth ? { auth } : {}) }),
     outcome: (jobId, o) => call('POST', `/hands/jobs/${encodeURIComponent(jobId)}/outcome`, o),
     usage: (u) => call('POST', '/hands/usage', u),
     /** HANDS-COORD: the live controller leases ({leases:[{repo, holder, expiresAt}]}) */

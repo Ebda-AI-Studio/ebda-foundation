@@ -41,11 +41,14 @@ export function validateConfig(c) {
   for (const [slug, r] of Object.entries(c.repos)) {
     if (!/^[\w.-]+\/[\w.-]+$/.test(slug)) return `repo key ${slug} must be owner/name`;
     if (!isArgv(r?.test)) return `${slug}: test must be a non-empty argv array (the repo's own affected-tests command)`;
-    for (const k of ['install', 'mergeGate', 'format']) if (r[k] !== undefined && !isArgv(r[k])) return `${slug}: ${k} must be an argv array`;
+    // prTest: the test command of a PR repair (the tests the PR can affect); without it a repair runs `test`
+    for (const k of ['install', 'mergeGate', 'format', 'prTest']) if (r[k] !== undefined && !isArgv(r[k])) return `${slug}: ${k} must be an argv array`;
     if (r.mergeGate?.some((a) => a.includes('{dir}'))) return `${slug}: mergeGate must not read the edited tree ({dir}); use {base_workflows}`;
     if (r.defaultBranch !== undefined && typeof r.defaultBranch !== 'string') return `${slug}: defaultBranch must be a string`;
     if (r.protectedPaths !== undefined && !(Array.isArray(r.protectedPaths) && r.protectedPaths.every((g) => typeof g === 'string' && g && !g.startsWith('/')))) return `${slug}: protectedPaths must be repo-relative globs`;
   }
+  // approvalLogins: whose approval makes a PR worth a paid repair, and whose PRs the hands repair (brain and hands read the same list)
+  if (c.approvalLogins !== undefined && !(Array.isArray(c.approvalLogins) && c.approvalLogins.every((l) => typeof l === 'string' && /^[\w-]{1,39}$/.test(l)))) return 'approvalLogins must be a list of GitHub logins';
   for (const k of ['jobCapMin', 'runCapMin', 'maxTurns', 'usageThresholdPct']) {
     if (c[k] !== undefined && !(Number.isInteger(c[k]) && c[k] > 0)) return `${k} must be a positive integer`;
   }

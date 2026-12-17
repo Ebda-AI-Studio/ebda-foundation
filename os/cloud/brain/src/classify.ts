@@ -85,6 +85,10 @@ export function classifyFinding(f: Finding): Classification {
     return { lane: 'nightly', reason: `advisory ${why}`, mergePolicy: sensitive ? 'pr-and-question' : 'auto-when-gate-green' };
   }
 
+  // a PR repair names its areas itself (hands/lib/pr-triage.mjs): any area at all waits for Ahmad's own answer
+  if (kind === 'pr-stuck' && (f.touches ?? []).length) {
+    return { lane: 'question', reason: `it touches ${f.touches!.join(', ')}`, mergePolicy: 'pr-and-question' };
+  }
   if (matches(DESTRUCTIVE, f)) {
     return { lane: 'question', reason: 'destructive or irreversible class: never acted on unattended', mergePolicy: 'pr-and-question' };
   }

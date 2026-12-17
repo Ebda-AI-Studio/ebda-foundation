@@ -41,7 +41,9 @@ export function mayWork(job) {
   if (isDestructive(job.finding) && job.answer !== 'proceed') {
     return { ok: false, reason: 'destructive or irreversible class without an explicit proceed answer: never acted on unattended' };
   }
-  if (hits(SENSITIVE, job.finding ?? {}) && job.answer !== 'proceed') {
+  // a PR names its areas in `touches` (lib/pr-triage.mjs): any area at all needs the answer, whatever its spelling
+  const prArea = String(job.finding?.kind ?? '').toLowerCase() === 'pr-stuck' && (job.finding?.touches ?? []).length > 0;
+  if ((prArea || hits(SENSITIVE, job.finding ?? {})) && job.answer !== 'proceed') {
     return { ok: false, reason: 'HANDS-COORD: touches money, auth, deploy config or production data; Ahmad decides (answer proceed to let the hands open a PR)' };
   }
   return { ok: true, reason: 'ok' };

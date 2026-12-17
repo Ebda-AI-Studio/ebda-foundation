@@ -8,6 +8,19 @@ function tail(s) {
   return s.length > CAP ? s.slice(-CAP) : s;
 }
 
+const started = new Set(); // the process groups this module started and that are still alive
+
+/** Stop every child group that is still running (the runner itself was told to stop). Literal pids only. */
+export function killStarted(sig = 'SIGTERM') {
+  for (const pid of started) {
+    try {
+      process.kill(-pid, sig);
+    } catch {
+      /* already gone */
+    }
+  }
+}
+
 /**
  * exec(cmd, args, { cwd, env, timeoutMs, onLine }) -> { code, stdout, stderr, timedOut }
  * onLine(line) receives each stdout line as it arrives (stream-json parsing).
@@ -34,6 +47,7 @@ export function exec(cmd, args = [], opts = {}) {
       resolve({ code: 127, stdout: '', stderr: String(e?.message ?? e), timedOut: false });
       return;
     }
+    if (child.pid) started.add(child.pid);
     const kill = (sig) => {
       try {
         process.kill(-child.pid, sig);
@@ -68,6 +82,7 @@ export function exec(cmd, args = [], opts = {}) {
       stderr = tail(stderr + String(e?.message ?? e));
     });
     child.on('close', (code) => {
+      started.delete(child.pid);
       if (timer) clearTimeout(timer);
       if (opts.onLine && buf.trim()) opts.onLine(buf);
       resolve({ code: code ?? (timedOut ? 124 : 1), stdout, stderr, timedOut });

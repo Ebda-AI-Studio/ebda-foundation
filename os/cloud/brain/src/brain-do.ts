@@ -248,7 +248,12 @@ export class BrainDO extends DurableObject<Env> {
     if (existing) {
       const status = String(existing.status);
       const seen = () => this.sql.exec('UPDATE findings SET last_seen = ?, seen_count = seen_count + 1 WHERE fp = ?', now, fp);
-      if (ACTIVE.has(status)) {
+      // HANDS-REPAIR-1: a PR that is broken again at ANOTHER head is a new job at once (the cool-down and 'waiting' would leave it for a day, or forever),
+      // and so is one whose job was cancelled when the switch went off. The same head again is not. The hands' ledger caps the attempts per head and PR.
+      const repair = f.kind === 'pr-stuck' && f.detail?.approved === true;
+      const heldByAhmad = repair && !!this.row(`SELECT 1 AS x FROM jobs WHERE fp = ? AND answer = 'hold'`, fp);
+      const again = repair && !heldByAhmad && (status === 'resolved' || (['waiting', 'failed', 'done'].includes(status) && evidence !== String(existing.evidence)));
+      if (ACTIVE.has(status) && !again) {
         seen();
         if (c.alert && status === 'digest') await this.mirrorAlert(fp, f, c.reason, now); // an incident already open before LOOP-WATCH-2
         this.sql.exec('UPDATE findings SET data = ?, evidence = ? WHERE fp = ?', data, evidence, fp);
@@ -260,7 +265,7 @@ export class BrainDO extends DurableObject<Env> {
       // N-1: a watcher's "config missing" note that was resolved (it ran configured) and is raised again means the config is gone AGAIN:
       // no cool-down, no evidence check, or the post-deploy gate would read a regression as clear
       const gapAgain = f.kind === 'monitor-unconfigured' && status === 'resolved';
-      if (status === 'held' || (!gapAgain && (!cooled || evidence === String(existing.evidence)))) {
+      if (status === 'held' || heldByAhmad || (!gapAgain && !again && (!cooled || evidence === String(existing.evidence)))) {
         seen();
         return { fp, deduped: true, reopened: false, lane: existing.lane as Lane, reason: String(existing.reason), jobId: null };
       }
@@ -291,7 +296,8 @@ export class BrainDO extends DurableObject<Env> {
     }
     const jobId = uid('job');
     if (c.lane === 'question') {
-      const destructive = /destructive/.test(c.reason);
+      const prRepair = f.kind === 'pr-stuck';
+      const destructive = prRepair || /destructive/.test(c.reason); // silence is never a yes for a PR that touches money, sign-in or data
       const qid = uid('q');
       this.sql.exec(
         `INSERT INTO jobs (id, fp, lane, merge_policy, status, created_at) VALUES (?, ?, 'nightly', ?, 'awaiting_answer', ?)`,
@@ -299,7 +305,7 @@ export class BrainDO extends DurableObject<Env> {
       );
       this.sql.exec(
         `INSERT INTO questions (id, fp, job_id, text, options, default_opt, reversible, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
-        qid, fp, jobId, `${f.title}${f.repo ? ` (${f.repo})` : ''}: ${c.reason}. Open a PR for it?`, JSON.stringify(['proceed', 'hold']),
+        qid, fp, jobId, `${f.title}${f.repo ? ` (${f.repo})` : ''}: ${c.reason}. ${prRepair ? 'May the hands repair it?' : 'Open a PR for it?'}`, JSON.stringify(['proceed', 'hold']),
         destructive ? 'hold' : 'proceed', destructive ? 0 : 1, now,
       );
       this.sql.exec(`UPDATE findings SET status = 'question' WHERE fp = ?`, fp);
@@ -777,6 +783,11 @@ export class BrainDO extends DurableObject<Env> {
     return { released: true, until };
   }
 
+  /** HANDS-REPAIR-1: is `/fallback on --hands` live? Only then do approved PRs become repairs and may the Mac claim them on the API key. */
+  handsReleased(now: number = Date.now()): boolean {
+    return this.macReleased(now);
+  }
+
   /** Why the Mac's claims are refused right now, or null (what a claim would see). */
   macHalted(now: number = Date.now()): string | null {
     return this.halted(true, now);
@@ -838,7 +849,8 @@ export class BrainDO extends DurableObject<Env> {
    */
   private async startRun(kind: RunKind, jobs: HandsJob[], capMin: number, now: number, provider: HandsProvider = this.hands): Promise<HandsBatch | null> {
     // F-01 backstop: whatever path got here (urgent, nightly, Mac claim), a halted brain starts nothing
-    if (this.halted()) return null;
+    // (a Mac claim is judged as one: without `mac` here the release of /fallback on --hands let a claim in and this line threw it out again)
+    if (this.halted(provider.name.startsWith('mac'), now)) return null;
     const runId = uid('run');
     // model routing: one alias per job; opus only when flagged AND under the daily cap (otherwise sonnet). Recorded per run.
     let opusToday = this.getMeta<number>(`opus:${dayKey(now)}`) ?? 0;
@@ -1006,12 +1018,13 @@ export class BrainDO extends DurableObject<Env> {
   }
 
   /** Mac fallback: the mac-local hands claim queued nightly work themselves when awake. */
-  async claim(providerName: string, max: number, now: number = Date.now()): Promise<HandsBatch | { refused: string }> {
+  async claim(providerName: string, max: number, now: number = Date.now(), auth?: 'api'): Promise<HandsBatch | { refused: string }> {
     const stop = this.halted(providerName.startsWith('mac'), now);
     if (stop) return { refused: stop };
+    if (auth === 'api') return this.claimRepairs(max, now);
     // F-07: the Mac has a daily job cap too (it spends Ahmad's own plan quota); counted from the jobs claimed today
     const macCap = intVar(this.env.HANDS_MAC_JOBS_PER_DAY, 5);
-    const claimedToday = this.rows(`SELECT id FROM runs WHERE provider LIKE 'mac%' AND day = ?`, dayKey(now)).reduce((a, r) => a + (this.getMeta<number>(`run:jobs:${r.id}`) ?? 1), 0);
+    const claimedToday = this.rows(`SELECT id FROM runs WHERE provider LIKE 'mac%' AND provider != 'mac-api' AND day = ?`, dayKey(now)).reduce((a, r) => a + (this.getMeta<number>(`run:jobs:${r.id}`) ?? 1), 0);
     if (claimedToday >= macCap) return { refused: `mac claim cap ${macCap}/day reached` };
     max = Math.min(max, macCap - claimedToday);
     const guard = this.usage(now, true);
@@ -1023,6 +1036,24 @@ export class BrainDO extends DurableObject<Env> {
     const jobs = this.unleased(this.jobsFor(`j.status = 'queued' AND j.lane = 'nightly'${mac} ORDER BY j.created_at LIMIT ${n}`), now);
     if (!jobs.length) return { refused: 'queue empty' };
     const recorder: HandsProvider = { name: providerName, start: async (b) => ({ runId: b.runId, provider: providerName, startedAt: now }) };
+    return (await this.startRun('nightly', jobs, 45, now, recorder)) ?? { refused: 'could not record the run' };
+  }
+
+  /**
+   * HANDS-REPAIR-1: the Mac on the API key. It gets approved PR repairs and NOTHING else from the queue, newest PR first, two per run (the run cap is two
+   * job caps). No weekly plan limit and no jobs-per-day cap: both protect Ahmad's Claude plan, which this run does not use (OS-FALLBACK-2: no daily cap;
+   * the waste guards are the limit). Ruling 4b-5 (no third-party text on the Mac) still holds: pr-shepherd marks only same-repo PRs opened by an approval
+   * login, and only while the release is live.
+   */
+  private async claimRepairs(max: number, now: number): Promise<HandsBatch | { refused: string }> {
+    if (!this.macReleased(now)) return { refused: 'the API-key hands are not switched on (/fallback on --hands)' };
+    const ready = (j: HandsJob) => j.finding.detail?.approved === true && (!(j.finding.touches ?? []).length || j.answer === 'proceed');
+    const jobs = this.unleased(this.jobsFor(`j.status = 'queued' AND j.lane = 'nightly' AND f.kind = 'pr-stuck'`), now)
+      .filter(ready)
+      .sort((a, b) => (b.finding.rankAt ?? 0) - (a.finding.rankAt ?? 0))
+      .slice(0, Math.max(1, Math.min(max, 2)));
+    if (!jobs.length) return { refused: 'no approved PR is waiting for a repair' };
+    const recorder: HandsProvider = { name: 'mac-api', start: async (b) => ({ runId: b.runId, provider: 'mac-api', startedAt: now }) };
     return (await this.startRun('nightly', jobs, 45, now, recorder)) ?? { refused: 'could not record the run' };
   }
 

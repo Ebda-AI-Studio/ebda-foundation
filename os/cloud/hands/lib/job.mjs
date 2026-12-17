@@ -10,9 +10,11 @@
 import { chmod, cp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fill } from './config.mjs';
-import { diffAllowsAutoMerge, FORMAT_KINDS, PROTECTED, protectedFor, scanSecrets } from './diffcheck.mjs';
+import { diffAllowsAutoMerge, FORMAT_KINDS, MANIFESTS, PROTECTED, protectedFor, scanSecrets, TESTS } from './diffcheck.mjs';
 import { asSandbox, cloneUrl, gitEnv, prepareJobSecrets, SAFE_GIT, untrustedEnv } from './git.mjs';
 import { HANDS_MAY_MERGE, mayAutoMerge, mayWork } from './policy.mjs';
+import { failedLogs } from './pr-read.mjs';
+import { touchesOf } from './pr-triage.mjs';
 import { buildPrompt, CANNOT_FIX } from './prompt.mjs';
 import { applyChanges, treeDiff } from './tree.mjs';
 import { expectedApiKeySource } from './auth.mjs';
@@ -38,7 +40,7 @@ export function claudePermissionArgs(cfg, repoCfg, kind) {
   if (!DEP_KINDS.has(kind)) deny.push('**/package.json');
   const denyRules = deny.flatMap((p) => [`Edit(./${p})`, `Write(./${p})`]);
   if (cfg.sandboxed) return [...CLAUDE_ISOLATION, '--permission-mode', 'bypassPermissions', '--disallowedTools', denyRules.join(',')];
-  const allow = ['Read(./**)', 'Edit(./**)', 'Write(./**)', 'Glob', 'Grep', `Bash(${repoCfg.test.join(' ')}:*)`];
+  const allow = ['Read(./**)', 'Edit(./**)', 'Write(./**)', 'Glob', 'Grep', `Bash(${((kind === 'pr-stuck' && repoCfg.prTest) || repoCfg.test).join(' ')}:*)`];
   return [...CLAUDE_ISOLATION, '--permission-mode', 'acceptEdits', '--allowedTools', allow.join(','), '--disallowedTools', [...denyRules, 'WebFetch', 'WebSearch'].join(',')];
 }
 
@@ -135,10 +137,15 @@ export async function runJob(job, ctx) {
   try {
     out = await runJobCore(job, ctx, acc);
   } finally {
-    // OS-FALLBACK-2: an attempt counts the moment the job ends, whatever the outcome (waste-guard.mjs)
-    try { ctx.waste?.record(job.id); } catch { /* the ledger write must not turn a finished job into a failure */ }
     // the meter is closed whatever happened (a thrown error must not leave the forwarder accepting calls for a finished job)
     if (acc.metered === undefined) acc.metered = ctx.meter?.end(job.id) ?? null;
+    // OS-FALLBACK-2: an attempt counts the moment the job ends, whatever the outcome; a paid run without a reading keeps the whole per-job budget
+    const usd = !acc.claudeRan ? 0 : Number.isFinite(acc.usage?.costUsd) ? acc.usage.costUsd : ctx.jobBudgetUsd ?? 0;
+    try {
+      ctx.waste?.record(job.id, { usd, result: !out ? 'error' : out.status === 'pr_opened' ? 'repair pushed' : `${out.status}: ${String(out.note ?? '').slice(0, 140)}` });
+    } catch {
+      /* the ledger write must not turn a finished job into a failure */
+    }
   }
   // every outcome after a Claude run says it ran and what it cost: from the forwarder's meter when it saw any call (the real usage of every
   // response), else from the result event (forwarder off). A job that ran Claude with NO reading at all is flagged so the brain charges the
@@ -205,9 +212,15 @@ async function runJobCore(job, ctx, acc) {
     if (dirty) return { status: 'could_not_fix', note: dirty };
     const secrets = await prepareJobSecrets(T);
     // OS-FALLBACK-2 (hands on an API key, no dollar cap): waste guards on an existing PR (lib/waste-guard.mjs); only in that mode (ctx.waste)
+    const ghRead = () => ({ cwd: T, env: { PATH: env.PATH, HOME: T, GH_CONFIG_DIR: secrets.ghConfigDir, ...(ghToken ? { GH_TOKEN: ghToken } : {}), GH_PROMPT_DISABLED: '1' }, timeoutMs: step(60_000) });
+    let live = null; // the PR as it is NOW, read and judged again right before money is spent
     if (prMode && ctx.waste) {
-      const wg = await ctx.waste.gate(job.id, slug, prHead, exec, { cwd: T, env: { PATH: env.PATH, HOME: T, GH_CONFIG_DIR: secrets.ghConfigDir, ...(ghToken ? { GH_TOKEN: ghToken } : {}), GH_PROMPT_DISABLED: '1' }, timeoutMs: step(60_000) }, repoCfg.requireLabels ?? []);
+      const wg = await ctx.waste.gate(job.id, slug, Number.isInteger(job.finding.detail?.pr) ? job.finding.detail.pr : prHead, exec, ghRead(), repoCfg.requireLabels ?? []);
       if (!wg.ok) return wg.kind === 'requeue' ? { status: 'skipped_usage', note: `waste-guard: ${wg.reason}; back to the queue, nothing touched` } : { status: 'could_not_fix', note: `waste-guard: ${wg.reason}; nothing touched` };
+      if (wg.pr.head !== prHead || wg.triage.state !== prState) return { status: 'could_not_fix', note: `waste-guard: PR #${wg.pr.number} changed since the job was made (now ${wg.triage.state}); nothing touched` };
+      // the job's own `touches` may be older than the PR: the live file list decides
+      if (wg.triage.ask && job.answer !== 'proceed') return { status: 'could_not_fix', note: `question: HANDS-COORD: PR #${wg.pr.number} touches ${wg.triage.touches.join(', ')}; the hands work on it only after Ahmad's own answer` };
+      live = wg;
     }
     const git = (cwd, args, o = {}) => exec('git', [...safe, ...args], { cwd, timeoutMs: step(), env: gitEnv(env, secrets, { token: ghToken, auth: o.auth }) });
     const url = cloneUrl(cfg.gitHost ?? 'https://github.com', slug, ghToken);
@@ -216,11 +229,20 @@ async function runJobCore(job, ctx, acc) {
     const cloneBranch = prMode ? prHead : base;
     const depth = prMode ? [] : ['--depth', '1'];
     // PR mode, conflicting: merge the base into the head WITHOUT committing, so Claude resolves the markers (same in the commit tree)
+    // Both trees merge the SAME base commit: the base moves while Claude works, and a newer base in the commit tree would make every commit that
+    // landed in between look like something Claude removed, so the push would have undone them.
+    let mergeSha = null;
     const prPrepare = async (dir) => {
-      if (!prMode || prState !== 'conflicting') return null;
+      if (!prMode || (prState !== 'conflicting' && !repoCfg.prTest && !live)) return null;
       let m = await git(dir, ['fetch', 'origin', `+refs/heads/${base}:refs/remotes/origin/${base}`], { auth: true });
       if (m.code !== 0) return `fetch of ${base} failed: ${oneLine(m.stderr)}`;
-      m = await git(dir, ['-c', `user.name=${cfg.gitName}`, '-c', `user.email=${cfg.gitEmail}`, 'merge', '--no-commit', '--no-ff', `origin/${base}`]);
+      if (prState !== 'conflicting') return null;
+      if (!mergeSha) {
+        m = await git(dir, ['rev-parse', `refs/remotes/origin/${base}`]);
+        if (m.code !== 0 || !/^[0-9a-f]{7,64}$/.test(m.stdout.trim())) return `could not read the tip of ${base}`;
+        mergeSha = m.stdout.trim();
+      }
+      m = await git(dir, ['-c', `user.name=${cfg.gitName}`, '-c', `user.email=${cfg.gitEmail}`, 'merge', '--no-commit', '--no-ff', mergeSha]);
       return m.code === 0 || m.code === 1 ? null : `merge of ${base} failed: ${oneLine(m.stderr || m.stdout)}`;
     };
     let r = await git(jobDir, ['clone', ...depth, '--single-branch', '--branch', cloneBranch, url, W], { auth: true });
@@ -228,18 +250,77 @@ async function runJobCore(job, ctx, acc) {
     r = await git(W, ['rev-parse', 'HEAD']);
     const baseSha = r.stdout.trim();
     if (r.code !== 0 || !/^[0-9a-f]{7,64}$/.test(baseSha)) return { status: 'could_not_fix', note: 'could not read the base commit' };
+    // the approval is for ONE commit: a push between the reading and the clone means nobody approved what is checked out here
+    if (live && baseSha !== live.pr.headSha) return { status: 'could_not_fix', note: `waste-guard: ${prHead} moved after it was read; the checkout is not the approved commit, nothing touched` };
     const prepW = await prPrepare(W);
     if (prepW) return { status: 'could_not_fix', note: prepW };
+    const extraP = [...protectedFor(repoCfg), ...(cfg.osRepoSlug && slug.toLowerCase() === cfg.osRepoSlug.toLowerCase() ? [/^os\//] : [])];
+    const isProtected = (p) => PROTECTED.test(p) || extraP.some((re) => re.test(p));
+    // I-8: the PR's CI runs with the repo's secrets (a hands PR is same-repo). Where a PR-triggered workflow lets PR code reach one, nothing is pushed
+    // at all: ask instead. Fails closed. Returns the refusal or null.
+    const secretsReach = async (dir) => {
+      if (!(await exists(dir))) return null;
+      const x = await exec('python3', ['-I', join(cfg.osHome, 'ops', 'lib', 'merge_gate.py'), 'secrets-exposure', dir], { timeoutMs: step(60_000) });
+      let exposed = null;
+      try {
+        exposed = JSON.parse(x.stdout);
+      } catch {}
+      if (x.code !== 0 || !Array.isArray(exposed)) return 'question: could not check the repo workflows for secrets reachable from a PR; nothing pushed';
+      return exposed.length ? `question: a PR-triggered workflow lets PR code reach repo secrets (${exposed.slice(0, 3).join(', ')}), so a hands PR's CI would run with them; nothing pushed` : null;
+    };
+
+    // 1b. A PR repair: everything that would stop the push anyway is asked BEFORE Claude is paid (the push checks below still run).
+    let conflicts = [];
+    let logs = [];
+    let installed = false;
+    if (prMode) {
+      const reach = await secretsReach(join(W, '.github', 'workflows'));
+      if (reach) return { status: 'could_not_fix', note: reach };
+      if (live) {
+        // CI runs the branch MERGED with the base, so an old branch with older workflows does not get past the check either
+        const M = join(jobDir, 'main-workflows');
+        await mkdir(M, { recursive: true });
+        r = await git(W, [`--work-tree=${M}`, 'restore', `--source=refs/remotes/origin/${base}`, '--worktree', '--', '.github/workflows']);
+        const baseReach = r.code === 0 ? await secretsReach(join(M, '.github', 'workflows')) : `question: could not read the workflows of ${base}; nothing pushed`;
+        if (baseReach) return { status: 'could_not_fix', note: baseReach };
+      }
+      if (prState === 'conflicting') {
+        const stages = new Map(); // path -> which sides exist: '2' ours, '3' theirs
+        for (const l of (await git(W, ['ls-files', '-u', '-z'])).stdout.split('\0').filter(Boolean)) {
+          const [meta, path] = l.split('\t');
+          stages.set(path, `${stages.get(path) ?? ''}${meta.split(' ')[2]}`);
+        }
+        conflicts = [...stages.keys()];
+        if (!conflicts.length) return { status: 'could_not_fix', note: `${prHead} merges with ${base} without a conflict now; Claude was not started` };
+        const closed = conflicts.find((p) => isProtected(p) || MANIFESTS.test(p));
+        if (closed) return { status: 'could_not_fix', note: `question: the conflict is in ${closed}, which the hands never change; Claude was not started` };
+        const gone = conflicts.find((p) => !(stages.get(p).includes('2') && stages.get(p).includes('3')));
+        if (gone) return { status: 'could_not_fix', note: `question: one side deleted ${gone} and the other changed it, a person decides; Claude was not started` };
+      }
+      if (live && prState === 'failed-checks') {
+        logs = (await failedLogs(exec, slug, live.pr.checks, live.triage.failed, ghRead())).filter((l) => !scanSecrets(l.logEnd).length);
+        if (!logs.length) return { status: 'could_not_fix', note: `the logs of ${live.triage.failed.slice(0, 3).join(', ')} cannot be read; Claude was not started on a guess` };
+      }
+      // the Mac has one user, so the dependencies can be there before Claude runs the tests (the container installs as another user, step 5)
+      if (live && repoCfg.install && !cfg.sandboxUser) {
+        const a = fill(repoCfg.install, { dir: W, repo: slug, base });
+        r = await runUntrusted(a[0], a.slice(1), { timeoutMs: left(), role: 'tests' });
+        if (r.code !== 0) return { status: r.timedOut ? 'timed_out' : 'could_not_fix', note: `install failed, Claude was not started: ${oneLine(r.stderr || r.stdout)}` };
+        installed = true;
+      }
+    }
     if (cfg.sandboxUser) await exec('chown', ['-R', `${cfg.sandboxUser}:${cfg.sandboxUser}`, W], { timeoutMs: step(60_000) });
 
     // 2. Claude Code, headless, capped; token through fd 3 (not the env); no GitHub credential at all
-    const prompt = buildPrompt(job, repoCfg, slug);
+    const evidence = conflicts.length ? { conflicts } : logs.length ? { failingChecks: live.triage.failed, logs } : null;
+    const prompt = buildPrompt(job, repoCfg, slug, undefined, evidence);
     let result = null;
     let badAuthSource = null;
     // model routing: the brain's per-job choice (haiku | sonnet | opus), else the configured default; recorded with the cost
     const alias = MODELS.has(job.model) ? job.model : cfg.claudeModel;
     const model = MODEL_IDS[alias] ?? alias; // the pinned model id, so the price table matches what is billed
     acc.model = model;
+    if (live) ctx.waste.begin(job.id, ctx.jobBudgetUsd); // throws when the attempt cannot be written down: then nothing is paid
     acc.claudeRan = true;
     ctx.meter?.begin({ id: job.id, model, budgetUsd: ctx.jobBudgetUsd });
     const table = priceTable(env);
@@ -248,10 +329,12 @@ async function runJobCore(job, ctx, acc) {
     // credential: api -> the placeholder + the loopback forwarder (it holds the real key), or the key itself when the forwarder is off;
     // max -> the OAuth token on fd 3; login (Mac) -> nothing, the CLI's own login
     const authEnv = mode === 'api' || mode === 'mac-api' ? (cfg.anthropicBaseUrl ? { ANTHROPIC_BASE_URL: cfg.anthropicBaseUrl, ANTHROPIC_API_KEY: cfg.anthropicPlaceholderKey } : { ANTHROPIC_API_KEY: creds.apiKey }) : creds.claudeToken ? { CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR: '3' } : {};
+    // mac-api: an empty config dir, so Ahmad's own settings, memory and instructions are not loaded (tokens on every turn) and cannot steer the repair
+    const ownConfig = mode === 'mac-api' ? { CLAUDE_CONFIG_DIR: join(jobDir, 'claude-config') } : {};
     r = await runUntrusted(cfg.claudeBin, ['-p', prompt, '--output-format', 'stream-json', '--verbose', '--model', model, '--max-turns', String(cfg.maxTurns), ...((mode === 'api' || mode === 'mac-api') && ctx.jobBudgetUsd ? ['--max-budget-usd', ctx.jobBudgetUsd.toFixed(2)] : []), ...claudePermissionArgs(cfg, repoCfg, kind)], {
       timeoutMs: left(),
       ...(mode === 'max' && creds.claudeToken ? { fd3: creds.claudeToken } : {}),
-      extraEnv: { CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1', DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(cfg.maxOutputTokens ?? 16000), ANTHROPIC_SMALL_FAST_MODEL: model, CLAUDE_CODE_SUBAGENT_MODEL: model, ...authEnv },
+      extraEnv: { CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1', DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(cfg.maxOutputTokens ?? 16000), ANTHROPIC_SMALL_FAST_MODEL: model, CLAUDE_CODE_SUBAGENT_MODEL: model, ...ownConfig, ...authEnv },
       onLine: (line) => {
         let ev;
         try {
@@ -305,18 +388,31 @@ async function runJobCore(job, ctx, acc) {
     if (!changes.length) return { status: 'could_not_fix', note: 'claude made no change' };
     // HANDS-COORD: never push a change to files an open PR already changes (a controller or another job owns them). Fail closed.
     const ghEnvEarly = { PATH: env.PATH, HOME: T, GH_CONFIG_DIR: secrets.ghConfigDir, ...(ghToken ? { GH_TOKEN: ghToken } : {}), GH_PROMPT_DISABLED: '1' };
-    const overlap = await openPrOverlap(exec, slug, changes.map((c) => c.path), prMode ? prHead : null, { cwd: T, env: ghEnvEarly, timeoutMs: step(60_000) });
+    // A file this PR itself already changes is this PR's business, however many others change it too (most conflicts are in exactly such files).
+    const own = new Set([...(live?.pr.files ?? []), ...conflicts]);
+    const foreign = changes.map((c) => c.path).filter((p) => !own.has(p));
+    const overlap = foreign.length ? await openPrOverlap(exec, slug, foreign, prMode ? prHead : null, { cwd: T, env: ghEnvEarly, timeoutMs: step(60_000) }) : null;
     if (overlap) return { status: 'could_not_fix', note: `HANDS-COORD: ${overlap}; nothing pushed` };
 
     if (prMode) {
       // PROTECTED paths and the repo's own protectedPaths never change on a PR branch either (CI, env, agent instructions, hands config)
-      const extraP = [...protectedFor(repoCfg), ...(cfg.osRepoSlug && slug.toLowerCase() === cfg.osRepoSlug.toLowerCase() ? [/^os\//] : [])];
-      const hit = changes.find((c) => PROTECTED.test(c.path) || extraP.some((re) => re.test(c.path)));
+      const hit = changes.find((c) => isProtected(c.path));
       if (hit) return { status: 'could_not_fix', note: `question: the fix would touch protected path ${hit.path}; nothing pushed` };
+      // a repair may not wander into money, sign-in, deletion, deploy config or production data the PR itself never touched
+      const areas = live && job.answer !== 'proceed' ? touchesOf(foreign) : [];
+      if (areas.length) return { status: 'could_not_fix', note: `question: HANDS-COORD: the repair would also touch ${areas.join(', ')}; nothing pushed` };
+      const open = conflicts.find((p) => {
+        const c = changes.find((x) => x.path === p);
+        return !c || (c.type === 'write' && /^(<{7}|>{7}) /m.test(c.buf.toString('utf8')));
+      });
+      if (open) return { status: 'could_not_fix', note: `the conflict in ${open} is not resolved; nothing pushed` };
+      const SKIPPED = /\b(it|test|describe)\.(skip|todo|only)\b/;
+      const dropped = changes.find((c) => TESTS.test(c.path) && (c.type === 'delete' || (SKIPPED.test(c.buf.toString('utf8')) && !SKIPPED.test(c.base?.toString('utf8') ?? ''))));
+      if (dropped) return { status: 'could_not_fix', note: `question: the repair deletes or skips a test (${dropped.path}); nothing pushed` };
     }
 
     // 5. the repo's own install + affected tests, in the work tree, no credential
-    if (repoCfg.install) {
+    if (repoCfg.install && !installed) {
       const a = fill(repoCfg.install, { dir: W, repo: slug, base });
       // N-3b: a postinstall is the repo's (or a dependency's) code, so it runs as the tests uid with the tree handed to it first,
       // never as Claude's uid (which would let it plant ~/.claude settings or hooks for the next run)
@@ -327,7 +423,7 @@ async function runJobCore(job, ctx, acc) {
     }
     // from here on the tree belongs to the tests' uid: that code can no longer touch the Claude uid's files or memory
     if (cfg.testUser) await chownTo(cfg.testUser);
-    const t = fill(repoCfg.test, { dir: W, repo: slug, base });
+    const t = fill((prMode && repoCfg.prTest) || repoCfg.test, { dir: W, repo: slug, base });
     r = await runUntrusted(t[0], t.slice(1), { timeoutMs: left(), role: 'tests' });
     if (r.timedOut) return { status: 'timed_out', note: 'tests hit the cap' };
     if (r.code !== 0) return { status: 'could_not_fix', note: `tests failed after the fix: ${oneLine(r.stdout + r.stderr)}` };
@@ -337,23 +433,17 @@ async function runJobCore(job, ctx, acc) {
     if (FORMAT_KINDS.has(kind)) formatting = await verifyFormattingOnly({ changes, repoCfg, W, cfg, runUntrusted, exec, step, left });
 
     // 7. secret scan of the diff + PR text before anything leaves the box
-    const title = `fix(os): ${String(job.finding.title ?? job.finding.kind).replace(/\s+/g, ' ').slice(0, 80)}`.slice(0, 100);
-    const summary = oneLine(text, 1500) || 'Automated fix by the Ebda OS hands.';
+    // a commit on somebody's PR branch follows the repos' commit rules: lowercase subject, body lines under 100 characters
+    const title = prMode ? (prState === 'conflicting' ? `fix: resolve the conflicts with ${base}` : 'fix: repair the failing checks') : `fix(os): ${String(job.finding.title ?? job.finding.kind).replace(/\s+/g, ' ').slice(0, 80)}`.slice(0, 100);
+    const said = oneLine(text, 1500) || 'Automated fix by the Ebda OS hands.';
+    const summary = prMode ? said.replace(/(.{1,96})(?:\s+|$)/g, '$1\n').trim() : said;
     const body = `${summary}\n\nFinding: ${job.finding.kind} ${job.finding.key}${job.finding.url ? `\n${job.finding.url}` : ''}\nJob: ${job.id}`;
     const leak = await secretScan({ changes, title, body, T, exec, cfg, step });
     if (leak) return { status: 'could_not_fix', note: `question: secret scan hit (${leak}); nothing pushed` };
 
-    // 7b. I-8: the PR's CI runs with the repo's secrets (a hands PR is same-repo). If a PR-triggered workflow of the BASE branch lets PR code
-    // reach one, nothing is pushed at all: ask instead. Checked on the pristine base workflows, never the edited tree. Fails closed.
-    if (await exists(BW)) {
-      r = await exec('python3', ['-I', join(cfg.osHome, 'ops', 'lib', 'merge_gate.py'), 'secrets-exposure', BW], { timeoutMs: step(60_000) });
-      let exposed = null;
-      try {
-        exposed = JSON.parse(r.stdout);
-      } catch {}
-      if (r.code !== 0 || !Array.isArray(exposed)) return { status: 'could_not_fix', note: 'question: could not check the repo workflows for secrets reachable from a PR; nothing pushed' };
-      if (exposed.length) return { status: 'could_not_fix', note: `question: a PR-triggered workflow lets PR code reach repo secrets (${exposed.slice(0, 3).join(', ')}), so a hands PR's CI would run with them; nothing pushed` };
-    }
+    // 7b. I-8 again, on the pristine workflows of the fresh clone, never the edited tree
+    const reach = await secretsReach(BW);
+    if (reach) return { status: 'could_not_fix', note: reach };
 
     // 8. commit from the fresh tree, explicit paths only, hooks off; then it must be clean
     await applyChanges(C, changes);
