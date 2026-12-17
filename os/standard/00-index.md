@@ -303,7 +303,7 @@ Cross-reference so `dream-standard-drift.sh` (which matches the memory-file slug
 
 - `~/.claude/CLAUDE.md` — the 15 code-quality rules
 - `~/.claude/PRODUCTION-SAAS-BUILD-PLAYBOOK.md` — 16-section playbook
-- `~/.claude/projects/-Users-ahmadsharaf/memory/reference-iceberg-audit.md` — 38-term audit
-- `~/.claude/projects/-Users-ahmadsharaf/memory/reference-audit-fleet-and-build-playbook.md`
-- `~/.claude/projects/-Users-ahmadsharaf/memory/` — 15-layer grading matrix
+- `~/.claude/projects/<home-slug>/memory/reference-iceberg-audit.md` — 38-term audit
+- `~/.claude/projects/<home-slug>/memory/reference-audit-fleet-and-build-playbook.md`
+- `~/.claude/projects/<home-slug>/memory/` — 15-layer grading matrix
 - `storefront-locale-routes.md` — every storefront route keeps the locale prefix (cart/checkout/account/search too, never a redirect to the unprefixed path); sitemap = all public pages x locales with hreflang + lastmod, robots names it. Born from the Amelia QA store 2026-11-11.

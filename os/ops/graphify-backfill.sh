@@ -19,7 +19,7 @@ set -uo pipefail
 # had a single behavioural test. Defaults to the real CLI.
 CLAUDE_BIN="${CLAUDE_BIN:-claude}"
 HERE="$HOME/.claude/scripts"
-MEMDIR="$HOME/.claude/projects/-Users-ahmadsharaf/memory"
+MEMDIR="$HOME/.claude/projects/$(printf '%s' "$HOME" | tr '/' '-')/memory" # the project dir is the home path with / turned into -
 G="$MEMDIR/graphify-out/graph.json"
 STATE="$HOME/.whisky-os-state"
 LAST="$STATE/graph-backfill-last"

@@ -234,7 +234,7 @@ A production audit is not one pass; it's a fleet of focused lenses. Run the rele
 | **Admin-endpoint-connection** | Every admin UI action maps to a working endpoint | Dead buttons / 404s. |
 | **Redundancy / consolidation** | Same setting editable in 2+ places; orphaned pages | UX clarity = competitive value; found social-links + announcement + hero split-brains and 5 orphaned pages on a predecessor product. |
 
-**The Iceberg Audit** is the structured 38-term verification pass that bundles many of these — dispatch it as a single Sonnet sub-agent (skeleton + term list in `~/.claude/projects/-Users-ahmadsharaf/memory/reference-iceberg-audit.md`). Run cadence: MVP→first customer (always), quarterly on every prod project, after any P0, and when a new standing rule is added.
+**The Iceberg Audit** is the structured 38-term verification pass that bundles many of these — dispatch it as a single Sonnet sub-agent (skeleton + term list in `~/.claude/projects/<home-slug>/memory/reference-iceberg-audit.md`). Run cadence: MVP→first customer (always), quarterly on every prod project, after any P0, and when a new standing rule is added.
 
 ---
 

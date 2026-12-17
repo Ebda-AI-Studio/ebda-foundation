@@ -14,7 +14,7 @@
 # terminalTitleFromRename:true) reflects the project being worked in.
 #
 # Edge cases handled:
-#   - $PWD = $HOME (no project)        → skip rename (would be "ahmadsharaf")
+#   - $PWD = $HOME (no project)        → skip rename (would be the user name)
 #   - $PWD under ~/Downloads / Desktop → skip rename (transient dirs)
 #   - basename starts with .           → skip rename (hidden dir)
 #   - basename empty / "/" / null      → skip rename

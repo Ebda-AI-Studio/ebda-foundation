@@ -31,7 +31,7 @@ incidents (see each file's `sources:` frontmatter line) rather than invented bes
 ## Structure
 
 Each rule pack follows the same shape, mirroring ECC's `rules/` convention and Ahmad's own memory-file
-style (`feedback-*.md` in `~/.claude/projects/-Users-ahmadsharaf/memory/`):
+style (`feedback-*.md` in `~/.claude/projects/<home-slug>/memory/`):
 
 - **Must Always** — non-negotiable practices, each with the "why" (the failure mode it prevents)
 - **Must Never** — anti-patterns that have caused a real incident, not theoretical risks
@@ -51,7 +51,7 @@ composes with in a `Cross-links:` line at the bottom.
 
 ## Maintenance
 
-When a new dated lesson lands in `~/.claude/projects/-Users-ahmadsharaf/memory/feedback-*.md` that is
+When a new dated lesson lands in `~/.claude/projects/<home-slug>/memory/feedback-*.md` that is
 language/framework-specific (not cross-cutting), fold it into the matching rule pack here in the same
 pass — per the standing "one rolled-up file per theme" memory-rollup rule, not as a new file. If a
 lesson doesn't fit any of the five existing packs and recurs across ≥2 projects, that's the bar for

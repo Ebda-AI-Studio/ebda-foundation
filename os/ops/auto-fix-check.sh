@@ -7,7 +7,7 @@
 #
 # Called from three places:
 #   - Layer A: in-session CronCreate (Claude Code REPL while open)
-#   - Layer B: launchd plist  (~/Library/LaunchAgents/com.ahmadsharaf.auto-fix.plist)
+#   - Layer B: launchd plist  (~/Library/LaunchAgents/com.<owner>.auto-fix.plist)
 #   - Layer C: GitHub Actions auto-fix-watchdog.yml (cloud-side escalation only)
 #
 # Safety:

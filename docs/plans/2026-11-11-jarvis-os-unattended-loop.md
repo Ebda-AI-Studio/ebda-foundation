@@ -83,7 +83,7 @@ Facts, checked against what is known and marked:
 
 ## 6. The learning loop
 Every lesson ends in BOTH halves, in the same session:
-- (a) a global memory file in `~/.claude/projects/-Users-ahmadsharaf/memory/` whose body contains the sentinel **"indexed in global MEMORY.md"** and is indexed in the root MEMORY.md (one line per theme);
+- (a) a global memory file in `~/.claude/projects/<home-slug>/memory/` whose body contains the sentinel **"indexed in global MEMORY.md"** and is indexed in the root MEMORY.md (one line per theme);
 - (b) an enforcing guard or test in `os/standard/` (+ `os/ops/` script or CI check) picked up by `dream-standard-drift.sh`, citing `sources: <slug>`.
 Every AI on this Mac then loads it: Claude sessions and `claude -p` hands via `~/.claude` (installed by `os/install.sh`), Codex via the generated `~/AGENTS.md`. `encode-lesson.sh` drafts the detector; hands open the PR; a lesson with only one half is flagged by the dream cycle as an open finding.
 
