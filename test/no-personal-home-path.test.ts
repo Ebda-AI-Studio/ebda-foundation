@@ -28,6 +28,7 @@ describe('no personal home path in a tracked text file, except the placeholders'
     const files = execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\0').filter(Boolean);
     const hits: string[] = [];
     for (const f of files) {
+      if (f === 'test/no-personal-home-path.test.ts') continue; // its own examples of a home path
       if (/\.(png|jpe?g|gif|webp|woff2?|ico|pdf|zip|mp4)$/i.test(f)) continue;
       let text: string;
       try { text = readFileSync(resolve(ROOT, f), 'utf8'); } catch { continue; }
