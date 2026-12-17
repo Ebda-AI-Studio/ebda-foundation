@@ -1,0 +1,1 @@
+- AUDIT-WAIVER-1217 (.github/audit-allow.json, test/audit-allow.test.ts, os/cloud/brain and os/cloud/hands package-lock.json): the withdrawn picomatch waiver (GHSA-fc5q-39xc-vjpf) is removed instead of extended, and the brain and hands lockfiles move vite 8.3.6 -> 8.3.8 (GHSA-p4f5-76q4-ffq7), lockfile only
