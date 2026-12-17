@@ -31,6 +31,17 @@ describe('parseHelpFrontMatter', () => {
     expect(data.title).toBe('a: b');
     expect(data.capabilities).toEqual(['a.b@2', 'c.d@1']);
   });
+  it('reads the YAML doubled quote inside a single-quoted scalar, in a value and in a list item', () => {
+    const { data } = parseHelpFrontMatter("---\ntitle: 'Your customers'' data'\nnote: 'it''s ''fine'''\ncapabilities:\n  - 'a''b@1'\n---\n");
+    expect(data.title).toBe("Your customers' data");
+    expect(data.note).toBe("it's 'fine'");
+    expect(data.capabilities).toEqual(["a'b@1"]);
+  });
+  it('reads backslash escapes of a quote and a backslash inside a double-quoted scalar, and leaves a single-quoted backslash alone', () => {
+    const { data } = parseHelpFrontMatter('---\ntitle: "say \\"hi\\" \\\\ ok"\nraw: \'a\\b\'\n---\n');
+    expect(data.title).toBe('say "hi" \\ ok');
+    expect(data.raw).toBe('a\\b');
+  });
   it('no front matter returns empty data', () => expect(parseHelpFrontMatter('# hi')).toEqual({ data: {}, body: '# hi' }));
 });
 

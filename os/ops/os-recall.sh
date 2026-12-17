@@ -17,7 +17,7 @@
 command -v os_config_load >/dev/null 2>&1 && os_config_load
 set -uo pipefail
 
-MEMDIR="$HOME/.claude/projects/-Users-ahmadsharaf/memory"
+MEMDIR="$HOME/.claude/projects/$(printf '%s' "$HOME" | tr '/' '-')/memory" # the project dir is the home path with / turned into -
 MEM_GRAPH="$MEMDIR/graphify-out/graph.json"
 VAULT="$OS_PROJECTS_DIR/calude code meomry"
 VAULT_GRAPH="$VAULT/graphify-out/graph.json"

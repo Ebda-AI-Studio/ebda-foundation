@@ -15,7 +15,7 @@
 # the one-line classify.sh change this implies.
 #
 # ALGORITHM:
-#   1. Corpus = ~/.claude/projects/-Users-ahmadsharaf/memory/feedback-*.md
+#   1. Corpus = ~/.claude/projects/<home-slug>/memory/feedback-*.md
 #      + every <Ebda business folder>/{internal-projects,clients}/*/memory/feedback-*.md (scoped, and its
 #      grouped _clients/_personal/_landing-pages siblings). TCC-guarded.
 #   2. Cluster feedback files by theme: tokenize the filename (minus the

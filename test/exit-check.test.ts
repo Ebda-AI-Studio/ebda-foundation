@@ -121,8 +121,8 @@ describe("loop/exit-check.sh", () => {
     );
     expect(run({ X_OPEN: "1" }).stdout).toMatch(/FAIL {2}6 brain: 1 open/);
   });
-  it('6 reads the Keychain item by service, whatever its account (USER=ahmadsharaf, not "ahmad")', () => {
-    const r = run({ EBDA_OS_DASH_PASSWORD: "", USER: "ahmadsharaf" });
+  it('6 reads the Keychain item by service, whatever its account (USER=jane.doe, not a short first name)', () => {
+    const r = run({ EBDA_OS_DASH_PASSWORD: "", USER: "jane.doe" });
     expect(r.stdout).not.toMatch(/no dashboard password/);
     expect(r.stdout).toMatch(/PASS {2}6 brain/);
   });

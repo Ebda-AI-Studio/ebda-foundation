@@ -25,8 +25,9 @@ set -uo pipefail
 # had a single behavioural test. Defaults to the real CLI.
 CLAUDE_BIN="${CLAUDE_BIN:-claude}"
 
-REGISTRY="$HOME/.claude/projects/-Users-ahmadsharaf/memory/reference-ecosystem-research-registry.md"
-CACHE_DIR="$HOME/.claude/projects/-Users-ahmadsharaf/memory/ecosystem-research"
+MEMDIR="$HOME/.claude/projects/$(printf '%s' "$HOME" | tr '/' '-')/memory" # the project dir is the home path with / turned into -
+REGISTRY="$MEMDIR/reference-ecosystem-research-registry.md"
+CACHE_DIR="$MEMDIR/ecosystem-research"
 LOG_DIR="$HOME/.claude/logs"
 LOG_FILE="$LOG_DIR/ecosystem-research-cron.log"
 PLIST_PATH="$HOME/Library/LaunchAgents/com.ahmad.ecosystem-research.plist"

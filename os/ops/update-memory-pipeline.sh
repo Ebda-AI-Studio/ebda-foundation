@@ -69,7 +69,9 @@ exec > >(tee -a "$LOG") 2>&1
 EXTRACT="${EXTRACT:-${GRAPHIFY_FALLBACK:-skip}}"
 
 VAULT="$OS_PROJECTS_DIR/calude code meomry"
-GLOBAL_MEM="$HOME/.claude/projects/-Users-ahmadsharaf/memory"
+# Claude Code names a project dir after its path with every / turned into - (for the home dir that is the home slug)
+HOME_SLUG="$(printf '%s' "$HOME" | tr '/' '-')"
+GLOBAL_MEM="$HOME/.claude/projects/${HOME_SLUG}/memory"
 GRAPHIFY=$HOME/.local/bin/graphify
 PY=$HOME/.local/share/uv/tools/graphifyy/bin/python
 DRY_RUN=0
@@ -378,7 +380,7 @@ mirror_scoped_to_vault() {
   # propagate into Mac's local view BEFORE the forward-sync step. The
   # accidental-edit protection above (step 1) only applies to root files,
   # NOT subdirs — accidental edits to other-machine subdirs aren't a real
-  # scenario (Mac never edits files inside `C--Users-moze1/`).
+  # scenario (Mac never edits files inside `C--Users-<name>/`).
   for vault_subdir in "$VAULT/_claude-memory/"*/; do
     [ -d "$vault_subdir" ] || continue
     local subname
@@ -417,11 +419,11 @@ mirror_scoped_to_vault() {
   cat > "$VAULT/_claude-memory/README.md" <<EOF
 # DO NOT EDIT FILES IN THIS FOLDER
 
-This folder is **auto-mirrored** from \`~/.claude/projects/-Users-ahmadsharaf/memory/\` by \`~/.claude/scripts/update-memory-pipeline.sh\` on every "update memory" run.
+This folder is **auto-mirrored** from \`~/.claude/projects/<home-slug>/memory/\` by \`~/.claude/scripts/update-memory-pipeline.sh\` on every "update memory" run.
 
 ## Editing rules
 
-- **Always edit the source**: \`~/.claude/projects/-Users-ahmadsharaf/memory/<filename>.md\`
+- **Always edit the source**: \`~/.claude/projects/<home-slug>/memory/<filename>.md\`
 - **Edits made directly here are recoverable but discouraged.** The pipeline runs \`rsync --update\` to back-propagate any newer file from this folder to the source before forward-syncing — so an accidental edit doesn't get silently nuked. But:
   - Two-way sync conflicts (you edit here AND I edit source between runs) resolve by mtime, not merge.
   - The git commit captures whatever the latest state is after sync.
@@ -825,7 +827,7 @@ main() {
       if [ -z "$proj_path" ]; then
         echo "FAIL: project scope needs path or slug arg"; exit 2
       fi
-      [ -d "$proj_path" ] || proj_path="$HOME/.claude/projects/-Users-ahmadsharaf-Desktop-projects-${proj_path}/memory"
+      [ -d "$proj_path" ] || proj_path="$HOME/.claude/projects/${HOME_SLUG}-Desktop-projects-${proj_path}/memory"
       refresh_graph "$proj_path" "project($(basename "$proj_path"))"
       validate_index "$proj_path" "project($(basename "$proj_path"))"
       ;;
