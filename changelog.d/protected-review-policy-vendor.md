@@ -1,0 +1,1 @@
+- Include the protected review policy loader in the pinned Foundation ops vendor set.
