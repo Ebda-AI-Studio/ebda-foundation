@@ -124,6 +124,7 @@ describe('sync --ops and legal (F8/F10)', () => {
       expect(statSync(join(target, 'scripts/foundation', f)).mode & 0o777).toBe(statSync(join(ROOT, 'ops', f)).mode & 0o777);
     }
     expect(lock.opsDir).toBe('scripts/foundation');
+    expect(lock.files['scripts/foundation/protected-provenance-policy.mjs']).toMatch(/^[0-9a-f]{64}$/);
     expect(Object.keys(lock.files).some((k) => k.endsWith('workflow-lint.mjs') || k.endsWith('host-lock.sh'))).toBe(false);
     expect(check(target)).toEqual([]);
   });
