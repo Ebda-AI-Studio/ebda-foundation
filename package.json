@@ -11,7 +11,7 @@
     "packages/*"
   ],
   "scripts": {
-    "test": "vitest run && node test/parity-fixture.mjs",
+    "test": "vitest run && node test/parity-fixture.mjs && node --test test/codex-merge-provenance.test.mjs",
     "typecheck": "tsc --noEmit",
     "lint:rules": "node ops/rules-lint.mjs",
     "lint:workflows": "node ops/workflow-lint.mjs .github/workflows && node ops/workflow-lint.mjs create/skeleton/.github/workflows"
