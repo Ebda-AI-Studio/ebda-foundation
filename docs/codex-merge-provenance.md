@@ -16,6 +16,10 @@ Require a separate code-review receipt that is published by the installed Codex 
 - Never trust pins, status, or review payloads supplied by a PR branch. Read GitHub metadata with trusted code and confirm the authenticated App is the repository's installed reviewer before enabling the alternate path.
 - Do not silently bypass a failed AI check. Any future adapter must publish only a real, independently verified review and still pass the repository's required checks.
 
+## Staged policy format
+
+The fixed trusted default-branch file `.github/protected-review-provenance.json` is absent by default. It can name native reviewers by immutable user IDs without any provider, or optionally specify a positive safe-integer `codexReviewerBotId`. An empty native list is valid only with an explicit bot pin. Parsing a pin does not verify an App installation, create an approval, or activate Codex review. Review the actual installation permissions, identity pin, and exact-head positive and negative evidence separately before enabling the optional App path.
+
 ## Rollout
 
 1. Review and test this preflight in Foundation. It only returns an evidence verdict, not a merge decision.

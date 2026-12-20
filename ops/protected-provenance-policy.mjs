@@ -9,11 +9,20 @@ const deny = reason => ({ ok: false, reason });
 function parsePolicy(bytes, repository, repositoryId) {
   if (typeof bytes !== 'string' || bytes.length > 8192) return null;
   const policy = JSON.parse(bytes);
-  if (!policy || JSON.stringify(Object.keys(policy).sort()) !==
-      JSON.stringify(['nativeReviewerIds', 'repository', 'repositoryId'])) return null;
-  const { nativeReviewerIds: ids } = policy;
+  if (!policy || typeof policy !== 'object' || Array.isArray(policy)) return null;
+  // JSON.parse keeps the last duplicate. Count decoded key tokens in the raw
+  // valid JSON first, so escaped aliases of a key cannot silently override it.
+  const keys = [...bytes.matchAll(/"(?:[^"\\]|\\.)*"([ \t\r\n]*:)?/g)]
+    .filter(match => match[1])
+    .map(match => JSON.parse(match[0].slice(0, -match[1].length)));
+  const allowed = ['nativeReviewerIds', 'repository', 'repositoryId', 'codexReviewerBotId'];
+  if (new Set(keys).size !== keys.length || keys.some(key => !allowed.includes(key))) return null;
+  const { nativeReviewerIds: ids, codexReviewerBotId: botId } = policy;
+  const hasBot = Object.hasOwn(policy, 'codexReviewerBotId');
   if (policy.repository !== repository || policy.repositoryId !== repositoryId ||
-      !Array.isArray(ids) || !ids.length || ids.length > 16 || new Set(ids).size !== ids.length ||
+      (hasBot && (!Number.isSafeInteger(botId) || botId < 1)) ||
+      !Array.isArray(ids) || (!ids.length && !hasBot) || ids.length > 16 ||
+      new Set(ids).size !== ids.length ||
       !ids.every(id => typeof id === 'string' && /^U_[A-Za-z0-9_-]+$/.test(id))) return null;
   return policy;
 }

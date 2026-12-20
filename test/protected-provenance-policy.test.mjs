@@ -28,7 +28,18 @@ for (const [name, mutate] of [
   ['missing opt-in', f => { f.github.fileAtCommit = async () => null; }],
   ['malformed policy', f => { f.github.fileAtCommit = async () => 'xxx'; }],
   ['incorrect repository ID', f => { f.policy.repositoryId = 'R_MISMATCH'; }],
-  ['unproven App adapter', f => { f.policy.app = { id: 123 }; }],
+  ['unknown App config key', f => { f.policy.app = { id: 123 }; }],
+  ['numeric-string bot ID', f => { f.policy.codexReviewerBotId = '123'; }],
+  ['null bot ID', f => { f.policy.codexReviewerBotId = null; }],
+  ['unsafe bot ID', f => { f.policy.codexReviewerBotId = Number.MAX_SAFE_INTEGER + 1; }],
+  ['zero bot ID', f => { f.policy.codexReviewerBotId = 0; }],
+  ['decimal bot ID', f => { f.policy.codexReviewerBotId = 1.5; }],
+  ['no reviewer types configured', f => { f.policy.nativeReviewerIds = []; }],
+  ['duplicate native reviewer ID', f => { f.policy.nativeReviewerIds.push('U_REVIEWER'); }],
+  ['duplicate bot keys in JSON', f => { f.github.fileAtCommit = async () =>
+    JSON.stringify(f.policy).replace('{', '{"codexReviewerBotId":1,"codexReviewerBotId":2,'); }],
+  ['duplicate escaped key alias', f => { f.github.fileAtCommit = async () =>
+    JSON.stringify(f.policy).replace('{', '{"repositoryI\\u0064":"wrong",'); }],
   ['reviewer names instead of immutable IDs', f => { f.policy.nativeReviewerIds = ['review-user']; }],
   ['fork head', f => { f.pull.head.repo = { node_id: 'R_FORK' }; }],
   ['non-default base', f => { f.pull.base.ref = 'feature'; }],
@@ -41,4 +52,13 @@ for (const [name, mutate] of [
   const f = fixture();
   mutate(f);
   assert.equal((await loadProtectedProvenancePolicy(f.github, target)).ok, false);
+});
+
+for (const ids of [[], ['U_REVIEWER']]) test('accepts optional bot with ' + ids.length + ' native reviewers', async () => {
+  const { github, policy } = fixture();
+  policy.nativeReviewerIds = ids;
+  policy.codexReviewerBotId = 123;
+  assert.deepEqual(await loadProtectedProvenancePolicy(github, target), {
+    ok: true, policy, baseCommit: tip
+  });
 });
