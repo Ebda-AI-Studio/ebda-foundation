@@ -37,9 +37,9 @@ for (const [name, mutate] of [
   ['no reviewer types configured', f => { f.policy.nativeReviewerIds = []; }],
   ['duplicate native reviewer ID', f => { f.policy.nativeReviewerIds.push('U_REVIEWER'); }],
   ['duplicate bot keys in JSON', f => { f.github.fileAtCommit = async () =>
-    JSON.stringify(f.policy).replace('{', '{"codexReviewerBotId":1,"codexReviewerBotId":2,'); }],
+    `{"codexReviewerBotId":1,"codexReviewerBotId":2,${JSON.stringify(f.policy).slice(1)}`; }],
   ['duplicate escaped key alias', f => { f.github.fileAtCommit = async () =>
-    JSON.stringify(f.policy).replace('{', '{"repositoryI\\u0064":"wrong",'); }],
+    `{"repositoryI\\u0064":"wrong",${JSON.stringify(f.policy).slice(1)}`; }],
   ['reviewer names instead of immutable IDs', f => { f.policy.nativeReviewerIds = ['review-user']; }],
   ['fork head', f => { f.pull.head.repo = { node_id: 'R_FORK' }; }],
   ['non-default base', f => { f.pull.base.ref = 'feature'; }],
