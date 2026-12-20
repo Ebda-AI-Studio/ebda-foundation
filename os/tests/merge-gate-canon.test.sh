@@ -253,5 +253,55 @@ for script in "$ROOT/ops/merge-gate.sh" "$ROOT/os/ops/merge-gate.sh"; do
   out="$(run_label "$script" "$T/labels-none" "" MERGE_GATE_MAIN_WORKFLOW=none MERGE_GATE_FILES_CMD="cat $T/files-ui" MERGE_GATE_AUTHOR_SESSION_CMD="cat $T/msg-author" MERGE_GATE_REVIEW_SESSION_CMD="false")"; rc=$?
   [ "$rc" = 2 ] && grep -q "reviewer separation check fails closed" <<<"$out" && ok "$n: failing gh on the review artifact read fails closed (exit 2)" || no "$n: failing reviewer lookup did not fail closed (rc=$rc): $out"
 done
+
+# An approved native result may replace the legacy session evidence only if the
+# verifier from the immutable base still passes and Ahmad's approval is present.
+review_repo="$T/store"
+mkdir -p "$review_repo/.github" "$review_repo/scripts/ci" "$review_repo/scripts/foundation" "$T/review-bin"
+git -C "$review_repo" init -q
+printf '{}\n' > "$review_repo/.github/protected-review-provenance.json"
+touch "$review_repo/scripts/ci/review-policy-github.mjs" "$review_repo/scripts/ci/review-provenance.mjs"
+touch "$review_repo/scripts/foundation/protected-provenance-policy.mjs"
+cat > "$review_repo/scripts/ci/protected-review.mjs" <<'JS'
+const [, , repo, number, head] = process.argv;
+const ok = repo === 'Ebda-AI-Studio/ebda-store' && number === '7' &&
+  head === 'aaaaaaa1bbbbbbb2ccccccc3ddddddd4eeeeeee5' && process.env.TEST_PROTECTED_REVIEW === 'approved';
+console.log(JSON.stringify({ ok, baseCommit: process.env.TEST_REVIEW_BASE }));
+JS
+git -C "$review_repo" add .github scripts
+git -C "$review_repo" -c user.name=fixture -c user.email=fixture@example.invalid commit -qm 'test: use trusted base fixture'
+review_base="$(git -C "$review_repo" rev-parse HEAD)"
+echo 'throw new Error("Working tree must not be read");' > "$review_repo/scripts/ci/protected-review.mjs"
+review_head=aaaaaaa1bbbbbbb2ccccccc3ddddddd4eeeeeee5
+jq --arg head "$review_head" '.headRefOid=$head' "$T/view.json" > "$T/protected-view.json"
+cat > "$T/review-bin/gh" <<'SH'
+#!/usr/bin/env bash
+case "$2" in
+  repos/Ebda-AI-Studio/ebda-store) echo main ;;
+  repos/Ebda-AI-Studio/ebda-store/branches/main) echo "$TEST_REVIEW_BASE" ;;
+  repos/Ebda-AI-Studio/ebda-store/commits/*/status) echo "Verified protected review: exact-native-evidence-observed" ;;
+  *) exit 1 ;;
+esac
+SH
+chmod +x "$T/review-bin/gh"
+run_protected() (
+  cd "$review_repo" || exit 2
+  export PATH="$T/review-bin:$PATH"
+  export TEST_PROTECTED_REVIEW="$2" TEST_REVIEW_BASE="$review_base"
+  export MERGE_GATE_VIEW_CMD="cat $T/protected-view.json" MERGE_GATE_REQUIRED_JSON='["Gate"]'
+  export MERGE_GATE_MAIN_WORKFLOW=none MERGE_GATE_LABELS_CMD="cat $T/labels-na"
+  export MERGE_GATE_FILES_CMD="cat $T/files-money" MERGE_GATE_COMMENTS_CMD="cat $3"
+  export MERGE_GATE_AUTHOR_SESSION_CMD="false" MERGE_GATE_REVIEW_SESSION_CMD="false"
+  bash "$1" 7 "$review_head" --repo Ebda-AI-Studio/ebda-store --workflows "$T"     --protected-review --polls 1 --interval 0 --dry-run 2>&1
+)
+for script in "$ROOT/ops/merge-gate.sh" "$ROOT/os/ops/merge-gate.sh"; do
+  n="${script#"$ROOT"/}"
+  out="$(run_protected "$script" approved "$T/cm-ok")"; rc=$?
+  [ "$rc" = 0 ] && ok "$n: fresh base-verified native review passes with exact owner approval" || no "$n: fresh native review rejected: $out"
+  out="$(run_protected "$script" revoked "$T/cm-ok")"; rc=$?
+  [ "$rc" = 1 ] && grep -q 'protected review is no longer valid' <<<"$out" && ok "$n: revoked native review refuses enqueue" || no "$n: revoked review accepted: $out"
+  out="$(run_protected "$script" approved "$T/cm-none")"; rc=$?
+  [ "$rc" = 1 ] && grep -q 'THIS head' <<<"$out" && ok "$n: native review preserves the exact owner approval check" || no "$n: missing owner approval accepted: $out"
+done
 echo "merge-gate-canon: $p passed, $f failed"
 [ "$f" -eq 0 ]
