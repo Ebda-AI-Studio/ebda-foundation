@@ -1,0 +1,1 @@
+- SELECT-TOOLS-TIEBREAK (packages/foundation/src/smart-layer/plan/select-tools.ts): of two equal-scored tools the one whose screen title carries more of the question's words ranks first, before the tool-name alphabet (store row 3673: «Backorders» beat «Cancel an order»).
