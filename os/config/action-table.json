@@ -427,10 +427,6 @@
     "gawk"
   ],
   "payment_hosts": "(?i)(api\\.stripe\\.com|stripe\\.com|paymob|kashier|fawry|instapay|graph\\.facebook\\.com|api\\.whatsapp|whatsapp\\.net|api\\.paypal)",
-  "second_look": {
-    "_doc": "PROPOSAL (Ahmad 12-22: 'they made the work slow not safe'). Asked only when the hook could not READ a piece of a Bash command and no rule or guard matched: hooks/action_table_second_look.py clears it only when every program, option and argument is on its read-only list. Shipped OFF: it clears about one blocked command in ten; Ahmad decides whether that is worth it.",
-    "on": false
-  },
   "local": {
     "_doc": "HOOK-NARROW-1215 (Ahmad): the safe core. A command segment is allowed whatever words it contains ONLY when it is a plain read-only tool in progs (cat, ls, head, tail, wc, grep, egrep, fgrep, diff, cmp, or sed -n Np) with literal arguments (no .. step, no variable). No interpreter is ever judged local: python, node, shells, script files, git, npx/npm all go to the queued rules unchanged (inline python could not be proven inert across four review rounds). The approval store, merge-gate, kill-by-pattern, stamps and real sends are untouched. Env ACTION_TABLE_LOCAL_ROOTS adds roots for the script-reaches-provider deny (tests).",
     "roots": ["/Volumes/Ebda/_worktrees", "~/Desktop/projects", "/private/tmp/claude-501"],
