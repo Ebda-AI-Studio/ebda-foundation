@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## v0.4.23
+- HANDS-REPAIR-1 (os/cloud/hands, os/cloud/brain, os/config/hands.ebda.json, ops/brain-drift.mjs): the API-key hands can claim and repair approved PRs while `/fallback on --hands` is live; the Cloudflare stop judges money and the OS's own use instead of the shops' traffic; `run-batch.mjs --dry-run --open-prs` rehearses on the real PRs, `--status` shows the spend per PR, `mac-local.sh --check` names what is missing. ebda-store and ebda-whatsapp are still refused by the secrets check, before anything is spent.
+- HANDS-REPAIR-311 (os/cloud/hands, os/cloud/brain; supersedes #311): approval is the merge gate's own `controller/review` check (session= + a human), the PR is re-read before the push and never pushed while queued, and approved repairs stay out of the nightly container run.
+- SELECT-TOOLS-TIEBREAK (packages/foundation/src/smart-layer/plan/select-tools.ts): of two equal-scored tools the one whose screen title carries more of the question's words ranks first, before the tool-name alphabet (store row 3673: «Backorders» beat «Cancel an order»).
+
 ## v0.4.22
 - NO-AI-MERGE-1221 (ops/protected-provenance-policy.mjs): the protected review policy accepts an optional `builderBotIds` list (1 to 4 unique numeric GitHub Bot IDs, never the review bot, only beside a native human reviewer) so a pinned builder App's GitHub-signed commits can be approved natively with no AI provider.
 
