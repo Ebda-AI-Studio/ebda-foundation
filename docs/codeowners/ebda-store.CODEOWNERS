@@ -28,3 +28,10 @@
 # Worker deploy config
 wrangler.jsonc                      @voidengineer-911
 wrangler.toml                       @voidengineer-911
+
+# money source roots (ebda-store AI-SCOPE-BOT-1221): scripts/ci/deploy-change-paths.json lists money by directory and file-name word across these four roots.
+# Same single owner as the catch-all, so this changes nobody's review rights; it keeps the store's "the two lists cannot drift" test true.
+/apps/api/src/services/             @voidengineer-911
+/apps/api/src/lib/                  @voidengineer-911
+/packages/shared/src/               @voidengineer-911
+/packages/repo/src/do/              @voidengineer-911
