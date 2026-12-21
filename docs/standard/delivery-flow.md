@@ -116,6 +116,47 @@ Every feature that stores or computes per store has a per-plan cap applied to al
 (d) **Width over waiting.** When the queue batches, throughput is set by how many PRs are green and approved at once. So run several builders, and include builders that only fix reds. Run the reviewer as a loop that reviews every new head the moment its CI completes. Approved PRs go to the gate as soon as they are stamped and are never held for a batch. Keep the host load under about half of the level where the machine stalled (Ebda: stalled at load 35; builders run no suites locally).
 (e) **The ETA counts queue runs, not PRs:** (open PRs ÷ batch size) × median queue run, plus the time to fix the reds. Re-measure it with the pipeline script (`ops/pipeline-measure.mjs`) one week after any change to (a)–(c).
 
+## 23. Roles and how each works (TEAM-WAY-1221)
+
+(a) **Controller.**
+- Records every owner answer as a decision and moves the register row in the same step.
+- Batches owner decisions, at most 4 questions per ask.
+- Never leaves a builder idle.
+- Sends each stamped PR to the merge gate at once.
+- Writes a checkpoint to its handoff; handoff-lint enforces it at Stop.
+
+(b) **Builders.**
+- Re-check the item against main first: an item already done is closed with file:line evidence, not rebuilt.
+- Plan, then write a test that fails without the change, on the production runtime.
+- One worktree and one draft PR per group, pushed by a bot identity so the owner can approve natively.
+- Run no suites on the shared host; CI runs them, and the builder fixes its own reds.
+- Edit with file tools; a blocked command is stopped and reported, never reshaped.
+- Spare builders fix other PRs' reviewer blocks.
+- Width is set by host load (stay under about half the load where the host stalled).
+
+(c) **Reviewer.**
+- Never the author.
+- Loops: reviews each new head once its CI completes and appends one verdict line per head.
+- A script stamps non-money approvals.
+- Money, auth and destructive changes need the owner's recorded word plus an approval comment naming the exact head.
+- A moved head is a new review.
+
+(d) **Verifiers.**
+- Exactly one drives the browser, because browser selection is shared.
+- Evidence verifiers prove merged items on the live system with commands anyone can re-run, read-only, and check every deploy.
+
+(e) **Visual changes.**
+- Foundation first, then a design-skill pass.
+- The owner sees before/after screenshots (phone and desktop, every language) and approves before merge.
+- A change with no visible difference is approved on its tests.
+
+(f) **Cost.**
+- Rarely used code is loaded on demand.
+- A bundle warns at 95% of its budget, and the budget is never raised to pass.
+- The platform bill has a cap per 100 tenants.
+
+(g) **Done.** The register count script reports zero open rows other than deferred, papers-blocked or calendar-waiting ones.
+
 ## Ebda wiring (enforcers, constitution rule 2)
 
 | Part | Enforcer | State |
