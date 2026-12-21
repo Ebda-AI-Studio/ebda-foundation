@@ -1,1 +1,0 @@
-- SELECT-TOOLS-AR-TEST (packages/foundation/src/smart-layer/plan/select-tools.test.ts): the title tie-break of #386 is also tested with an Arabic question («إلغاء طلب»).
