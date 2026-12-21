@@ -137,4 +137,17 @@ describe('selectTools', () => {
       expect(alone.length).toBeLessThanOrEqual(1); // only the last free slot may take a tool without its partner
     });
   });
+  it('of two equal scores the screen named for the asked action comes first, not the alphabet (store row 3673)', () => {
+    const caps = view([
+      cap('orders.cancel', 'إلغاء طلب', 'Cancel an order', [], { policy: 'free' }),
+      cap('stock.backorders', 'الطلبات المتأخرة', 'Backorders', [], { policy: 'free' }),
+    ]);
+    // both match "cancel" once through their description, so the scores are equal; by name "backorders_list" sorts first
+    const two = [
+      tool('backorders_list', 'stock.backorders', 'cancel a waiting item', 'free'),
+      tool('orders_cancel_guide', 'orders.cancel', 'where to do it', 'free'),
+    ];
+    const out = selectTools('cancel', two, caps, o).map((t) => t.name);
+    expect(out).toEqual(['orders_cancel_guide', 'backorders_list']);
+  });
 });
