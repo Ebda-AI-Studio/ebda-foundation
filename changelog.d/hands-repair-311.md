@@ -1,0 +1,1 @@
+Hands repair (supersedes #311): approval is the merge gate's own `controller/review` check (session= + human), the PR is re-read before the push (never into the merge queue), and approved repairs stay out of the nightly container run.

@@ -3,86 +3,99 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { approvedAtHead, decide, failingSignature, MAX_ATTEMPTS_PER_HEAD, WasteGuard } from '../lib/waste-guard.mjs';
+import { reviewedAtHead } from '../lib/pr-triage.mjs';
+import { decide, MAX_ATTEMPTS_PER_HEAD, MAX_ATTEMPTS_PER_PR, MAX_USD_PER_PR, statusLines, WasteGuard } from '../lib/waste-guard.mjs';
 import { runBatch } from '../lib/run.mjs';
+import { fakeGh, ghPr, reviewStatus } from './gh-fields.mjs';
 
 const H1 = 'a'.repeat(40);
 const H2 = 'b'.repeat(40);
-const pr = (x = {}) => ({ number: 7, headRefOid: H1, isDraft: false, canonApproved: true, comments: [{ author: { login: 'owner' }, body: 'APPROVE @' + H1 }], labels: [], isInMergeQueue: false, statusCheckRollup: [{ name: 'unit', conclusion: 'FAILURE' }], ...x });
+const pr = (x = {}) => ({ number: 7, headSha: H1, labels: [], ...x });
+const gh = (o) => fakeGh(o).exec;
 const dirs = [];
 const tmp = async () => { const d = await mkdtemp(join(tmpdir(), 'waste-')); dirs.push(d); return d; };
 afterEach(async () => { while (dirs.length) await rm(dirs.pop(), { recursive: true, force: true }); });
 
-describe('decide (pure)', () => {
-  it('an approved, unqueued, non-draft PR with no history is allowed and carries its failing signature', () => {
-    expect(decide(pr(), [])).toEqual({ ok: true, head: H1, sig: 'unit' });
-  });
-  it('never unreviewed work: a PR without the canon approval at its head is refused, whatever GitHub says', () => {
-    for (const ok of [false, undefined, null, 'yes']) expect(decide(pr({ canonApproved: ok }), []).ok, String(ok)).toBe(false);
-    expect(decide(pr({ canonApproved: false, reviewDecision: 'APPROVED' }), []).ok).toBe(false); // reviewDecision is not the predicate
+describe('decide (pure): attempts, progress, spend', () => {
+  const h = (head, sig = '', usd = 0) => ({ head, sig, at: 1, usd });
+  it('no history: allowed, and it carries the failing checks it starts from', () => {
+    expect(decide(pr(), 'unit', undefined)).toEqual({ ok: true, head: H1, sig: 'unit' });
   });
   it('a required label that is missing is refused; present is allowed', () => {
-    expect(decide(pr(), [], { requireLabels: ['safe-to-fix'] }).reason).toMatch(/lacks required label.*safe-to-fix/);
-    expect(decide(pr({ labels: [{ name: 'safe-to-fix' }] }), [], { requireLabels: ['safe-to-fix'] }).ok).toBe(true);
+    expect(decide(pr(), '', [], { requireLabels: ['safe-to-fix'] }).reason).toMatch(/lacks required label.*safe-to-fix/);
+    expect(decide(pr({ labels: ['safe-to-fix'] }), '', [], { requireLabels: ['safe-to-fix'] }).ok).toBe(true);
   });
-  it('a PR in the merge queue is requeued untouched; an unknown queue state counts as in the queue', () => {
-    expect(decide(pr({ isInMergeQueue: true }), [])).toMatchObject({ ok: false, kind: 'requeue' });
-    expect(decide(pr({ isInMergeQueue: undefined }), [])).toMatchObject({ ok: false, kind: 'requeue' });
-  });
-  it('a draft is refused', () => expect(decide(pr({ isDraft: true }), []).ok).toBe(false));
   it('max 2 attempts per head: the third is refused, a NEW head starts again', () => {
-    const h = (head, sig = '') => ({ head, sig, at: 1 });
     expect(MAX_ATTEMPTS_PER_HEAD).toBe(2);
-    expect(decide(pr({ statusCheckRollup: [] }), [h(H1), h(H1)]).reason).toMatch(/already had 2 attempts/);
-    expect(decide(pr({ statusCheckRollup: [] }), [h(H1)]).ok).toBe(true);
-    expect(decide(pr({ headRefOid: H2, statusCheckRollup: [] }), [h(H1), h(H1)]).ok).toBe(true);
+    expect(decide(pr(), '', [h(H1), h(H1)]).reason).toMatch(/already had 2 attempts/);
+    expect(decide(pr(), '', [h(H1)]).ok).toBe(true);
+    expect(decide(pr({ headSha: H2 }), '', [h(H1), h(H1)]).ok).toBe(true);
   });
-  it('no progress: the same failing check as after the last attempt stops the PR, a different one does not', () => {
-    expect(decide(pr({ headRefOid: H2 }), [{ head: H1, sig: 'unit', at: 1 }]).reason).toMatch(/no progress/);
-    expect(decide(pr({ headRefOid: H2, statusCheckRollup: [{ name: 'lint', conclusion: 'FAILURE' }] }), [{ head: H1, sig: 'unit', at: 1 }]).ok).toBe(true);
+  it('max 4 attempts per PR however many heads, and $10 per PR', () => {
+    const four = ['1', '2', '3', '4'].map((c, i) => h(c.repeat(40), `check${i}`, 0.5));
+    expect(four).toHaveLength(MAX_ATTEMPTS_PER_PR);
+    expect(decide(pr(), 'new', four).reason).toMatch(/4 attempts over all heads/);
+    expect(decide(pr(), 'new', four.slice(1)).ok).toBe(true);
+    expect(MAX_USD_PER_PR).toBe(10);
+    expect(decide(pr(), 'new', [h(H2, 'a', 5), h(H2, 'b', 5)]).reason).toMatch(/already cost \$10\.00/);
   });
-  it('unreadable PR data refuses (fail closed)', () => {
-    for (const bad of [null, {}, pr({ number: 'x' }), pr({ headRefOid: 'zz' })]) expect(decide(bad, []).ok).toBe(false);
-  });
-  it('failingSignature lists only failing checks, sorted and de-duplicated', () => {
-    expect(failingSignature([{ name: 'b', conclusion: 'FAILURE' }, { name: 'a', state: 'ERROR' }, { name: 'c', conclusion: 'SUCCESS' }, { name: 'a', conclusion: 'TIMED_OUT' }])).toBe('a|b');
-    expect(failingSignature(undefined)).toBe('');
+  it('no progress: the same failing check as the last attempt started from stops the PR, a different one does not', () => {
+    expect(decide(pr({ headSha: H2 }), 'unit', [h(H1, 'unit')]).reason).toMatch(/no progress/);
+    expect(decide(pr({ headSha: H2 }), 'lint', [h(H1, 'unit')]).ok).toBe(true);
   });
 });
 
 describe('WasteGuard (gh lookup + attempt ledger)', () => {
-  const ghOk = (p) => async () => ({ code: 0, stdout: JSON.stringify(p), stderr: '' });
+  const guard = (dir) => new WasteGuard({ approvalLogins: ['owner'], dir });
+  const conflict = ghPr({ mergeable: 'CONFLICTING' });
   it('counts attempts per head across instances and refuses the third', async () => {
     const dir = await tmp();
-    const statuses = [];
+    const seen = [];
     for (let i = 0; i < 3; i++) {
-      const g = new WasteGuard({ approvalLogins: ['owner'], dir });
-      const d = await g.gate(`j${i}`, 'o/r', 'os/fix-x', ghOk(pr({ statusCheckRollup: [] })), {});
-      statuses.push(d.ok);
+      const g = guard(dir);
+      seen.push((await g.gate(`j${i}`, 'o/r', 7, gh({ pr: conflict }), {})).ok);
       g.record(`j${i}`);
     }
-    expect(statuses).toEqual([true, true, false]);
+    expect(seen).toEqual([true, true, false]);
   });
-  it('a gate that is not recorded (job refused) costs no attempt', async () => {
+  it('a refused PR costs no attempt', async () => {
     const dir = await tmp();
-    const g = new WasteGuard({ approvalLogins: ['owner'], dir });
-    await g.gate('j1', 'o/r', 'b', ghOk(pr({ comments: [] })), {});
-    g.record('j1');
-    expect((await new WasteGuard({ approvalLogins: ['owner'], dir }).gate('j2', 'o/r', 'b', ghOk(pr({ statusCheckRollup: [] })), {})).ok).toBe(true);
+    const g = guard(dir);
+    expect((await g.gate('j1', 'o/r', 7, gh({ pr: ghPr(), statuses: [] }), {})).reason).toMatch(/nobody approved it/);
+    g.record('j1', { usd: 1 });
+    expect(g.load()).toEqual({});
   });
-  it('a failed or non-JSON gh lookup refuses; an unreadable ledger refuses', async () => {
+  it('an attempt is on disk, at the full job budget, BEFORE Claude starts: a Mac that dies mid-job has used it up', async () => {
     const dir = await tmp();
-    expect((await new WasteGuard({ approvalLogins: ['owner'], dir }).gate('j', 'o/r', 'b', async () => ({ code: 1, stdout: JSON.stringify(pr()), stderr: 'no' }), {})).ok).toBe(false); // a non-zero exit refuses even with parseable output
-    expect((await new WasteGuard({ approvalLogins: ['owner'], dir }).gate('j', 'o/r', 'b', async () => ({ code: 0, stdout: 'nope', stderr: '' }), {})).ok).toBe(false);
-    const g = new WasteGuard({ approvalLogins: ['owner'], dir });
+    const g = guard(dir);
+    await g.gate('j1', 'o/r', 7, gh(), {});
+    g.begin('j1', 5);
+    expect(guard(dir).load()['o/r#7']).toMatchObject([{ head: H1, sig: 'unit', usd: 5, result: 'started, not finished' }]); // read by a fresh instance
+    g.record('j1', { usd: 0.42, result: 'repair pushed' });
+    expect(guard(dir).load()['o/r#7']).toMatchObject([{ usd: 0.42, result: 'repair pushed' }]); // one attempt, corrected, not two
+  });
+  it('a failed or non-JSON gh lookup refuses; an unreadable ledger refuses; an unknown queue state waits', async () => {
+    const dir = await tmp();
+    expect((await guard(dir).gate('j', 'o/r', 7, gh({ pr: null }), {})).reason).toMatch(/cannot read the PR/);
+    expect((await guard(dir).gate('j', 'o/r', 7, gh({ pr: 'nope' }), {})).reason).toMatch(/not JSON/);
+    expect(await guard(dir).gate('j', 'o/r', 7, gh({ inQueue: 'error' }), {})).toMatchObject({ ok: false, kind: 'requeue' });
+    const g = guard(dir);
     g.file = () => dir; // a directory where the file should be: EISDIR
-    expect((await g.gate('j', 'o/r', 'b', ghOk(pr()), {})).reason).toMatch(/ledger unreadable/);
+    expect((await g.gate('j', 'o/r', 7, gh(), {})).reason).toMatch(/ledger unreadable/);
   });
-  it('asks gh for the merge-queue and review fields, read-only', async () => {
-    let args;
-    await new WasteGuard({ approvalLogins: ['owner'], dir: await tmp() }).gate('j', 'o/r', 'br', async (c, a) => { args ??= [c, ...a]; return { code: 0, stdout: JSON.stringify(pr()), stderr: '' }; }, {});
-    expect(args.slice(0, 5)).toEqual(['gh', 'pr', 'view', 'br', '--repo']);
-    expect(args.at(-1)).toMatch(/isInMergeQueue.*comments|comments.*isInMergeQueue/);
+  it('only asks gh for fields gh has: the fake refuses an unknown one, as the real gh did with isInMergeQueue', async () => {
+    const { exec, calls } = fakeGh();
+    expect((await guard(await tmp()).gate('j', 'o/r', 7, exec, {})).ok).toBe(true);
+    expect((await exec('gh', ['pr', 'view', '7', '--json', 'number,isInMergeQueue'])).stderr).toMatch(/Unknown JSON field/);
+    expect(calls[0].slice(0, 5)).toEqual(['gh', 'pr', 'view', '7', '--repo']);
+  });
+});
+
+describe('--status lines', () => {
+  it('the total, today, and every PR with its attempts and last result; an unreadable ledger is said, not shown as $0', () => {
+    const l = statusLines({ 'o/r#7': [{ at: 1, usd: 1.5, result: 'timed_out: cap' }, { at: 5, usd: 0.5, result: 'repair pushed' }], 'o/r#8': [{ at: 9, usd: 2 }] }, [['2026-12-07', 1.5, 1], ['2026-12-08', 2.5, 2]], '2026-12-08');
+    expect(l).toEqual(['hands spend: $4.00 in total over 3 job(s), $2.50 today (UTC)', '  o/r#8: $2.00, 1 of 4 attempts, last: unknown', '  o/r#7: $2.00, 2 of 4 attempts, last: repair pushed']);
+    expect(statusLines(null, [])[0]).toMatch(/unreadable/);
   });
 });
 
@@ -98,41 +111,65 @@ describe('one job at a time and a runaway job is not the day', () => {
   });
 });
 
-describe('approvedAtHead (the canon gate approval, pinned to the head)', () => {
-  const C = (login, body) => ({ author: { login }, body });
-  const S = (context, state, login = 'owner') => ({ context, state, creator: { login } });
-  it('an APPROVE @<head> comment from an approval login counts: full sha, 7-char prefix, own line in a longer comment', () => {
-    expect(approvedAtHead(H1, [C('owner', `APPROVE @${H1}`)], [], ['owner'])).toBe(true);
-    expect(approvedAtHead(H1, [C('owner', `APPROVE @${H1.slice(0, 7)}`)], [], ['Owner'])).toBe(true);
-    expect(approvedAtHead(H1, [C('owner', `Opus main session\nAPPROVE @${H1}\nthanks`)], [], ['owner'])).toBe(true);
+describe('reviewedAtHead (the merge gate\'s own review check: session= + a human approval login; no bare comment)', () => {
+  const S = (x = {}) => reviewStatus(x);
+  it('a success controller/review by a human approval login with a session= description approves', () => {
+    expect(reviewedAtHead([S()], ['owner'])).toBe(true);
+    expect(reviewedAtHead([S()], ['Owner'])).toBe(true);
   });
-  it('head-pinned: a comment for another head, a too-short prefix, or trailing text does not count', () => {
-    expect(approvedAtHead(H2, [C('owner', `APPROVE @${H1}`)], [], ['owner'])).toBe(false);
-    expect(approvedAtHead(H1, [C('owner', `APPROVE @${H1.slice(0, 6)}`)], [], ['owner'])).toBe(false);
-    expect(approvedAtHead(H1, [C('owner', `APPROVE @${H1} but not really`)], [], ['owner'])).toBe(false);
+  it('no session=<id> in the description: nosession, no approval (reviewer != author cannot be checked)', () => {
+    expect(reviewedAtHead([S({ description: 'looks good' })], ['owner'])).toBe(false);
+    expect(reviewedAtHead([S({ description: 'session=' })], ['owner'])).toBe(false);
+    expect(reviewedAtHead([S({ description: null })], ['owner'])).toBe(false);
   });
-  it('only an approval login counts, and an empty login list approves nothing (fail closed)', () => {
-    expect(approvedAtHead(H1, [C('stranger', `APPROVE @${H1}`)], [], ['owner'])).toBe(false);
-    expect(approvedAtHead(H1, [C('owner', `APPROVE @${H1}`)], [], [])).toBe(false);
+  it('only a human: a Bot creator, or an unknown creator type, never approves, even under an approval login', () => {
+    expect(reviewedAtHead([S({ creator: { login: 'owner', type: 'Bot' } })], ['owner'])).toBe(false);
+    expect(reviewedAtHead([S({ creator: { login: 'owner' } })], ['owner'])).toBe(false);
   });
-  it('a success controller/review or controller/money-review status on the head counts; failure/pending, another context, a stranger do not', () => {
-    expect(approvedAtHead(H1, [], [S('controller/review', 'success')], ['owner'])).toBe(true);
-    expect(approvedAtHead(H1, [], [S('controller/money-review', 'success')], ['owner'])).toBe(true);
-    expect(approvedAtHead(H1, [], [S('controller/review', 'failure')], ['owner'])).toBe(false);
-    expect(approvedAtHead(H1, [], [S('ci/build', 'success')], ['owner'])).toBe(false);
-    expect(approvedAtHead(H1, [], [S('controller/review', 'success', 'stranger')], ['owner'])).toBe(false);
+  it('only an approval login counts; an empty login list approves nothing (fail closed); a stranger neither approves nor rejects', () => {
+    expect(reviewedAtHead([S({ creator: { login: 'stranger', type: 'User' } })], ['owner'])).toBe(false);
+    expect(reviewedAtHead([S()], [])).toBe(false);
+    expect(reviewedAtHead([S(), S({ createdAt: '2026-12-08T11:00:00Z', state: 'failure', creator: { login: 'stranger', type: 'User' } })], ['owner'])).toBe(true);
   });
-  it('only the NEWEST status of a context counts (newest first): a newer failure or pending beats an older success; a newer success beats an older failure', () => {
-    expect(approvedAtHead(H1, [], [S('controller/review', 'failure'), S('controller/review', 'success')], ['owner'])).toBe(false);
-    expect(approvedAtHead(H1, [], [S('controller/money-review', 'pending'), S('controller/money-review', 'success')], ['owner'])).toBe(false);
-    expect(approvedAtHead(H1, [], [S('controller/review', 'success'), S('controller/review', 'failure')], ['owner'])).toBe(true);
-    expect(approvedAtHead(H1, [], [S('controller/review', 'success', 'stranger'), S('controller/review', 'success')], ['owner'])).toBe(false); // the newest is a stranger's
+  it('only controller/review counts: money-review, another context, a failure or a pending status do not', () => {
+    expect(reviewedAtHead([S({ context: 'controller/money-review' })], ['owner'])).toBe(false);
+    expect(reviewedAtHead([S({ context: 'ci/build' })], ['owner'])).toBe(false);
+    expect(reviewedAtHead([S({ state: 'failure' })], ['owner'])).toBe(false);
+    expect(reviewedAtHead([S({ state: 'pending' })], ['owner'])).toBe(false);
   });
-  it('WasteGuard.gate reads the head statuses: no comment but a success status approves; a lookup that fails is no approval', async () => {
+  it('the NEWEST row by an approval login decides, whatever the list order; at the same second a non-success wins; a missing timestamp is unreadable', () => {
+    const old = S({ createdAt: '2026-12-08T09:00:00Z' });
+    const bad = S({ createdAt: '2026-12-08T11:00:00Z', state: 'failure' });
+    expect(reviewedAtHead([old, bad], ['owner'])).toBe(false);
+    expect(reviewedAtHead([bad, old], ['owner'])).toBe(false);
+    expect(reviewedAtHead([S({ createdAt: '2026-12-08T12:00:00Z' }), bad], ['owner'])).toBe(true);
+    expect(reviewedAtHead([S(), S({ state: 'failure' })], ['owner'])).toBe(false);
+    expect(reviewedAtHead([S({ createdAt: undefined })], ['owner'])).toBe(false);
+    expect(reviewedAtHead([S({ createdAt: 'not a date' })], ['owner'])).toBe(false);
+  });
+  it('a comment never approves: a PR with an APPROVE @<head> comment and no review status is refused by the gate', async () => {
+    const view = ghPr({ comments: [{ author: { login: 'owner' }, body: `APPROVE @${H1}` }] });
+    expect((await new WasteGuard({ approvalLogins: ['owner'], dir: await tmp() }).gate('j', 'o/r', 7, gh({ pr: view, statuses: [] }), {})).reason).toMatch(/nobody approved it/);
+  });
+  it('WasteGuard.gate reads the head statuses: a good review status approves; a lookup that fails is no approval', async () => {
     const dir = await tmp();
-    const view = pr({ comments: [] });
-    const exec = (statusCode, statuses) => async (cmd, args) => (args[0] === 'api' ? { code: statusCode, stdout: JSON.stringify(statuses), stderr: '' } : { code: 0, stdout: JSON.stringify(view), stderr: '' });
-    expect((await new WasteGuard({ approvalLogins: ['owner'], dir }).gate('j', 'o/r', 'b', exec(0, [{ context: 'controller/review', state: 'success', creator: { login: 'owner' } }]), {})).ok).toBe(true);
-    expect((await new WasteGuard({ approvalLogins: ['owner'], dir }).gate('j2', 'o/r', 'b', exec(1, []), {})).ok).toBe(false);
+    expect((await new WasteGuard({ approvalLogins: ['owner'], dir }).gate('j', 'o/r', 7, gh({ pr: ghPr(), statuses: [S()] }), {})).ok).toBe(true);
+    expect((await new WasteGuard({ approvalLogins: ['owner'], dir }).gate('j2', 'o/r', 7, gh({ pr: ghPr(), statuses: 'error' }), {})).ok).toBe(false);
+  });
+});
+
+describe('WasteGuard.recheck (the last look before a push, M04)', () => {
+  const guard = async () => new WasteGuard({ approvalLogins: ['owner'], dir: await tmp() });
+  it('ok only when the PR is readable, NOT queued and still at the approved head', async () => {
+    expect(await (await guard()).recheck('o/r', 7, gh({ pr: ghPr({ headRefOid: H1 }) }), {}, H1)).toEqual({ ok: true });
+  });
+  it('queued at the same head: refused (the head did not move, so a fast-forward push would still succeed and eject it)', async () => {
+    expect(await (await guard()).recheck('o/r', 7, gh({ pr: ghPr({ headRefOid: H1 }), inQueue: true }), {}, H1)).toMatchObject({ ok: false, reason: expect.stringMatching(/merge queue/) });
+  });
+  it('an unknown queue answer counts as queued; a moved head or an unreadable PR is refused', async () => {
+    const g = await guard();
+    expect((await g.recheck('o/r', 7, gh({ pr: ghPr({ headRefOid: H1 }), inQueue: 'error' }), {}, H1)).ok).toBe(false);
+    expect(await g.recheck('o/r', 7, gh({ pr: ghPr({ headRefOid: H2 }) }), {}, H1)).toMatchObject({ ok: false, reason: expect.stringMatching(/head moved/) });
+    expect((await g.recheck('o/r', 7, gh({ pr: null }), {}, H1)).ok).toBe(false);
   });
 });

@@ -9,7 +9,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /** Everything the deployed Worker is built from. test/brain-drift.test.ts fails when the brain imports a file outside this list. */
-export const BRAIN_INPUTS = ['os/cloud/brain', 'os/cloud/hands/providers', 'os/config', 'os/ops/lib/os-config.sh', 'os/ops/lib/ebda-logs-core.mjs', 'packages/foundation/src/instapay-digest.ts'];
+export const BRAIN_INPUTS = ['os/cloud/brain', 'os/cloud/hands/providers', 'os/cloud/hands/lib/pr-triage.mjs', 'os/config', 'os/ops/lib/os-config.sh', 'os/ops/lib/ebda-logs-core.mjs', 'packages/foundation/src/instapay-digest.ts'];
 
 const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 

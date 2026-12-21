@@ -23,7 +23,7 @@ export function globToRegExp(glob) {
 export function protectedFor(repoCfg = {}) {
   const res = (repoCfg.protectedPaths ?? []).map(globToRegExp);
   const named = new Set();
-  for (const k of ['install', 'test', 'format', 'mergeGate']) {
+  for (const k of ['install', 'test', 'prTest', 'format', 'mergeGate']) {
     for (const a of repoCfg[k] ?? []) {
       if (/^\{|^-|^[a-z]+$/i.test(a) && !a.includes('/') && !/\.[a-z0-9]+$/i.test(a)) continue; // flags, placeholders, bare words
       const p = a.replace(/^\.\//, '');
@@ -37,10 +37,10 @@ export function protectedFor(repoCfg = {}) {
  *  for dependency bumps (only dependency fields may change). */
 export const TEST_DEFINITION = /(^|\/)(package\.json|(vitest|jest|playwright|cypress|karma|mocha|ava|babel|tsup|vite|webpack|rollup|turbo|nx|lerna)\.config\.[cm]?[jt]s$|jest\.config\.json|\.mocharc[^/]*|pytest\.ini|tox\.ini|setup\.cfg|conftest\.py|pyproject\.toml|Makefile|justfile|turbo\.json|nx\.json|tsconfig[^/]*\.json|\.nvmrc|\.node-version)$/;
 
-const MANIFESTS = /(^|\/)(package\.json|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|requirements[^/]*\.txt|poetry\.lock|Pipfile\.lock|go\.mod|go\.sum|Cargo\.toml|Cargo\.lock|Gemfile\.lock|composer\.lock)$/;
+export const MANIFESTS = /(^|\/)(package\.json|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|requirements[^/]*\.txt|poetry\.lock|Pipfile\.lock|go\.mod|go\.sum|Cargo\.toml|Cargo\.lock|Gemfile\.lock|composer\.lock)$/;
 // M-5: markdown only (docs/**/*.md(x) or any *.md(x) outside the protected set); docs/ build code such as .vitepress/config.ts is code
 const DOCS = /\.mdx?$/;
-const TESTS = /(^|\/)(__tests__|tests?|spec|e2e)\/|\.(test|spec)\.[cm]?[jt]sx?$|_test\.(go|py)$|(^|\/)test_[^/]+\.py$/;
+export const TESTS = /(^|\/)(__tests__|tests?|spec|e2e)\/|\.(test|spec)\.[cm]?[jt]sx?$|_test\.(go|py)$|(^|\/)test_[^/]+\.py$/;
 
 export const KIND_PATHS = {
   docs: DOCS,
