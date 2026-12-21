@@ -1,1 +1,0 @@
-- SELECT-TOOLS-FIXTURE-CLEAN (packages/foundation/src/smart-layer/plan/select-tools.fixture.json, select-tools.coverage.test.ts): the coverage snapshot loses a bogus `ru` tool and a literal `${BROADCAST_MAX_RECIPIENTS}` placeholder (400), and a sanity test fails on any such extraction slip.

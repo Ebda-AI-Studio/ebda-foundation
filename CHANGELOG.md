@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.4.25
+- DELIVERY-FLOW-21 (docs/standard/delivery-flow.md): new section 21, "When code runs out, verify; stamps come from verdicts" (OPTIMIZE-1221), its wiring row and the decision id.
+- MERGE-GATE-ACCOUNTS (os/ops/merge-gate.sh, ops/merge-gate.sh, os/tests/merge-gate-canon.test.sh): the sensitive-path default now covers the whole identity service (apps/accounts/ src, migrations, scripts and wrangler.jsonc; tests, docs and .md stay exempt), with a must-match / must-not-match path table of real files.
+- SELECT-TOOLS-FIXTURE-CLEAN (packages/foundation/src/smart-layer/plan/select-tools.fixture.json, select-tools.coverage.test.ts): the coverage snapshot loses a bogus `ru` tool and a literal `${BROADCAST_MAX_RECIPIENTS}` placeholder (400), and a sanity test fails on any such extraction slip.
+- SELECT-TOOLS-REQUESTS (packages/foundation/src/smart-layer/plan/select-tools.requests.ts, select-tools.coverage.test.ts): the 25 real merchant requests move to one exported table that the foundation coverage test and the Store drift guard both read.
+
 ## v0.4.24
 - D09-045 / D07-011 (ops/headers-live.policy.json): add a first-party-only Store API class with enforced CSP, no framing, and one-year HSTS with subdomains.
 - ASSISTANT-TOOL-EVENTS (packages/foundation/src/smart-layer/loop.ts, index.ts): a tool that throws, a call to a tool that was not offered (`tool_not_available`) and the names of the tools offered each turn are now handed to a new `deps.onToolEvent` (tool name, error code and store id only: no prompt text, arguments, results or error messages), so the host can log and capture what the turn used to swallow (store row 760).
