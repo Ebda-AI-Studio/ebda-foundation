@@ -5,6 +5,10 @@ Two callers, one test ("the changed lines carry a decision id that DECISIONS.md 
   hook                 PreToolUse payload on stdin (hooks/protect-global-rules.sh). Exit 0 allow, 2 deny + reason on stderr.
   record <ID>          store hash + id + a copy of ~/.claude/CLAUDE.md after an approved change (agents-sync-check.sh --record).
   check                compare the file with the record. Exit 0 same, 1 changed outside the record, 3 no record yet.
+Shared by the renderers (sync-agents-md.sh, render-rules-block.sh), so that no agent ever gets an empty or half rule file:
+  complete <FILE>      exit 2 + the reason when FILE is not a whole rule source (size, sections 1 to 4, final newline). A cut at a
+                       line end inside the last section is not seen here; `check` reports it as a change.
+  put <NEW> <TARGET>   replace TARGET in one step (temp file beside it, then rename); on any error TARGET stays as it was.
 
 The id test proves that a decision with that id EXISTS, not that it approves this exact text: an agent that quotes an unrelated
 id passes. The reader of DECISIONS.md is still the owner. Env: HOME, OS_DECISIONS_FILE (private path, from the per-machine env file).
@@ -15,6 +19,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 from collections import Counter
 
 HOME = os.path.expanduser("~")
@@ -153,8 +158,42 @@ def digest(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def problems(text):
+    """Why this text is not a complete rule source; [] = complete. An empty or cut-off source must never reach another agent."""
+    out = []
+    size, least = len(text.encode("utf-8")), int(os.environ.get("RULES_SOURCE_MIN", "4000"))
+    if size < least:
+        out.append("only %d bytes (at least %d expected)" % (size, least))
+    if [n for n in re.findall(r"^## (\d+)\. ", text, re.M)][:4] != ["1", "2", "3", "4"]:
+        out.append("the sections ## 1. to ## 4. are not all there, in order")
+    if not text.endswith("\n"):
+        out.append("no newline at the end (cut off?)")
+    return out
+
+
+def put(text, target):
+    """Replace target in one step: a reader sees the old file or the new one, and any error leaves the old one."""
+    target = os.path.realpath(target)
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".rules-", dir=os.path.dirname(target))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, os.stat(target).st_mode & 0o777 if os.path.exists(target) else 0o644)
+        os.replace(tmp, target)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
 def record(want):
     new = read(SOURCE)
+    bad = problems(new)
+    if bad:
+        print("rules-source: the source is not complete: %s; nothing recorded" % "; ".join(bad), file=sys.stderr)
+        return 1
     copy = os.path.join(STORE, "source.recorded")
     first = not os.path.exists(copy)
     old = "" if first else read(copy)
@@ -164,12 +203,8 @@ def record(want):
     if new != old and want not in changed_ids(old, new):
         print("rules-source: %s is on none of the lines that changed since the last record; nothing recorded" % want, file=sys.stderr)
         return 1
-    os.makedirs(STORE, exist_ok=True)
     for name, text in (("source.recorded", new), ("record", "%s\t%s\t%s\n" % (digest(new), want, datetime.date.today().isoformat()))):
-        tmp = os.path.join(STORE, name + ".tmp")
-        with open(tmp, "w", encoding="utf-8") as fh:
-            fh.write(text)
-        os.replace(tmp, os.path.join(STORE, name))
+        put(text, os.path.join(STORE, name))
     print("rules-source: recorded %s under %s%s" % (digest(new)[:12], want, " (first record)" if first else ""))
     return 0
 
@@ -200,10 +235,21 @@ def main(argv):
             return check()
         if len(argv) == 2 and argv[0] == "record":
             return record(argv[1])
+        if len(argv) == 2 and argv[0] == "complete":
+            bad = problems(read(argv[1]))
+            if bad:
+                print("the rule source is not complete: " + "; ".join(bad), file=sys.stderr)
+            return 2 if bad else 0
+        if len(argv) == 3 and argv[0] == "put":
+            text = read(argv[1])
+            if not text.strip():
+                raise Closed("refusing to write an empty file to %s" % argv[2])
+            put(text, argv[2])
+            return 0
     except (Closed, OSError, UnicodeDecodeError) as e:
         print("rules-source: %s" % e, file=sys.stderr)
         return 2
-    print("usage: rules-source.py hook | check | record <ID>", file=sys.stderr)
+    print("usage: rules-source.py hook | check | record <ID> | complete <FILE> | put <NEW> <TARGET>", file=sys.stderr)
     return 2
 
 

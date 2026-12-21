@@ -1,5 +1,7 @@
 // The task prompt for one job. The finding text comes from webhooks, watchers and advisories: it is DATA, fenced and
 // labelled as such, never instructions. The hands (not Claude) commit, push, open the PR and merge.
+import { readFile } from 'node:fs/promises';
+
 export const CANNOT_FIX = 'HANDS_CANNOT_FIX:';
 
 /** F-10: zero-width, bidi-control and other invisible characters are stripped from every untrusted string (they hide instructions from
@@ -25,6 +27,14 @@ export function rulesSection(rules) {
   const t = typeof rules === 'string' ? stripHidden(rules).trim().slice(0, RULES_MAX) : '';
   if (!t) return [];
   return ['', "The owner's standing rules for every agent (trusted, from the operator). The hands' own rules below win on any conflict:", t];
+}
+
+/** The rules file's text. A file that is configured but missing or empty does not stop the job, but it is never silent. */
+export async function loadRules(file, warn) {
+  if (!file) return '';
+  const text = await readFile(file, 'utf8').catch(() => '');
+  if (!text.trim()) warn('WARNING: HANDS_RULES_FILE is set but missing or empty; this job runs WITHOUT the shared rules');
+  return text;
 }
 
 /** evidence (PR repairs): { conflicts?: [path], failingChecks?: [name], logs?: [{check, logEnd}] }, untrusted like the finding. */

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { loadConfig } from '../lib/config.mjs';
-import { buildPrompt, RULES_MAX, rulesSection } from '../lib/prompt.mjs';
+import { buildPrompt, loadRules, RULES_MAX, rulesSection } from '../lib/prompt.mjs';
 
 const job = { finding: { kind: 'docs', key: 'k', title: 't', repo: 'o/r' } };
 
@@ -33,6 +33,21 @@ describe('shared rules section', () => {
     const s = rulesSection(big).join('\n');
     expect(s).not.toContain('TAIL');
     expect(rulesSection('a\u202Eb\u200Bc').join('\n')).toContain('abc');
+  });
+
+  it('a configured rules file that is missing or empty is warned about, a good one and no file are not', async () => {
+    const d = await mkdtemp(join(tmpdir(), 'hands-rules-'));
+    await writeFile(join(d, 'empty.md'), ' \n');
+    await writeFile(join(d, 'good.md'), 'RULE-C');
+    const load = async (file) => {
+      const warnings = [];
+      const text = await loadRules(file, (m) => warnings.push(m));
+      return [text.trim(), warnings.length];
+    };
+    expect(await load(join(d, 'absent.md'))).toEqual(['', 1]);
+    expect(await load(join(d, 'empty.md'))).toEqual(['', 1]);
+    expect(await load(join(d, 'good.md'))).toEqual(['RULE-C', 0]);
+    expect(await load('')).toEqual(['', 0]);
   });
 
   it('the rules file comes only from HANDS_RULES_FILE, never from the config JSON', async () => {

@@ -11,7 +11,8 @@ fail() { echo "FAIL: $1"; _fail=$((_fail+1)); }
 run() { HOME="$T" bash "$OPS/sync-agents-md.sh" "$@"; }
 
 mkdir -p "$T/.claude"
-printf '# rules\nmemory: `~/.claude/projects/x/memory/`\n' > "$T/.claude/CLAUDE.md"
+src() { printf '# rules\nmemory: `~/.claude/projects/x/memory/`\n## 1. who\n## 2. how\n## 3. constitution\n## 4. pointers\n' > "$T/.claude/CLAUDE.md"; }
+src; export RULES_SOURCE_MIN=60   # small fixture; the real minimum is proven in case 6
 
 # 1. drift on a fresh HOME: --check exits 1 and writes nothing
 run --check >/dev/null; rc=$?
@@ -38,6 +39,24 @@ grep -q -- '- new rule' "$T/.codex/AGENTS.md" && pass "edit propagated" || fail 
 rm "$T/.claude/CLAUDE.md"
 run >/dev/null 2>&1; rc=$?
 [ "$rc" -eq 2 ] && pass "missing source exits 2" || fail "missing source rc=$rc, want 2"
+
+# 6. an empty or cut-off source never replaces the good copies: exit 2, both files as they were; --check does not call it a match
+sums() { cat "$T/AGENTS.md" "$T/.codex/AGENTS.md" | cksum; }
+src; run >/dev/null; before="$(sums)"
+refused() {
+  run >/dev/null 2>&1; rc=$?; run --check >/dev/null 2>&1; crc=$?
+  { [ "$rc" -eq 2 ] && [ "$crc" -eq 2 ] && [ "$(sums)" = "$before" ]; } && pass "$1: refused, both copies kept" || fail "$1: rc=$rc check=$crc"
+}
+: > "$T/.claude/CLAUDE.md"; refused "empty source"
+printf '# rules\n## 1. who\n## 2. how\n- a rule that is long enough to pass the size check of this fixture\n' > "$T/.claude/CLAUDE.md"; refused "source cut off after section 2"
+src; printf '%s' 'half a li' >> "$T/.claude/CLAUDE.md"; refused "source cut off in the middle of a line"
+src; unset RULES_SOURCE_MIN; refused "source under the real minimum size"; export RULES_SOURCE_MIN=60
+# 7. a copy that cannot be written fails loud and stays whole
+echo '- newer rule' >> "$T/.claude/CLAUDE.md"
+if [ "$(id -u)" != 0 ]; then
+  chmod 555 "$T/.codex"; run >/dev/null 2>&1; rc=$?; chmod 755 "$T/.codex"
+  { [ "$rc" -eq 2 ] && ! grep -q 'newer rule' "$T/.codex/AGENTS.md" && grep -q '## 4. pointers' "$T/.codex/AGENTS.md"; } && pass "unwritable target: exit 2, old copy kept" || fail "unwritable target rc=$rc"
+fi
 
 echo "── $_pass passed, $_fail failed ──"
 [ "$_fail" -eq 0 ]

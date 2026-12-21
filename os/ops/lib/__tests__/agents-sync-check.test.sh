@@ -13,8 +13,13 @@ H="$T/home"; F="$T/fdn"
 mkdir -p "$H/.claude" "$H/.codex" "$H/.hermes" "$H/projects/app" "$F/os/ops" "$F/os/cloud/hands/lib"
 cat > "$H/.claude/CLAUDE.md" <<'EOF'
 # rules
+## 1. Who
+## 2. How
 - Studio CI runs on GitHub-hosted runners; merge ONLY via `ops/merge-gate.sh`; stamp carrying is OFF.
-- TEAM-WAY-1221 builders
+- TEAM-WAY-1221 builders, every repo
+## 3. Constitution
+1. verify
+## 4. Pointers
 <!-- POLICY:BEGIN -->
 ask.other=default
 team.builders=nocap
@@ -26,7 +31,7 @@ printf 'You are Ember. Read ~/.claude/CLAUDE.md first. TEAM-WAY-1221.\n' > "$H/.
 printf '#!/bin/sh\n( cd "$CWD" && claude -p "$FULL_PROMPT" )\n' > "$F/os/ops/agent-dispatch.sh"
 printf 'export const x = 1;\n' > "$F/os/cloud/hands/lib/job.mjs"
 printf -- '- **TEAM-WAY-1221** (2026-12-21): team\n- **NEW-WORD-1222** (2026-12-22): new\n' > "$T/DEC.md"
-export AGC_HOME="$H" AGC_SYNC="$SYNC" AGC_FDN="$F" AGC_DECISIONS="$T/DEC.md" OS_PROJECTS_DIR="$H/projects" EBDA_OS_LOCAL_ENV="$T/none.env"
+export AGC_HOME="$H" AGC_SYNC="$SYNC" AGC_FDN="$F" AGC_DECISIONS="$T/DEC.md" OS_PROJECTS_DIR="$H/projects" EBDA_OS_LOCAL_ENV="$T/none.env" RULES_SOURCE_MIN=100 RRB_MIN=100
 
 pass=0; failn=0
 ok()  { pass=$((pass+1)); echo "ok   - $1"; }
@@ -77,6 +82,13 @@ run --apply
 grep -q '^You are Ember' "$H/.hermes/SOUL.md" && ! grep -q 'stale rules' "$H/.hermes/SOUL.md" && ok "persona kept, old block replaced" || bad "persona/block"
 run
 has 'OK .*rules block matches' && ok "fresh SOUL block reports OK" || bad "fresh block OK" "$out"
+
+# 5c. an empty source: --apply changes no agent's file, and nothing is called a match
+cp "$H/.claude/CLAUDE.md" "$T/whole"; before=$(cat "$H/AGENTS.md" "$H/.codex/AGENTS.md" "$H/.hermes/SOUL.md" | cksum); : > "$H/.claude/CLAUDE.md"
+run --apply
+{ [ "$rc" -eq 1 ] && [ "$(cat "$H/AGENTS.md" "$H/.codex/AGENTS.md" "$H/.hermes/SOUL.md" | cksum)" = "$before" ]; } && ok "--apply with an empty source leaves every copy alone" || bad "empty source (rc=$rc)" "$out"
+{ ! has 'render matches' && ! has 'matches the render' && has 'FAIL .*~/AGENTS.md' && has 'FAIL .*SOUL.md'; } && ok "a renderer that refuses is a FAIL, never a match" || bad "refusal shown as OK" "$out"
+cp "$T/whole" "$H/.claude/CLAUDE.md"
 
 # 6. dispatch drops user settings -> exit 1
 printf '#!/bin/sh\nclaude -p --setting-sources project "$P"\n' > "$F/os/ops/agent-dispatch.sh"

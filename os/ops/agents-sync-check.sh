@@ -84,11 +84,13 @@ case "$rc" in
 esac
 
 # --- 2. byte-exact renders (sync-agents-md.sh owns the render; HOME scoped so tests stay sandboxed)
-if [ "$APPLY" -eq 1 ]; then HOME="$H" bash "$SYNC" | sed 's/^/           /'; fi
+if [ "$APPLY" -eq 1 ]; then HOME="$H" bash "$SYNC" 2>&1 | sed 's/^/           /'; fi
 drift_out=$(HOME="$H" bash "$SYNC" --check 2>&1); drc=$?
 for t in "$H/AGENTS.md" "$H/.codex/AGENTS.md"; do
   label="~${t#"$H"}"
-  if grep -qxF "drift: $t" <<<"$drift_out"; then
+  if [ "$drc" -gt 1 ]; then
+    row FAIL "$label" "not compared: the renderer refused (see below)"; fail=1   # no answer is not a match
+  elif grep -qxF "drift: $t" <<<"$drift_out"; then
     if [ -f "$t" ]; then row DRIFT "$label" "differs from render of CLAUDE.md (fix: --apply)"
     else row DRIFT "$label" "missing (fix: --apply)"; fi
     fail=1
@@ -114,10 +116,16 @@ else
   only_src=$(comm -23 <(printf '%s\n' "$ids_src") <(printf '%s\n' "$ids_soul") | grep . | tr '\n' ' ')
   [ -n "$only_src" ] && row INFO "~/.hermes/SOUL.md" "reaches via pointer only (not restated): $only_src"
   if grep -q 'ONE-WAY:BEGIN' "$SOUL"; then
-    if RRB_SRC="$SRC" bash "$RRB" --check "$SOUL" >/dev/null 2>&1; then
+    out=$(RRB_SRC="$SRC" bash "$RRB" --check "$SOUL" 2>&1); rc=$?
+    if [ "$rc" -eq 1 ] && [ "$APPLY" -eq 1 ]; then
+      out=$(RRB_SRC="$SRC" bash "$RRB" --write "$SOUL" 2>&1); rc=$?; [ "$rc" -ne 0 ] || rc=written
+    fi
+    if [ "$rc" = 0 ]; then
       row OK "~/.hermes/SOUL.md" "generated rules block matches the render"
-    elif [ "$APPLY" -eq 1 ] && RRB_SRC="$SRC" bash "$RRB" --write "$SOUL" >/dev/null 2>&1; then
+    elif [ "$rc" = written ]; then
       row OK "~/.hermes/SOUL.md" "generated rules block re-rendered (backup beside it)"
+    elif [ "$rc" -gt 1 ]; then
+      row FAIL "~/.hermes/SOUL.md" "$(tail -1 <<<"$out")"; fail=1
     else
       row DRIFT "~/.hermes/SOUL.md" "generated rules block is stale (fix: --apply)"; fail=1
     fi

@@ -12,7 +12,8 @@
 #                                              no companies/handles/emails/home paths (exit 3 when the guard trips)
 #        render-rules-block.sh --check FILE    exit 1 when FILE's marked block differs from the render (or is missing)
 #        render-rules-block.sh --write FILE    replace FILE's marked block (append one if absent); backs FILE up first
-# Env: RRB_SRC (default ~/.claude/CLAUDE.md)
+# Exit: 0 done, 1 --check found a difference, 2 cannot render or write a whole block (FILE stays as it was), 3 --hands guard.
+# Env: RRB_SRC (default ~/.claude/CLAUDE.md); tests: RRB_MIN, RULES_SOURCE_MIN (least bytes of the block, of the source)
 set -uo pipefail
 SRC="${RRB_SRC:-$HOME/.claude/CLAUDE.md}"
 [ -f "$SRC" ] || { echo "render-rules-block: source $SRC missing" >&2; exit 2; }
@@ -81,11 +82,36 @@ print("\n".join(out).rstrip())
 PY
 }
 
+refuse() { echo "render-rules-block: $1" >&2; exit 2; }
+
+# render the marked block into $1 and prove that it is whole before anyone uses it: a failed render, an empty source or a cut-off
+# source stops here with exit 2 and nothing is printed or written
+render() {
+  { printf '%s\n' "$BEGIN"; body && printf '%s\n' "$END"; } > "$1" || refuse "rendering failed; nothing written"
+  local n; n=$(wc -c < "$1" | tr -d ' ')
+  [ "$n" -ge "${RRB_MIN:-2000}" ] || refuse "the rendered block has only $n bytes (at least ${RRB_MIN:-2000} expected); nothing written"
+  { [ "$(sed -n 1p "$1")" = "$BEGIN" ] && [ "$(tail -1 "$1")" = "$END" ] && [ "$(grep -c '<!-- ONE-WAY:' "$1")" = 2 ]; } \
+    || refuse "the rendered block does not have exactly one start and one end marker; nothing written"
+  { grep -q '^## Rules for every repo$' "$1" && grep -q '^- ' "$1" && grep -q '^## 3\. ' "$1" && grep -qE '^[0-9]+\. ' "$1"; } \
+    || refuse "the rendered block misses the every-repo rules or the constitution; nothing written"
+}
+
+# every mode that renders works from one checked snapshot, so an edit in the middle of a run cannot give half of it
+case "${1:-}" in ""|--body|--hands|--check|--write)
+  RS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/rules-source.py"
+  tmp="$(mktemp -d)" || refuse "no temporary directory"
+  trap 'rm -rf "$tmp"' EXIT
+  cat "$SRC" > "$tmp/src" || refuse "source $SRC cannot be read"
+  python3 -I "$RS" complete "$tmp/src" || refuse "source $SRC refused; nothing written"
+  SRC="$tmp/src"; want="$tmp/want" ;;
+esac
+
 case "${1:-}" in
-  "") printf '%s\n' "$BEGIN"; body; printf '%s\n' "$END" ;;
-  --body) body ;;
+  "") render "$want"; cat "$want" ;;
+  --body) render "$want"; sed '1d;$d' "$want" ;;
   --hands)
-    out="$(hands_body)" || exit 2
+    out="$(hands_body)" || refuse "rendering the --hands block failed"
+    { grep -q '^- ' <<<"$out" && grep -q '^## Policy' <<<"$out" && grep -q '^ask\.' <<<"$out"; } || refuse "the --hands block misses the rules or the policy"
     n=$(printf '%s\n' "$out" | wc -c | tr -d ' ')
     if [ "$n" -gt "$HANDS_MAX" ]; then echo "render-rules-block: --hands block is $n bytes > $HANDS_MAX (trim the every-repo rules)" >&2; exit 3; fi
     if grep -qE '/Us[e]rs/|/home/[a-z]|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' <<<"$out"; then
@@ -95,26 +121,34 @@ case "${1:-}" in
     ;;
   --check|--write)
     f="${2:-}"; [ -f "$f" ] || { echo "render-rules-block: target $f missing" >&2; exit 2; }
-    want="$(mktemp)"; trap 'rm -f "$want" "$want.new"' EXIT
-    { printf '%s\n' "$BEGIN"; body; printf '%s\n' "$END"; } > "$want"
+    render "$want"
+    # a start marker without its end would make --write drop everything after it
+    marks="$(grep -c '<!-- ONE-WAY:BEGIN' "$f")/$(grep -c '<!-- ONE-WAY:END -->' "$f")"
     have=$(awk '/<!-- ONE-WAY:BEGIN/{on=1} on{print} /<!-- ONE-WAY:END -->/{on=0}' "$f")
     if [ "$have" = "$(cat "$want")" ]; then echo "render-rules-block: $f up to date"; exit 0; fi
     if [ "$1" = "--check" ]; then
       if [ -z "$have" ]; then echo "render-rules-block: $f has no ONE-WAY block"; else echo "render-rules-block: $f block differs from render"; fi
       exit 1
     fi
-    cp -p "$f" "$f.bak-oneway-$(date +%Y%m%dT%H%M%S)"
-    if [ -z "$have" ]; then
-      { cat "$f"; printf '\n'; cat "$want"; } > "$want.new"
+    case "$marks" in
+      0/0) ;;
+      1/1) [ "$(tail -1 <<<"$have")" = "$END" ] || refuse "the markers in $f are in the wrong order; repair them by hand, nothing written" ;;
+      *) refuse "$f has $marks start/end markers instead of 1/1; repair them by hand, nothing written" ;;
+    esac
+    cp -p "$f" "$f.bak-oneway-$(date +%Y%m%dT%H%M%S)" || refuse "no backup of $f could be made; nothing written"
+    if [ "$marks" = 0/0 ]; then
+      { cat "$f" && printf '\n' && cat "$want"; } > "$want.new" || refuse "could not build the new $f; nothing written"
     else
       awk -v blk="$want" '
         /<!-- ONE-WAY:BEGIN/ { while ((getline l < blk) > 0) print l; skip=1; next }
         skip && /<!-- ONE-WAY:END -->/ { skip=0; next }
-        !skip { print }' "$f" > "$want.new"
+        !skip { print }' "$f" > "$want.new" || refuse "could not build the new $f; nothing written"
     fi
-    cat "$want.new" > "$f"
+    [ "$(awk '/<!-- ONE-WAY:BEGIN/{on=1} on{print} /<!-- ONE-WAY:END -->/{on=0}' "$want.new")" = "$(cat "$want")" ] \
+      || refuse "the new $f would not hold the whole block; nothing written"
+    python3 -I "$RS" put "$want.new" "$f" || refuse "could not replace $f; it stays as it was"
     echo "render-rules-block: wrote block into $f"
     ;;
-  -h|--help) sed -n 2,15p "$0" ;;
+  -h|--help) sed -n 2,16p "$0" ;;
   *) echo "render-rules-block: unknown argument $1" >&2; exit 2 ;;
 esac

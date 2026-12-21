@@ -10,7 +10,8 @@ _pass=0; _fail=0
 ok() { echo "PASS: $1"; _pass=$((_pass+1)); }
 no() { echo "FAIL: $1"; [ -z "${2:-}" ] || printf '%s\n' "$2" | sed 's/^/      /'; _fail=$((_fail+1)); }
 SRC="$HOME/.claude/CLAUDE.md"; SOUL="$HOME/.hermes/SOUL.md"
-printf '# rules\n- no cap (OLD-RULE-1)\n- merge via the gate\n' > "$SRC"
+export RULES_SOURCE_MIN=60
+printf '# rules\n- no cap (OLD-RULE-1)\n- merge via the gate\n## 1. a\n## 2. b\n## 3. c\n## 4. d\n' > "$SRC"
 printf 'You are Ember.\n<!-- ONE-WAY:BEGIN x -->\nshared rules\n<!-- ONE-WAY:END -->\nBe kind.\n' > "$SOUL"
 echo render > "$HOME/AGENTS.md"; echo render > "$HOME/.codex/AGENTS.md"; echo repo > "$T/repo/AGENTS.md"; echo repo > "$T/repo/CLAUDE.md"
 printf '%s\n' '- **NEW-RULE-1222** (2026-12-22): "do it"; see also MENTIONED-ONLY-9' '- 2026-12-14 PLAIN-STYLE-1 (x): y' '- **OLD-RULE-1** (z)' > "$OS_DECISIONS_FILE"
@@ -74,6 +75,10 @@ rs record OLD-RULE-1;    [ "$rrc" = 1 ] && ok "an id that is on no changed line 
 echo '- real rule (NEW-RULE-1222)' >> "$SRC"
 rs record NEW-RULE-1222; [ "$rrc" = 0 ] && ok "records the change under the id its new line cites" || no "record (rc=$rrc)" "$rout"
 OS_DECISIONS_FILE="$T/absent.md" rs record NEW-RULE-1222; [ "$rrc" = 2 ] && ok "recording fails closed without the log" || no "recorded without the log (rc=$rrc)" "$rout"
+
+cp "$SRC" "$T/whole"; printf '# rules\n- half of it (NEW-RULE-1222), long enough for the size check of this fixture\n## 1. a\n' > "$SRC"
+rs record NEW-RULE-1222; { [ "$rrc" = 1 ] && grep -q 'not complete' <<<"$rout"; } && ok "a cut-off source is not recorded as the approved one" || no "recorded a cut-off source (rc=$rrc)" "$rout"
+cp "$T/whole" "$SRC"
 
 echo "protect-global-rules: $_pass passed, $_fail failed"
 [ "$_fail" = 0 ]

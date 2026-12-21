@@ -15,7 +15,7 @@ import { asSandbox, cloneUrl, gitEnv, prepareJobSecrets, SAFE_GIT, untrustedEnv 
 import { HANDS_MAY_MERGE, mayAutoMerge, mayWork } from './policy.mjs';
 import { failedLogs } from './pr-read.mjs';
 import { touchesOf } from './pr-triage.mjs';
-import { buildPrompt, CANNOT_FIX } from './prompt.mjs';
+import { buildPrompt, CANNOT_FIX, loadRules } from './prompt.mjs';
 import { applyChanges, treeDiff } from './tree.mjs';
 import { expectedApiKeySource } from './auth.mjs';
 import { costOf, MODEL_IDS, priceTable } from './prices.mjs';
@@ -313,8 +313,8 @@ async function runJobCore(job, ctx, acc) {
 
     // 2. Claude Code, headless, capped; token through fd 3 (not the env); no GitHub credential at all
     const evidence = conflicts.length ? { conflicts } : logs.length ? { failingChecks: live.triage.failed, logs } : null;
-    // ONE-WAY-ALL-AGENTS-1222: the owner's shared rules (operator file, outside the checkout); unreadable = no section, never a failure
-    const rules = cfg.rulesFile ? await readFile(cfg.rulesFile, 'utf8').catch(() => '') : '';
+    // ONE-WAY-ALL-AGENTS-1222: the owner's shared rules (operator file, outside the checkout); unreadable = no section + a warning, never a failure
+    const rules = await loadRules(cfg.rulesFile, (m) => log(`job ${job.id}: ${m}`));
     const prompt = buildPrompt(job, repoCfg, slug, undefined, evidence, rules);
     let result = null;
     let badAuthSource = null;
