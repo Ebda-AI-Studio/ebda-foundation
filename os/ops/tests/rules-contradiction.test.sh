@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# rules-contradiction-check.py: every line under MUST is a real past conflict (sanitized), every line under CLEAN is real text that
-# must stay silent. Low false positives matter more than recall, so a new false alarm gets a line here before the pattern changes.
+# rules-contradiction-check.py: the lines under MUST have to fire (most are sanitized real past conflicts; the ask lines and a few
+# merge/stamp lines are written for the test), the lines under CLEAN have to stay silent (most are real text). Low false positives matter more than recall, so a new false alarm gets a line here before the pattern changes.
 # Also proven: the values come from the source file (change it and the verdicts flip), the allow marker needs a reason, generated
 # text is skipped, and a value that disappears from the source is an error, not a pass.
 set -uo pipefail
@@ -74,7 +74,7 @@ stamp-carry|Rebased heads: carry the stamp to the new sha.
 MUST
 printf 'Refunds can go out without asking.\n' > "$T/must.md"; run --files "$T/must.md"
 grep -q 'breaks .*"ask.money=ahmad' <<<"$out" && ok "an ask conflict quotes the line of its own class" || no "ask line" "$out"
-[ "$_fail" = 0 ] && ok "all $n past conflicts fire, each with its rule, file and line"
+[ "$_fail" = 0 ] && ok "all $n conflict lines fire, each with its rule, file and line"
 
 # ---- must stay silent
 cat > "$T/clean.md" <<'CLEAN'
