@@ -178,6 +178,12 @@ describe('F-06 / F-06b: the container env and the per-run credentials', () => {
     const max = await buildContainerEnv({ ...base, HANDS_CLAUDE_AUTH: 'max', CLAUDE_CODE_OAUTH_TOKEN: 'o' }, 'run_1', null);
     expect(max.HANDS_USAGE_THRESHOLD_PCT).toBe('80');
   });
+  it('HANDS-RULES-SECRET-1222: the HANDS_RULES secret reaches the container only when set (optional, never required)', async () => {
+    const off = await buildContainerEnv({ ...base, HANDS_ANTHROPIC_API_KEY: 'sk-test', HANDS_API_SPEND_LIMIT_USD: '150' }, 'run_1', null);
+    expect(Object.keys(off)).not.toContain('HANDS_RULES');
+    const on = await buildContainerEnv({ ...base, HANDS_ANTHROPIC_API_KEY: 'sk-test', HANDS_API_SPEND_LIMIT_USD: '150', HANDS_RULES: 'RULE-1' }, 'run_1', null);
+    expect(on.HANDS_RULES).toBe('RULE-1');
+  });
   it('max mode: the OAuth token and no API key', async () => {
     const e = await buildContainerEnv({ ...base, HANDS_CLAUDE_AUTH: 'max', CLAUDE_CODE_OAUTH_TOKEN: 'o' }, 'run_1', null);
     expect(Object.keys(e)).toContain('CLAUDE_CODE_OAUTH_TOKEN');

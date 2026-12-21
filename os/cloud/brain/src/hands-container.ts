@@ -64,6 +64,9 @@ export async function buildContainerEnv(env: Partial<Env>, runId: string, ghToke
   }
   if (ghTokens) out.HANDS_GH_TOKENS = JSON.stringify(ghTokens);
   else out.GH_TOKEN = env.HANDS_GH_TOKEN!;
+  // HANDS-RULES-SECRET-1222: the owner's shared rules (render-rules-block.sh --hands, <= 4.8 KB). Optional: unset = no rules section.
+  // entrypoint.sh writes it to a private file and exports HANDS_RULES_FILE.
+  if (env.HANDS_RULES && !isPlaceholder(env.HANDS_RULES)) out.HANDS_RULES = env.HANDS_RULES;
   return out;
 }
 

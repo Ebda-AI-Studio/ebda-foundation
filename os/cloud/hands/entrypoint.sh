@@ -40,4 +40,7 @@ if [ -e "$y" ]; then
   [ "$(cat "$y" 2>/dev/null || echo 0)" -ge 1 ] 2>/dev/null || echo 1 > "$y" 2>/dev/null || true
   echo "hands: yama ptrace_scope=$(cat "$y" 2>/dev/null || echo unknown)" >&2
 else echo "hands: yama not present" >&2; fi
+# HANDS-RULES-SECRET-1222: optional shared rules secret -> root-only file + HANDS_RULES_FILE (lib/rules-env.sh)
+. "${HANDS_LIB_DIR:-/opt/ebda-os/cloud/hands/lib}/rules-env.sh"
+hands_rules_env
 exec node /opt/ebda-os/cloud/hands/run-batch.mjs --run "$HANDS_RUN_ID"

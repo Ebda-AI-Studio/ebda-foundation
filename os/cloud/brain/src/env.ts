@@ -151,6 +151,8 @@ export interface Env {
   HANDS_CONFIG_JSON?: string;
   HANDS_GIT_NAME?: string;
   HANDS_GIT_EMAIL?: string;
+  /** secret (HANDS-RULES-SECRET-1222): shared rules for the hands' prompt, from render-rules-block.sh --hands; optional */
+  HANDS_RULES?: string;
   HANDS_GITHUB_ACTIONS_TOKEN?: string;
   // ---- social posting (src/social/*, docs/plans/2026-11-11-social-posting.md): Facebook Pages + LinkedIn company pages only ----
   /** secret JSON {"whisky11":{"pageId","pageToken"},"ebda":{...}}: never-expiring Page tokens. Unset = Facebook disabled */
