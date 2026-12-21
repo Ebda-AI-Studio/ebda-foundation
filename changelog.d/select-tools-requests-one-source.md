@@ -1,0 +1,1 @@
+- SELECT-TOOLS-REQUESTS (packages/foundation/src/smart-layer/plan/select-tools.requests.ts, select-tools.coverage.test.ts): the 25 real merchant requests move to one exported table that the foundation coverage test and the Store drift guard both read.
