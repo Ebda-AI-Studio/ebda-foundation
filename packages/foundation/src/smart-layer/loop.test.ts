@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { LlmError } from './provider';
 import { call, say, scriptedProvider } from './eval/scripted-provider';
 import { fakeAdapter } from './eval/fake-adapter';
-import { MSG, NOT_COVERED_REPLY, runTurn } from './loop';
+import { MSG, NOT_COVERED_REPLY, runTurn, type ToolEvent } from './loop';
 import type { TurnResult } from './types';
 
 const textOf = (r: TurnResult): string => r.segments.map((s) => (s.kind === 'text' ? s.text : s.kind === 'cap' ? `<${s.capabilityId}>` : s.kind === 'cite' ? `{${s.articleId}}` : `<${s.href}>`)).join('');
@@ -238,6 +238,65 @@ describe('runTurn: model and free tools', () => {
     expect(r.previews).toEqual([]);
     expect(f.storage.previews.size).toBe(0);
     expect(p.requests[1]!.messages.find((m) => m.role === 'tool')!.content).toContain('unknown_ref');
+  });
+});
+
+describe('runTurn: tool outcomes are reported, never silent (store row 760)', () => {
+  const run = async (script: Parameters<typeof scriptedProvider>[0], tweak?: (f: ReturnType<typeof fakeAdapter>) => void) => {
+    const f = fakeAdapter();
+    tweak?.(f);
+    const events: ToolEvent[] = [];
+    const p = scriptedProvider(script);
+    await runTurn(f.adapter, f.ctx(), { text: 'فين المنتجات' }, { provider: p, onToolEvent: (e) => { events.push(e); } });
+    return events;
+  };
+  it('a tool that throws is reported with its name, a code and the store id, and nothing from the error text', async () => {
+    const events = await run([call('list_products', {}), say('مش قادر')], (f) => {
+      f.tool('list_products').read = async () => { throw Object.assign(new Error('boom for customer@example.com'), { code: 'E_BOOM' }); };
+    });
+    const failed = events.filter((e) => e.kind === 'failed');
+    expect(failed).toEqual([{ kind: 'failed', storeId: 's1', tool: 'list_products', stage: 'read', code: 'E_BOOM' }]);
+    expect(JSON.stringify(events)).not.toContain('customer@example.com');
+  });
+  it('a call to a tool that was not offered is its own reported outcome', async () => {
+    const events = await run([call('drop_database', {}), say('مش قادر')]);
+    expect(events).toContainEqual({ kind: 'not_available', storeId: 's1', tool: 'drop_database' });
+  });
+  it('the names of the offered tools are reported once per turn, names only', async () => {
+    const events = await run([say('أهلا')]);
+    const offered = events.filter((e) => e.kind === 'offered');
+    expect(offered).toHaveLength(1);
+    expect(offered[0]).toMatchObject({ storeId: 's1' });
+    expect(Array.isArray((offered[0] as { tools: unknown }).tools)).toBe(true);
+  });
+  it('a secret-shaped tool name from the model reaches neither the reporter, the audit nor the tool message', async () => {
+    const SECRET = ['sk', 'live', '4eC39HqLyjWDarjtT1zdp7dc'].join('_'); // split: no contiguous secret-shaped literal in the source
+    const f = fakeAdapter();
+    const events: ToolEvent[] = [];
+    const p = scriptedProvider([call(SECRET, {}, 'c1'), say('مش قادر')]);
+    await runTurn(f.adapter, f.ctx(), { text: 'فين المنتجات' }, { provider: p, onToolEvent: (e) => { events.push(e); } });
+    expect(events).toContainEqual({ kind: 'not_available', storeId: 's1', tool: 'invalid_name' });
+    expect(JSON.stringify(events)).not.toContain(SECRET);
+    expect(JSON.stringify(f.storage)).not.toContain(SECRET);
+    expect(JSON.stringify(p.requests[1]!.messages.filter((m) => m.role === 'tool'))).not.toContain(SECRET);
+  });
+  it('an async reporter that rejects is swallowed, and the offered list it gets is a copy', async () => {
+    const f = fakeAdapter();
+    let offered: string[] | undefined;
+    const p = scriptedProvider([say('أهلا')]);
+    const r = await runTurn(f.adapter, f.ctx(), { text: 'فين المنتجات' }, {
+      provider: p,
+      onToolEvent: async (e) => { if (e.kind === 'offered') { offered = e.tools; e.tools.push('tampered'); } throw new Error('reporter down'); },
+    });
+    expect(r.status).toBe('answered');
+    expect(offered).toContain('tampered');
+    expect(JSON.stringify(f.storage)).not.toContain('tampered');
+  });
+  it('a reporter that throws never breaks the turn', async () => {
+    const f = fakeAdapter();
+    const p = scriptedProvider([call('drop_database', {}), say('مش قادر')]);
+    const r = await runTurn(f.adapter, f.ctx(), { text: 'فين المنتجات' }, { provider: p, onToolEvent: () => { throw new Error('reporter down'); } });
+    expect(r.status).toBe('answered');
   });
 });
 
