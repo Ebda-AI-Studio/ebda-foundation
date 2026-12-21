@@ -108,6 +108,55 @@ Every feature that stores or computes per store has a per-plan cap applied to al
 (d) A Worker's gzipped bundle that reaches 95% of its budget produces a warning annotation and a job-summary line on every PR that shows the size and the headroom; the blocking check at the budget is unchanged.
 (e) Foundation releases are batched: merged changes wait in `changelog.d` and one release carries several of them, instead of one release per change.
 
+## 22. Batched queue, quick PR lane, wide team (MERGE-BATCH-1221, CANON-NOW-1221, MORE-HANDS-1221)
+
+(a) **The merge queue batches.** Up to 5 PRs are built and merged in one queue run. The minimum group is 3, but a lone PR waits only 5 minutes for company and then merges alone (Ebda's first batching attempt was reverted because a lone entry sat 65 minutes). N approved PRs then land in about N/5 queue runs instead of N.
+(b) **Quick checks on a PR, the full suite once in the queue.** A PR push runs lint, type check, affected unit tests, the repo-wide guards and the bundle-size check. The slow lanes (browser end-to-end, tap-target sizes, first-shop journey) run only on the merge queue, which tests the exact combined code that will land. A required check must still report on PRs, so zero checks is never green.
+(c) **AI review runs once per PR,** when it is marked ready. It runs again only on a re-review label, or on every new head while a money/auth label is present. The independent reviewer's verdict on the exact head remains the gate.
+(d) **Width over waiting.** When the queue batches, throughput is set by how many PRs are green and approved at once. So run several builders, and include builders that only fix reds. Run the reviewer as a loop that reviews every new head the moment its CI completes. Approved PRs go to the gate as soon as they are stamped and are never held for a batch. Keep the host load under about half of the level where the machine stalled (Ebda: stalled at load 35; builders run no suites locally).
+(e) **The ETA counts queue runs, not PRs:** (open PRs ÷ batch size) × median queue run, plus the time to fix the reds. Re-measure it with the pipeline script (`ops/pipeline-measure.mjs`) one week after any change to (a)–(c).
+
+## 23. Roles and how each works (TEAM-WAY-1221)
+
+(a) **Controller.**
+- Records every owner answer as a decision and moves the register row in the same step.
+- Batches owner decisions, at most 4 questions per ask.
+- Never leaves a builder idle.
+- Sends each stamped PR to the merge gate at once.
+- Writes a checkpoint to its handoff; handoff-lint enforces it at Stop.
+
+(b) **Builders.**
+- Re-check the item against main first: an item already done is closed with file:line evidence, not rebuilt.
+- Plan, then write a test that fails without the change, on the production runtime.
+- One worktree and one draft PR per group, pushed by a bot identity so the owner can approve natively.
+- Run no suites on the shared host; CI runs them, and the builder fixes its own reds.
+- Edit with file tools; a blocked command is stopped and reported, never reshaped.
+- Spare builders fix other PRs' reviewer blocks.
+- Width is set by host load (stay under about half the load where the host stalled).
+
+(c) **Reviewer.**
+- Never the author.
+- Loops: reviews each new head once its CI completes and appends one verdict line per head.
+- A script stamps non-money approvals.
+- Money, auth and destructive changes need the owner's recorded word plus an approval comment naming the exact head.
+- A moved head is a new review.
+
+(d) **Verifiers.**
+- Exactly one drives the browser, because browser selection is shared.
+- Evidence verifiers prove merged items on the live system with commands anyone can re-run, read-only, and check every deploy.
+
+(e) **Visual changes.**
+- Foundation first, then a design-skill pass.
+- The owner sees before/after screenshots (phone and desktop, every language) and approves before merge.
+- A change with no visible difference is approved on its tests.
+
+(f) **Cost.**
+- Rarely used code is loaded on demand.
+- A bundle warns at 95% of its budget, and the budget is never raised to pass.
+- The platform bill has a cap per 100 tenants.
+
+(g) **Done.** The register count script reports zero open rows other than deferred, papers-blocked or calendar-waiting ones.
+
 ## Ebda wiring (enforcers, constitution rule 2)
 
 | Part | Enforcer | State |
@@ -116,6 +165,8 @@ Every feature that stores or computes per store has a per-plan cap applied to al
 | 3, 4. CI-first chain, same-head stamp, one chain per PR | `os/ops/pr-chain.sh` | added with this change (controller script, not yet in CI) |
 | 5. Open-PR cap 20 non-draft + `WT_PRIORITY=p1` | `os/ops/new-task-worktree.sh`, `os/tests/open-pr-cap.test.sh` (M05, CAP-P1-1216) | enforced |
 | 21 (a-d) | controller script `ebda-auto-stamp.sh` (+ test); the CI check that changed test files ran; the bundle-budget warning at 95% in `scripts/ci/worker-startup-budget.mjs` (with a threshold test) | being added (2026-12-21) |
-| 1, 6-15 | controller procedure (`loop/LOOP.md`), agent memory `feedback-delivery-flow-optimized-flow-opt-1` | stated-only |
+| 22 (a) | ebda-store repo ruleset `ebda-store-merge-queue` (merge_queue: min 3, max 5 merge, build 5, wait 5 min), set 2026-12-21 | enforced by GitHub |
+| 22 (b, c, e) | ebda-store `ci.yml` merge_group-only lanes, `.github/ai-review/target.mjs` + `tests/unit/pr-target-retired.test.ts`, `ops/pipeline-measure.mjs` (store#1641, #1647) | being added (2026-12-21) |
+| 1, 6-15, 22 (d) | controller procedure (`loop/LOOP.md`), agent memory `feedback-delivery-flow-optimized-flow-opt-1` | stated-only |
 
-Decisions: FLOW-OPT-1-1216, CAP-P1-1216, HEAVY-ON-CI-1216, VERIFIER-2-1216, ASK-AHMAD-AT-ONCE-1216, OPTIMIZE-1221 (DECISIONS.md).
+Decisions: FLOW-OPT-1-1216, CAP-P1-1216, HEAVY-ON-CI-1216, VERIFIER-2-1216, ASK-AHMAD-AT-ONCE-1216, OPTIMIZE-1221, MERGE-BATCH-1221, CANON-NOW-1221, ASAP-1221, MORE-HANDS-1221 (DECISIONS.md).
