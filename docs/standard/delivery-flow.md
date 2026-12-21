@@ -100,6 +100,14 @@ A size or time budget that sits exactly at main's current value fails every PR b
 
 Every feature that stores or computes per store has a per-plan cap applied to all stores (existing and new), measured usage, and a projected cost per 100 stores; the platform bill is reviewed against those projections. A store over a cap keeps its data and stops growing until it upgrades.
 
+## 21. When code runs out, verify; stamps come from verdicts (OPTIMIZE-1221)
+
+(a) When most open rows lack a live check rather than code, run two verifiers: one browser verifier (the only agent that drives the browser) and one evidence-only verifier. More builders add nothing then.
+(b) The reviewer appends one line, `repo pr fullsha verdict section money`, to a verdicts file. A controller script stamps an APPROVE whose `money` field is no; a money verdict waits for the owner's native approval and is never stamped by a script.
+(c) CI proves that the test files a PR changed actually ran, so a test that is skipped, filtered out or never collected cannot count as evidence.
+(d) A Worker's gzipped bundle that reaches 95% of its budget produces a warning annotation and a job-summary line on every PR that shows the size and the headroom; the blocking check at the budget is unchanged.
+(e) Foundation releases are batched: merged changes wait in `changelog.d` and one release carries several of them, instead of one release per change.
+
 ## Ebda wiring (enforcers, constitution rule 2)
 
 | Part | Enforcer | State |
@@ -107,6 +115,7 @@ Every feature that stores or computes per store has a per-plan cap applied to al
 | 2. Cheap preflight + repo-wide guards | ebda-store `scripts/ci/preflight.sh` + PR body check requiring `## Preflight` (warn-only first) | being added (2026-12-16) |
 | 3, 4. CI-first chain, same-head stamp, one chain per PR | `os/ops/pr-chain.sh` | added with this change (controller script, not yet in CI) |
 | 5. Open-PR cap 20 non-draft + `WT_PRIORITY=p1` | `os/ops/new-task-worktree.sh`, `os/tests/open-pr-cap.test.sh` (M05, CAP-P1-1216) | enforced |
+| 21 (a-d) | controller script `ebda-auto-stamp.sh` (+ test); the CI check that changed test files ran; the bundle-budget warning at 95% in `scripts/ci/worker-startup-budget.mjs` (with a threshold test) | being added (2026-12-21) |
 | 1, 6-15 | controller procedure (`loop/LOOP.md`), agent memory `feedback-delivery-flow-optimized-flow-opt-1` | stated-only |
 
-Decisions: FLOW-OPT-1-1216, CAP-P1-1216, HEAVY-ON-CI-1216, VERIFIER-2-1216, ASK-AHMAD-AT-ONCE-1216 (DECISIONS.md).
+Decisions: FLOW-OPT-1-1216, CAP-P1-1216, HEAVY-ON-CI-1216, VERIFIER-2-1216, ASK-AHMAD-AT-ONCE-1216, OPTIMIZE-1221 (DECISIONS.md).
