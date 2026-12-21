@@ -1,0 +1,1 @@
+- MERGE-GATE-ACCOUNTS (os/ops/merge-gate.sh, ops/merge-gate.sh, os/tests/merge-gate-canon.test.sh): the sensitive-path default now covers session/refresh/identity/token files under an accounts/ path segment (the identity service and its migrations), with a must-match / must-not-match path table.
