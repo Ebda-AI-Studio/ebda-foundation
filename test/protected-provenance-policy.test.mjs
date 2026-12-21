@@ -47,11 +47,28 @@ for (const [name, mutate] of [
   ['moving head', f => { let read = 0; f.github.pullRequest = async () =>
     read++ ? { ...f.pull, head: { ...f.pull.head, sha: 'd'.repeat(40) } } : f.pull; }],
   ['moving default branch tip', f => { let read = 0; f.github.branchTip = async () => read++ ? 'd'.repeat(40) : tip; }],
-  ['unavailable policy API', f => { f.github.fileAtCommit = async () => { throw Error('unavailable'); }; }]
+  ['unavailable policy API', f => { f.github.fileAtCommit = async () => { throw Error('unavailable'); }; }],
+  ['empty builder bot list', f => { f.policy.builderBotIds = []; }],
+  ['builder bot login instead of numeric ID', f => { f.policy.builderBotIds = ['ebda-builder']; }],
+  ['numeric-string builder bot ID', f => { f.policy.builderBotIds = ['371848857']; }],
+  ['zero builder bot ID', f => { f.policy.builderBotIds = [0]; }],
+  ['duplicate builder bot ID', f => { f.policy.builderBotIds = [7, 7]; }],
+  ['more than four builder bots', f => { f.policy.builderBotIds = [1, 2, 3, 4, 5]; }],
+  ['builder bot is also the review bot', f => { f.policy.codexReviewerBotId = 7; f.policy.builderBotIds = [7]; }],
+  ['builder bots with no native human reviewer', f => {
+    f.policy.nativeReviewerIds = []; f.policy.codexReviewerBotId = 9; f.policy.builderBotIds = [7]; }],
+  ['builder bots as an object', f => { f.policy.builderBotIds = { id: 7 }; }]
 ]) test(name + ' fails closed', async () => {
   const f = fixture();
   mutate(f);
   assert.equal((await loadProtectedProvenancePolicy(f.github, target)).ok, false);
+});
+
+test('accepts pinned numeric builder bots beside a native human reviewer (NO-AI-MERGE-1221)', async () => {
+  const { github, policy } = fixture();
+  policy.builderBotIds = [371848857];
+  policy.codexReviewerBotId = 123;
+  assert.deepEqual(await loadProtectedProvenancePolicy(github, target), { ok: true, policy, baseCommit: tip });
 });
 
 for (const ids of [[], ['U_REVIEWER']]) test('accepts optional bot with ' + ids.length + ' native reviewers', async () => {

@@ -15,12 +15,19 @@ function parsePolicy(bytes, repository, repositoryId) {
   const keys = [...bytes.matchAll(/"(?:[^"\\]|\\.)*"([ \t\r\n]*:)?/g)]
     .filter(match => match[1])
     .map(match => JSON.parse(match[0].slice(0, -match[1].length)));
-  const allowed = ['nativeReviewerIds', 'repository', 'repositoryId', 'codexReviewerBotId'];
+  const allowed = ['nativeReviewerIds', 'repository', 'repositoryId', 'codexReviewerBotId', 'builderBotIds'];
   if (new Set(keys).size !== keys.length || keys.some(key => !allowed.includes(key))) return null;
-  const { nativeReviewerIds: ids, codexReviewerBotId: botId } = policy;
+  const { nativeReviewerIds: ids, codexReviewerBotId: botId, builderBotIds: builders } = policy;
   const hasBot = Object.hasOwn(policy, 'codexReviewerBotId');
+  const positive = id => Number.isSafeInteger(id) && id >= 1;
+  // NO-AI-MERGE-1221: numeric GitHub Bot IDs whose GitHub-signed (web-flow) commits count as
+  // attributed authorship. Only a human native reviewer can then approve: a builder is never
+  // also the review bot, and the key is refused without at least one native reviewer.
+  if (Object.hasOwn(policy, 'builderBotIds') && (!Array.isArray(builders) || !builders.length ||
+      builders.length > 4 || new Set(builders).size !== builders.length || !builders.every(positive) ||
+      (hasBot && builders.includes(botId)) || !Array.isArray(ids) || !ids.length)) return null;
   if (policy.repository !== repository || policy.repositoryId !== repositoryId ||
-      (hasBot && (!Number.isSafeInteger(botId) || botId < 1)) ||
+      (hasBot && !positive(botId)) ||
       !Array.isArray(ids) || (!ids.length && !hasBot) || ids.length > 16 ||
       new Set(ids).size !== ids.length ||
       !ids.every(id => typeof id === 'string' && /^U_[A-Za-z0-9_-]+$/.test(id))) return null;
