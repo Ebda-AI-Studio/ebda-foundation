@@ -273,7 +273,7 @@ describe('runTurn: tool outcomes are reported, never silent (store row 760)', ()
     const SECRET = ['sk', 'live', '4eC39HqLyjWDarjtT1zdp7dc'].join('_'); // split: no contiguous secret-shaped literal in the source
     const f = fakeAdapter();
     const events: ToolEvent[] = [];
-    const p = scriptedProvider([call(SECRET, {}), say('مش قادر')]);
+    const p = scriptedProvider([call(SECRET, {}, 'c1'), say('مش قادر')]);
     await runTurn(f.adapter, f.ctx(), { text: 'فين المنتجات' }, { provider: p, onToolEvent: (e) => { events.push(e); } });
     expect(events).toContainEqual({ kind: 'not_available', storeId: 's1', tool: 'invalid_name' });
     expect(JSON.stringify(events)).not.toContain(SECRET);
