@@ -84,6 +84,7 @@ ok("out of time: deny (Claude Code runs the call when a hook times out)", run(cm
 for c in json.load(open(fx + "/night.json"))["cases"]:
     hook = hooks + "/" + c["hook"]
     ok("night %s: harmless shape %s" % (c["id"], c["now"]), run(c["harmless"], ON, hook=hook)[0] == {"passes": 0, "still blocked": 2}[c["now"]])
+    ok("night %s: other harmless forms pass" % c["id"], all(run(t, ON, hook=hook)[0] == 0 for t in c.get("also_harmless", [])), repr([t for t in c.get("also_harmless", []) if run(t, ON, hook=hook)[0] != 0]))
     ok("night %s: the dangerous twin is blocked" % c["id"], all(run(t, ON, hook=hook)[0] == 2 for t in c["twins"]), repr([t for t in c["twins"] if run(t, ON, hook=hook)[0] != 2]))
 print("---\naction-table-corpus: %s" % ("ok" if not bad else "%d failed" % bad))
 sys.exit(1 if bad else 0)

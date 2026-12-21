@@ -8,12 +8,12 @@ OPS="$(cd "$(dirname "$0")" && pwd -P)"
 OS="$(dirname "$OPS")"
 # order: the hook goes last, so the files it reads are in place before it changes
 FILES=("ops/hooks/action_table_second_look.py:scripts/hooks/action_table_second_look.py" "config/action-table.json:config/action-table.json"
-  "ops/always-loaded-cap.sh:scripts/always-loaded-cap.sh" "ops/hooks/block-no-verify.sh:scripts/hooks/block-no-verify.sh" "ops/hooks/action-table.sh:scripts/hooks/action-table.sh")
+  "ops/always-loaded-cap.sh:scripts/always-loaded-cap.sh" "ops/hooks/action-table.sh:scripts/hooks/action-table.sh")
 
 if [ "$#" = 0 ]; then
   echo "# keep a copy of the old files, then install (hook last):"
   # shellcheck disable=SC2016 # the printed text is meant to be expanded by the shell that runs it
-  printf 'B="$HOME/.claude/backups/action-table-$(date +%%s)"; mkdir -p "$B" && cp "$HOME/.claude/scripts/hooks/action-table.sh" "$HOME/.claude/config/action-table.json" "$HOME/.claude/scripts/always-loaded-cap.sh" "$HOME/.claude/scripts/hooks/block-no-verify.sh" "$B/"'
+  printf 'B="$HOME/.claude/backups/action-table-$(date +%%s)"; mkdir -p "$B" && cp "$HOME/.claude/scripts/hooks/action-table.sh" "$HOME/.claude/config/action-table.json" "$HOME/.claude/scripts/always-loaded-cap.sh" "$B/"'
   # shellcheck disable=SC2016
   for f in "${FILES[@]}"; do printf ' && cp "%s" "$HOME/.claude/%s"' "$OS/${f%%:*}" "${f##*:}"; done
   printf '\n'

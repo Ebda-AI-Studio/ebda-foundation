@@ -7,7 +7,7 @@ T="$(cd "$(mktemp -d)" && pwd -P)"; trap 'rm -rf "$T"' EXIT
 fail=0
 ok() { if [ "$2" = "$3" ]; then echo "PASS: $1"; else echo "FAIL: $1 - got '$2' want '$3'"; fail=1; fi; }
 C="$T/real/.claude"; mkdir -p "$C/scripts/hooks" "$C/config"
-echo old-hook > "$C/scripts/hooks/action-table.sh"; echo old-config > "$C/config/action-table.json"; echo old-cap > "$C/scripts/always-loaded-cap.sh"; echo old-nv > "$C/scripts/hooks/block-no-verify.sh"
+echo old-hook > "$C/scripts/hooks/action-table.sh"; echo old-config > "$C/config/action-table.json"; echo old-cap > "$C/scripts/always-loaded-cap.sh"
 sum() { find "$T/real" -type f -exec cksum {} + | sort | cksum; }
 before="$(sum)"
 run() { HOME="$T/real" bash "$I" "$@" > "$T/out" 2>&1; echo $?; }
@@ -34,7 +34,7 @@ ok "after all of that the home folder is unchanged" "$(sum)" "$before"
 
 mkdir "$T/h"; ok "fills a test folder" "$(run --test-home "$T/h")" 0
 same() { for p in ops/hooks/action-table.sh:scripts/hooks/action-table.sh ops/hooks/action_table_second_look.py:scripts/hooks/action_table_second_look.py \
-  config/action-table.json:config/action-table.json ops/always-loaded-cap.sh:scripts/always-loaded-cap.sh ops/hooks/block-no-verify.sh:scripts/hooks/block-no-verify.sh; do cmp -s "$OPS/../${p%%:*}" "$1/.claude/${p##*:}" || return 1; done; }
+  config/action-table.json:config/action-table.json ops/always-loaded-cap.sh:scripts/always-loaded-cap.sh; do cmp -s "$OPS/../${p%%:*}" "$1/.claude/${p##*:}" || return 1; done; }
 ok "all files, same bytes" "$(same "$T/h"; echo $?)" 0
 rc() { printf '{"tool_name":"Bash","tool_input":{"command":"%s"}}' "$1" | HOME="$T/h" ACTION_TABLE_QUEUE=/dev/null bash "$T/h/.claude/scripts/hooks/action-table.sh" > /dev/null 2>&1; echo $?; }
 ok "the filled copy allows a read" "$(rc ls)" 0

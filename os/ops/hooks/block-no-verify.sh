@@ -24,7 +24,7 @@
 set -uo pipefail
 payload="$(cat 2>/dev/null || true)"
 printf '%s' "$payload" | python3 -I -c '
-import json, re, shlex, sys
+import json, shlex, sys
 
 try:
     d = json.load(sys.stdin)
@@ -55,26 +55,6 @@ def segments(toks):
     if cur:
         yield cur
 
-def dash_n_is_elsewhere():
-    """shlex.split reads a newline as a space and a glued `;` as text, so the -n of `git grep -n` on the next line was charged to `git commit`. True only when a precise split
-    puts every -n in another command. Any construct that could blur the split (substitution, heredoc, quoted or escaped separator) = False = the deny stands"""
-    if re.search(r"[(`]|<<|\$\x27|\\[;&\n]|(^|\s)\\\||[\x22\x27]\s*[;&|\n]+\s*[\x22\x27]", cmd):
-        return False
-    try:
-        lx = shlex.shlex(cmd, posix=True, punctuation_chars=";&|\n")
-        lx.whitespace, lx.whitespace_split, lx.commenters = " \t\r", True, ""
-        cur, segs = [], []
-        for t in lx:
-            if t and not t.strip(";&|\n"):
-                segs.append(cur)
-                cur = []
-            else:
-                cur.append(t)
-        segs.append(cur)
-    except ValueError:
-        return False
-    return not any("-n" in s and NO_VERIFY_SUBCMDS & set(s) for s in segs)
-
 for seg in segments(tokens):
     # skip leading VAR=value environment assignments
     i = 0
@@ -96,7 +76,7 @@ for seg in segments(tokens):
                   "  reporting. If the bypass is genuinely necessary, ask Ahmad — do not route\n"
                   "  around it silently. (standard/agent-containment.md)", file=sys.stderr)
             sys.exit(2)
-        if a == "-n" and subcmd in NO_VERIFY_SUBCMDS and not dash_n_is_elsewhere():
+        if a == "-n" and subcmd in NO_VERIFY_SUBCMDS:
             print(f"[block-no-verify] Denied: `{cmd.strip()[:160]}`\n"
                   f"  -n is --no-verify for `git {subcmd}`. Same rule as above.", file=sys.stderr)
             sys.exit(2)
