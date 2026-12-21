@@ -68,8 +68,8 @@ Prices are the Cloudflare plan's published unit prices at the time of the calcul
 |---|---|---|
 | 1. No heavy module in the Worker's global scope | `ops/worker-heavy-imports-guard.mjs` (+ `ops/worker-heavy-imports.default.json`, the heavy list), test `test/worker-heavy-imports-guard.test.ts` | enforced once a product vendors it and lists its Worker entries |
 | 2. Real startup number, warn 400 / fail 600 | `ops/worker-startup-check.mjs`, test `test/worker-startup-check.test.ts` | enforced once a product's deploy job pipes its output through it |
-| 3. Per-class cost budget, production measurement, alert | the product's request-budget counters and hourly alert (the Store's `request-budget.ts` and `request-budget-alert.ts`) | partial: latency and error rate are measured and alerted; CPU, D1 rows and DO calls per request are not counted yet |
-| 3. Cost per 100 stores per month | the product's roll-up job against the plan caps (COST-BOUNDED, PLAN-CAPS-1216) | stated-only until a product builds it |
+| 3. Per-class cost budget, production measurement, alert | the product's request-budget counters and hourly alert (the Store's `request-budget.ts` and `request-budget-alert.ts`) | partial: latency and error rate are measured and alerted; D1 rows and DO calls per request are counted by the Store; CPU ms and Durable Object SQLite rows are not counted yet |
+| 3. Cost per 100 stores per month | the product's roll-up job against the plan caps (COST-BOUNDED, PLAN-CAPS-1216) | the Store builds it (daily roll-up, marginal bill after the included allowances, cap per 100 stores); Durable Object duration (GB-s, $12.50 per million, 128 MB billed per active object) is not counted until a product wires a source, and a duration alert at 80% of the included 400,000 GB-s a month waits for it |
 
 ### Using the scripts in a product
 
