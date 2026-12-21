@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## v0.4.21
+- AUDIT-WAIVER-1217 (.github/audit-allow.json, test/audit-allow.test.ts, os/cloud/brain and os/cloud/hands package-lock.json): the withdrawn picomatch waiver (GHSA-fc5q-39xc-vjpf) is removed instead of extended, and the brain and hands lockfiles move vite 8.3.6 -> 8.3.8 (GHSA-p4f5-76q4-ffq7), lockfile only
+- NO-PERSONAL-PATH-1 (os/ops memory scripts, os/standard, test/no-personal-home-path.test.ts, packages/foundation/src/help-article.ts): the memory scripts derive the Claude project slug from $HOME instead of a fixed user name, docs use `<home-slug>`, a guard fails on a personal home path in a tracked file, and the help-article front-matter reader now reads YAML doubled quotes ('' inside single quotes) and backslash-escaped quotes inside double quotes
+- Include the protected review policy loader in the pinned Foundation ops vendor set.
+- Build duplicate-key review policy fixtures directly to avoid incomplete-escaping CodeQL alerts.
+- Revalidate exact-head protected review evidence from the trusted base before enqueue.
+
 ## v0.4.20
 - DEPLOY-VERIFY-TICK-COUNT-1216 (ops/deploy-verify.mjs, test/deploy-verify.test.ts): the "one tick seen" query asked workersInvocationsScheduled for `sum { requests }` (store run 49783125357: unknown field "sum"), so the check failed on every run; that dataset is RAW, one row per invocation with flat fields, so it now selects `datetime scheduledDatetime cron status` (newest first, limit 500) and counts rows (total = rows, succeeded = status success). An empty answer says it can be an analytics lag. The failure text also drops the account id, is one line, and says "the answer was not JSON" for a non-JSON body (reviewer notes of #348)
 - FLOW-OPT-1 v3 (docs/standard/delivery-flow.md): parts 16-20: session trailer on every commit, bring a waiting approved PR up to date before the stamp, show the error before guessing the fix, budgets keep headroom + flaky queue-only tests are findings, cost stays bounded by design (per-plan caps on all stores, cost per 100 stores).
