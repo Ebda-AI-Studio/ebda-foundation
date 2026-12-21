@@ -112,6 +112,20 @@ describe('selectTools coverage: a real merchant request keeps the tool that does
     expect(MAX_TOOLS).toBe(15);
   });
 
+  it('the snapshot holds no extraction slip: a snake_case name, a real description, no unresolved ${placeholder}, a known capability', () => {
+    const capIds = new Set(allCaps.map((c) => c.id));
+    const bad = (fixture.tools as FixtureTool[])
+      .filter(
+        (t) =>
+          !/^[a-z][a-z0-9_]{3,63}$/.test(t.name) ||
+          t.description.length < 20 ||
+          /\$\{|^(true|false|null|undefined)$/.test(t.description) ||
+          !capIds.has(t.capabilityId),
+      )
+      .map((t) => t.name);
+    expect(bad).toEqual([]);
+  });
+
   it.each(REQUESTS)('%s -> %s', (question, expected) => {
     const out = offered(question);
     expect(out.length).toBeLessThanOrEqual(MAX_TOOLS);
