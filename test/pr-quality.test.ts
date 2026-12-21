@@ -145,6 +145,32 @@ describe('base-branch enforcement', () => {
   });
 });
 
+// RETRO-1222 item 2: a PR whose body still lacks its sections is WAITING, not broken: pending commit status, green job.
+describe('pr-body pending status', () => {
+  const cli = (env: Record<string, string>) => {
+    const dir = mkdtempSync(join(tmpdir(), 'pqp-'));
+    const out = join(dir, 'out.txt');
+    writeFileSync(join(dir, 'c.json'), '{}');
+    writeFileSync(out, '');
+    const r = spawnSync('node', [join(__dirname, '../ci/pr-quality/pr-body-check.mjs')], { env: { PATH: process.env.PATH ?? '', PR_TITLE: 'feat: x', PR_QUALITY_CONFIG: join(dir, 'c.json'), GITHUB_OUTPUT: out, ...env }, encoding: 'utf8' });
+    return { status: r.status, out: readFileSync(out, 'utf8') };
+  };
+  it('--pending-status: missing sections exit 0 and write state=pending with the first problem', () => {
+    const r = cli({ PR_BODY: 'no sections', PR_BODY_PENDING_STATUS: '1' });
+    expect(r.status).toBe(0);
+    expect(r.out).toMatch(/state=pending/);
+    expect(r.out).toMatch(/description=.*missing section/);
+  });
+  it('--pending-status: a complete body writes state=success', () => {
+    const r = cli({ PR_BODY: GOOD, PR_BODY_PENDING_STATUS: '1' });
+    expect(r.status).toBe(0);
+    expect(r.out).toMatch(/state=success/);
+  });
+  it('without the flag a bad body still exits 1 (existing behaviour)', () => {
+    expect(cli({ PR_BODY: 'no sections' }).status).toBe(1);
+  });
+});
+
 describe('pr-body grace period', () => {
   it('enforceFrom reads the config date; unset or unreadable means enforce now', () => {
     const f = join(mkdtempSync(join(tmpdir(), 'pqc-')), 'c.json');

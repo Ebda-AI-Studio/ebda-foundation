@@ -7,7 +7,7 @@
 // CLI env: PR_QUALITY_CONFIG (path of the BASE branch's .pr-quality.json: `bodyCheckEnforceFrom` = ISO date before which problems are only
 //   warnings, so adopting the check does not turn every open PR red), PR_BODY, PR_TITLE, PR_BRANCH, CHANGED_FILES (newline list), GITHUB_TOKEN, GITHUB_REPOSITORY, GITHUB_API_URL.
 // Exit 1 + one line per problem. Anything unreadable (issue lookup failing) is a failure: unknown is not pass.
-import { readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 export const SECTIONS = ['Verified', 'Not verified', 'Cost-if-wrong'];
@@ -77,12 +77,23 @@ async function main() {
     }
   }
   problems.push(...checkPrBody({ body: PR_BODY, title: PR_TITLE, branch: PR_BRANCH, files: CHANGED_FILES.split('\n').map((s) => s.trim()).filter(Boolean), linkedFindings: linked }));
+  // PR_BODY_PENDING_STATUS=1 (RETRO-1222 item 2): a body that still lacks its sections is WAITING, not broken. The job stays green and the
+  // workflow posts the commit status from $GITHUB_OUTPUT (pending until the body is complete, then success); the merge gate waits on a pending
+  // status and refuses a failed one. An unreadable issue lookup is NOT a body problem: it still fails the job (unknown is not pass).
+  const pending = process.env.PR_BODY_PENDING_STATUS === '1';
+  const unreadable = problems.some((p) => p.startsWith('cannot read issue'));
+  const out = (state, description) => {
+    if (pending && process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `state=${state}\ndescription=${description.replace(/[\r\n]+/g, ' ').slice(0, 130)}\n`);
+  };
   if (problems.length) {
     const from = enforceFrom(process.env.PR_QUALITY_CONFIG);
     const grace = from !== null && Date.now() < from;
     for (const p of problems) console.error(grace ? `::warning::pr-body (warn-only until ${new Date(from).toISOString().slice(0, 10)}): ${p}` : `pr-body: ${p}`);
-    process.exit(grace ? 0 : 1);
+    if (grace) { out('success', 'warn-only until the enforce date'); process.exit(0); }
+    if (pending && !unreadable) { out('pending', problems[0]); process.exit(0); }
+    process.exit(1);
   }
+  out('success', 'PR body sections complete');
   console.log('pr-body: ok');
 }
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) await main();
