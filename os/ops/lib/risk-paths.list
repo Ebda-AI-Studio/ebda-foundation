@@ -1,0 +1,31 @@
+# risk-paths.list: paths where a moved PR head must be reviewed again (money / auth / migration / workflow / the gate itself).
+# One extended regex (grep -E, case-insensitive) per line, matched against repo-relative paths. '#' and blank lines are ignored.
+# Used by lib/risk-paths.sh -> stamp-carry.sh (approval carry-over when a PR head moves).
+# The EXACT money + auth list has one source: scripts/ci/deploy-change-paths.json in the store. stamp-carry.sh reads it live and
+# applies it on top of this file, so nothing is copied here. The lines below are WIDE word nets plus what that list leaves out.
+# Keep it CONSERVATIVE: a false hit only means "ask again"; a false miss would carry an approval over a risky change.
+# Test: lib/__tests__/risk-paths.test.sh (fails if a money/auth/migration/workflow sample stops matching or a plain file starts to).
+## money: any code file with one of these words anywhere in its path
+(accounting|billing|checkout|coupon|discount|fiscal|instapay|invoice|kashier|fawry|ledger|loyalty|money|payable|paymob|payment|payout|pricing|refund|settlement|wallet).*\.[cm]?[jt]sx?$
+## money: short words, only at the start of a path segment or after . _ - (so "syntax", "private" and "border" stay plain)
+(^|[/._-])(affiliate|backorder|bundle|carriers?|cart|charge|cod|commerce|commission|eta|gold|journal|orders?|plans?|premium|prices?|promo|promotions?|providers?|returns?|revenue|shipping|stock|subscriptions?|tax|taxes|vat)([/._-].*)?\.[cm]?[jt]sx?$
+(^|[/._-])(orders?|price|promo|promotion|tax|stock|shipping)[a-z-]*\.[cm]?[jt]sx?$
+## auth
+^apps/accounts/
+(^|[/._-])(auth|authz|authn|crypto|csrf|jwt|login|mfa|middleware|oauth|otp|passkey|passwords?|permissions?|rbac|roles?|secrets?|sessions?|signature|staff|tenant|tokens?|webhooks?)([/._-].*)?\.[cm]?[jt]sx?$
+(customer-auth|auth-state|storefront-auth)
+## migrations (any: expand-only is still reviewed)
+(^|/)migrations?/
+^packages/cf-migrate/
+\.(sql|prisma)$
+## workflows / CI / deploy config / dependencies
+^\.github/
+^scripts/
+^\.husky/
+(^|/)wrangler[^/]*\.(jsonc|json|toml)$
+(^|/)CODEOWNERS$
+(^|/)(package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|\.npmrc)$
+## the gate, the approval tools and the agent rules themselves (foundation)
+^os/
+^ops/
+^ci/

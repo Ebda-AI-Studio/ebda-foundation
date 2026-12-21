@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# Test for cycle-status.sh with stubbed gh, register-count and notify. Run: bash os/ops/tests/cycle-status.test.sh
+set -u
+HERE="$(cd "$(dirname "$0")/.." && pwd)"
+T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+export HOME="$T/home" HEARTBEAT_DIR="$T/hb" AP_QUEUE="$T/queue.md" GH_BIN="$T/gh" NOTIFY_BIN="$T/notify" STATUS_REPOS="o/store o/fdn" CASE="$T"
+mkdir -p "$HOME/.claude/handoff" "$T/hb"
+: > "$AP_QUEUE"
+cat > "$T/gh" <<'STUB'
+#!/usr/bin/env bash
+case "$1" in
+  api) echo 2 ;;
+  pr) cat "$CASE/prs.json" ;;
+esac
+STUB
+cat > "$T/notify" <<'STUB'
+#!/usr/bin/env bash
+cat > "$CASE/notified.txt"; echo "$*" > "$CASE/notified.args"
+STUB
+cat > "$T/regcount.py" <<'PY'
+import os
+print("TOTAL 10 · LIVE-VERIFIED 5")
+print("STORE + shared, still open (Chat paused, CHAT-PAUSED-1): 4 · PARTIAL 2 · OPEN-PR 2")
+print("OPEN-PR/IN PR rows 2 · REAL-OPEN 1 · ALL-MERGED " + os.environ.get("MERGED", "0") + " · CLOSED 0 · NO-REF 0")
+print("open PRs with no register row: none")
+if os.environ.get("MERGED", "0") != "0":
+    print("REGISTER PR DRIFT: fix the rows above (register-pr-truth.py --rows)")
+PY
+chmod +x "$T/gh" "$T/notify"
+export REGISTER_COUNT_BIN="$T/regcount.py"
+cat > "$T/prs.json" <<'J'
+[{"number":1,"isDraft":false,"labels":[],"statusCheckRollup":[{"name":"unit","status":"COMPLETED","conclusion":"SUCCESS"}]},
+ {"number":2,"isDraft":false,"labels":[],"statusCheckRollup":[{"name":"unit","status":"COMPLETED","conclusion":"FAILURE"}]},
+ {"number":3,"isDraft":true,"labels":[{"name":"needs-ahmad"}],"statusCheckRollup":[{"name":"unit","status":"IN_PROGRESS","conclusion":""}]},
+ {"number":4,"isDraft":false,"labels":[],"statusCheckRollup":[{"name":"deploy-change label","status":"COMPLETED","conclusion":"FAILURE"},{"name":"unit","status":"COMPLETED","conclusion":"SUCCESS"}]},
+ {"number":5,"isDraft":false,"labels":[],"statusCheckRollup":[]},
+ {"number":6,"isDraft":false,"labels":[],"statusCheckRollup":[{"name":"deploy-change label","status":"COMPLETED","conclusion":"SUCCESS"}]},
+ {"number":7,"isDraft":false,"labels":[],"statusCheckRollup":[{"name":"unit","status":"COMPLETED","conclusion":"CANCELLED"}]}]
+J
+H="$T/h.md"
+printf '# h\n## In progress\n- B1: a FOUND group\n- B2: rebase #1612\n## Left to do\n- #1619 needs Ahmad native approval\n- delete throwaway qa\n' > "$H"
+fail=0; n=0
+chk() { n=$((n + 1)); printf '%s' "$out" | grep -qE -- "$1" || { echo "FAIL $2 (missing: $1)"; echo "$out" | sed 's/^/   | /'; fail=$((fail + 1)); }; }
+eq() { n=$((n + 1)); [ "$1" = "$2" ] || { echo "FAIL $3 (got '$1', want '$2')"; fail=$((fail + 1)); }; }
+
+# clean register, no heartbeats -> exit 3 (liveness alarms), no drift
+out="$(MERGED=0 bash "$HERE/cycle-status.sh" --session S1 --handoff "$H")"; rc=$?
+eq "$rc" 3 "no drift but idle lanes -> rc 3"
+chk '^register open \(store\+shared\): 4 · PARTIAL 2' "register counts line"
+chk '^drift: none' "no drift line"
+chk 'merge queue entries: store 2 · fdn 2' "queue entries"
+chk 'store: 7 open · red 1 · green 2 · pending 2 · no checks 2 · draft 1' "red/green/pending (label-only failure is not red; zero checks and a cancelled check are never green, M03)"
+chk 'running agents \(handoff h.md\): 2' "agents from the handoff"
+chk 'IDLE builder' "idle lane shown"
+chk 'waiting on Ahmad: 3 \(needs-ahmad PRs 2 · approvals via ap 0 · handoff items 1\)' "waiting on Ahmad"
+
+# drift -> exit 1 wins over liveness
+out="$(MERGED=3 bash "$HERE/cycle-status.sh" --session S1 --handoff "$H")"; rc=$?
+eq "$rc" 1 "drift -> rc 1"
+chk '^DRIFT: OPEN-PR/IN PR rows 2' "drift detail"
+
+# all lanes live + no drift -> exit 0
+for r in builder1 browser-verifier evidence-verifier reviewer; do bash "$HERE/heartbeat.sh" S1 "$r"; done
+out="$(MERGED=0 bash "$HERE/cycle-status.sh" --session S1 --handoff "$H")"; rc=$?
+eq "$rc" 0 "clean -> rc 0"; chk 'liveness: liveness: ok|liveness: ok' "liveness ok"
+
+# --telegram sends the same block, flags drift in the title
+rm -f "$T/notified.txt"; out="$(MERGED=2 bash "$HERE/cycle-status.sh" --session S1 --handoff "$H" --telegram)"; rc=$?
+n=$((n + 1)); grep -q 'register open' "$T/notified.txt" 2>/dev/null || { echo "FAIL telegram body"; fail=$((fail + 1)); }
+n=$((n + 1)); grep -q 'DRIFT' "$T/notified.args" 2>/dev/null || { echo "FAIL telegram drift title"; fail=$((fail + 1)); }
+# --no-net makes no gh calls and still works
+out="$(bash "$HERE/cycle-status.sh" --session S1 --handoff "$H" --no-net)"; rc=$?
+eq "$rc" 0 "no-net rc"; chk 'register: skipped' "no-net text"
+
+if [ "$fail" -eq 0 ]; then echo "cycle-status.test: PASS ($n checks)"; else echo "cycle-status.test: FAIL ($fail of $n)"; exit 1; fi
