@@ -7,8 +7,8 @@
 ## Team shape
 
 - **Controller** (one, the main session): owns the queue, relays findings, drives every merge, records decisions; never the author of what it reviews.
-- **Builders** (3): each owns a lane (storefront/visual, admin/backend/money, grouped partial rows); one grouped PR at a time.
-- **Verifiers** (2), split by tool: one **browser** verifier (the browser is shared: one agent at a time) and one **evidence** verifier (no browser: live commit contains the merge, a named test fails if the behaviour breaks, public HTTP proved with curl).
+- **Builders** (as many as there are independent pieces of work, no fixed cap: NO-CAPS-1222): each owns a lane or theme, one grouped PR per theme, never two builders on the same files.
+- **Verifiers** (as many as there are rows to prove), split by tool: the signed-in **browser** is shared, so one agent uses it at a time; **evidence** verifiers work without it (live commit contains the merge, a named test fails if the behaviour breaks, public HTTP proved with curl).
 - **Independent reviewer** (fresh agent per review, strongest model) for every PR; money and auth designs get a design review before code.
 - **The owner** (Ahmad) decides money, auth, destructive changes, visual direction; asked at once (part 13).
 
@@ -38,7 +38,7 @@ A chain refuses to start while another runs on the same PR. Chains run per PR in
 
 ## 5. Land before launching more, but never hold urgent work
 
-Open-PR cap = 20 non-draft PRs (drafts hold no review or CI slot). Near the cap: merge first, then open. A P1 finding, money, security or red-main fix never waits on the cap (priority pass, logged). Build in groups (one PR per group of rows); split a group when one part needs a stricter review (money, auth) so the rest is not held by it.
+There is no cap on open PRs (NO-CAPS-1222, which supersedes CAP-P1-1216); the real limits are CI runner slots and host load. `new-task-worktree.sh` still refuses above `OS_OPEN_PR_CAP` (default 20 non-draft PRs) until that default changes: set it higher for the call. Merging what is ready still comes before opening more. Build in groups (one PR per group of rows); split a group when one part needs a stricter review (money, auth) so the rest is not held by it.
 
 ## 6. The controller fixes paper failures itself
 
@@ -102,11 +102,61 @@ Every feature that stores or computes per store has a per-plan cap applied to al
 
 ## 21. When code runs out, verify; stamps come from verdicts (OPTIMIZE-1221)
 
-(a) When most open rows lack a live check rather than code, run two verifiers: one browser verifier (the only agent that drives the browser) and one evidence-only verifier. More builders add nothing then.
+(a) When most open rows lack a live check rather than code, put agents on verification: one at a time in the signed-in browser, the rest evidence-only. More builders add nothing then.
 (b) The reviewer appends one line, `repo pr fullsha verdict section money`, to a verdicts file. A controller script stamps an APPROVE whose `money` field is no; a money verdict waits for the owner's native approval and is never stamped by a script.
 (c) CI proves that the test files a PR changed actually ran, so a test that is skipped, filtered out or never collected cannot count as evidence.
 (d) A Worker's gzipped bundle that reaches 95% of its budget produces a warning annotation and a job-summary line on every PR that shows the size and the headroom; the blocking check at the budget is unchanged.
 (e) Foundation releases are batched: merged changes wait in `changelog.d` and one release carries several of them, instead of one release per change.
+
+## 22. Batched queue, quick PR lane, wide team (MERGE-BATCH-1221, CANON-NOW-1221, MORE-HANDS-1221)
+
+(a) **The merge queue batches.** Up to 5 PRs are built and merged in one queue run. The minimum group is 3, but a lone PR waits only 5 minutes for company and then merges alone (Ebda's first batching attempt was reverted because a lone entry sat 65 minutes). N approved PRs then land in about N/5 queue runs instead of N.
+(b) **Quick checks on a PR, the full suite once in the queue.** A PR push runs lint, type check, affected unit tests, the repo-wide guards and the bundle-size check. The slow lanes (browser end-to-end, tap-target sizes, first-shop journey) run only on the merge queue, which tests the exact combined code that will land. A required check must still report on PRs, so zero checks is never green.
+(c) **AI review runs once per PR,** when it is marked ready. It runs again only on a re-review label, or on every new head while a money/auth label is present. The independent reviewer's verdict on the exact head remains the gate.
+(d) **Width over waiting.** When the queue batches, throughput is set by how many PRs are green and approved at once. So run several builders, and include builders that only fix reds. Run the reviewer as a loop that reviews every new head the moment its CI completes. Approved PRs go to the gate as soon as they are stamped and are never held for a batch. Keep the host load under about half of the level where the machine stalled (Ebda: stalled at load 35; builders run no suites locally).
+(e) **The ETA counts queue runs, not PRs:** (open PRs ÷ batch size) × median queue run, plus the time to fix the reds. Re-measure it with the pipeline script (`ops/pipeline-measure.mjs`) one week after any change to (a)–(c).
+
+## 23. Roles and how each works (TEAM-WAY-1221)
+
+(a) **Controller.**
+- Records every owner answer as a decision and moves the register row in the same step.
+- Batches owner decisions, at most 4 questions per ask.
+- Never leaves a builder idle.
+- Sends each stamped PR to the merge gate at once.
+- Writes a checkpoint to its handoff; handoff-lint enforces it at Stop.
+
+(b) **Builders.**
+- Re-check the item against main first: an item already done is closed with file:line evidence, not rebuilt.
+- Plan, then write a test that fails without the change, on the production runtime.
+- One worktree and one draft PR per group, pushed by a bot identity so the owner can approve natively.
+- Run no suites on the shared host; CI runs them, and the builder fixes its own reds.
+- Edit with file tools; a blocked command is stopped and reported, never reshaped.
+- Spare builders fix other PRs' reviewer blocks.
+- No fixed number (NO-CAPS-1222): one builder per independent piece of work, never two on the same files. The real limits are CI runner slots and host load (stay under about half the load where the host stalled).
+
+(c) **Reviewer.**
+- Never the author.
+- Loops: reviews each new head once its CI completes and appends one verdict line per head.
+- A script stamps non-money approvals.
+- Money, auth and destructive changes need the owner's recorded word plus an approval comment naming the exact head.
+- A moved head is a new review.
+
+(d) **Verifiers.**
+- As many as there are items to prove (NO-CAPS-1222).
+- The signed-in browser is used by one agent at a time, because browser selection is shared; the others use HTTP, API or database reads, or a headless browser.
+- Evidence verifiers prove merged items on the live system with commands anyone can re-run, read-only, and check every deploy.
+
+(e) **Visual changes.**
+- Foundation first, then a design-skill pass.
+- The owner sees before/after screenshots (phone and desktop, every language) and approves before merge.
+- A change with no visible difference is approved on its tests.
+
+(f) **Cost.**
+- Rarely used code is loaded on demand.
+- A bundle warns at 95% of its budget, and the budget is never raised to pass.
+- The platform bill has a cap per 100 tenants.
+
+(g) **Done.** The register count script reports zero open rows other than deferred, papers-blocked or calendar-waiting ones.
 
 ## 24. One rule source for every agent; lessons become proposals (ONE-WAY-ALL-AGENTS-1222)
 
@@ -137,9 +187,11 @@ Every feature that stores or computes per store has a per-plan cap applied to al
 |---|---|---|
 | 2. Cheap preflight + repo-wide guards | ebda-store `scripts/ci/preflight.sh` + PR body check requiring `## Preflight` (warn-only first) | being added (2026-12-16) |
 | 3, 4. CI-first chain, same-head stamp, one chain per PR | `os/ops/pr-chain.sh` | added with this change (controller script, not yet in CI) |
-| 5. Open-PR cap 20 non-draft + `WT_PRIORITY=p1` | `os/ops/new-task-worktree.sh`, `os/tests/open-pr-cap.test.sh` (M05, CAP-P1-1216) | enforced |
+| 5. No open-PR cap (NO-CAPS-1222) | `os/ops/new-task-worktree.sh`, `os/config/os.env`, `os/tests/open-pr-cap.test.sh` | not aligned yet: the script still defaults to 20 non-draft PRs |
 | 21 (a-d) | controller script `ebda-auto-stamp.sh` (+ test); the CI check that changed test files ran; the bundle-budget warning at 95% in `scripts/ci/worker-startup-budget.mjs` (with a threshold test) | being added (2026-12-21) |
+| 22 (a) | ebda-store repo ruleset `ebda-store-merge-queue` (merge_queue: min 3, max 5 merge, build 5, wait 5 min), set 2026-12-21 | enforced by GitHub |
+| 22 (b, c, e) | ebda-store `ci.yml` merge_group-only lanes, `.github/ai-review/target.mjs` + `tests/unit/pr-target-retired.test.ts`, `ops/pipeline-measure.mjs` (store#1641, #1647) | being added (2026-12-21) |
 | 24 | `os/ops/agents-sync-check.sh` + `os/ops/lib/__tests__/agents-sync-check.test.sh` (Stop hook, report-only); `os/cloud/hands/test/rules-section.test.mjs`; launchd `lesson-digest` | added with this change (2026-12-22) |
-| 1, 6-15 | controller procedure (`loop/LOOP.md`), agent memory `feedback-delivery-flow-optimized-flow-opt-1` | stated-only |
+| 1, 6-15, 22 (d) | controller procedure (`loop/LOOP.md`), agent memory `feedback-delivery-flow-optimized-flow-opt-1` | stated-only |
 
-Decisions: FLOW-OPT-1-1216, CAP-P1-1216, HEAVY-ON-CI-1216, VERIFIER-2-1216, ASK-AHMAD-AT-ONCE-1216, OPTIMIZE-1221 (DECISIONS.md).
+Decisions: FLOW-OPT-1-1216, CAP-P1-1216, HEAVY-ON-CI-1216, VERIFIER-2-1216, ASK-AHMAD-AT-ONCE-1216, OPTIMIZE-1221, MERGE-BATCH-1221, CANON-NOW-1221, ASAP-1221, MORE-HANDS-1221, NO-CAPS-1222 (supersedes the numbers in CAP-P1-1216, VERIFIER-2-1216 and MORE-HANDS-1221), ONE-TRUTH-1222 (DECISIONS.md).

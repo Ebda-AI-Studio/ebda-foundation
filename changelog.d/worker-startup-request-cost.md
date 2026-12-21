@@ -1,0 +1,1 @@
+- LAZY-LOAD-COST-STANDARD-1221 (docs/standard/worker-startup-and-request-cost.md, ops/worker-startup-check.mjs, ops/worker-heavy-imports-guard.mjs, ops/worker-heavy-imports.default.json, lib/foundation.mjs, README.md): the Worker startup and request-cost standard, the real startup-number check (warn 400, fail 600) and the heavy-imports guard, vendored with the other ops files.

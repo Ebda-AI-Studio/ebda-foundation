@@ -38,7 +38,7 @@ semaphore (`~/.claude/locks/prepush-slot-N.lock`, N=4, `lockf`/`flock`, wait the
 as a pass and fail only in CI. sources: ebda-store `docs/rulings/PREPUSH-5.md`.
 
 ## 2. Agent fan-out
-At most **2 heavy tracks** at once (LEAN mode); code-only tracks may run in parallel, suites queue on the lock. A new
+At most **2 heavy tracks** at once on one host (a host limit, not a cap on agents: NO-CAPS-1222); code-only tracks may run in parallel, suites queue on the lock. A new
 worktree's first push does not justify a fresh full-suite run per agent - run touched tests per task, full suite at PR end.
 One shared capped test DB; stop test containers when done (`container list` empty).
 
