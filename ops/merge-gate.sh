@@ -27,11 +27,12 @@
 set -uo pipefail
 pr="${1:?usage: merge-gate.sh <pr> <expected-head-sha> [--repo R] [--polls N] [--interval S] [--max-wait-min M] [--dry-run]}"
 want="${2:?expected head sha required}"; shift 2
-repo=""; wfdir=""; polls=3; interval=30; maxmin=180; dry=0
+repo=""; wfdir=""; polls=3; interval=30; maxmin=180; dry=0; protected_review=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --repo) repo="$2"; shift 2 ;; --workflows) wfdir="$2"; shift 2 ;; --polls) polls="$2"; shift 2 ;; --interval) interval="$2"; shift 2 ;;
     --max-wait-min) maxmin="$2"; shift 2 ;; --dry-run) dry=1; shift ;;
+    --protected-review) protected_review=1; shift ;;
     *) echo "merge-gate: unknown option $1" >&2; exit 64 ;;
   esac
 done
@@ -90,6 +91,32 @@ canon_run() { # canon_run <seam var> <gh command...>: the seam if set, empty in 
   local sv="$1"; shift
   if [ -n "${!sv:-}" ]; then eval "${!sv}"; elif [ -n "${MERGE_GATE_VIEW_CMD:-}" ]; then return 0; else "$@"; fi
 }
+# --protected-review enables this check only for a verified review verdict.
+# Run the verifier only from the immutable protected base.
+read_protected_review() (
+  local base_branch encoded_branch base target_root snapshot result
+  [[ "$repo" =~ ^[a-zA-Z0-9][a-zA-Z0-9-]*/[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || return 1
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || return 1
+  base_branch="$(bounded gh api "repos/$repo" --jq .default_branch)" || return 1
+  [ -n "$base_branch" ] || return 1
+  encoded_branch="$(jq -nr --arg branch "$base_branch" '$branch | @uri')" || return 1
+  base="$(bounded gh api "repos/$repo/branches/$encoded_branch" --jq .commit.sha)" || return 1
+  [[ "$base" =~ ^[0-9a-f]{40}$ ]] || return 1
+  # --workflows locates the consumer checkout even when the caller is in Foundation.
+  target_root="$(git -C "$wfdir" rev-parse --show-toplevel)" || return 1
+  if ! git -C "$target_root" cat-file -e "$base^{commit}" 2>/dev/null; then
+    bounded git -C "$target_root" fetch --no-tags --no-recurse-submodules "https://github.com/$repo.git" "$base" >&2 || return 1
+  fi
+  git -C "$target_root" cat-file -e "$base:.github/protected-review-provenance.json" 2>/dev/null || return 1
+  snapshot="$(mktemp -d)" || return 1
+  trap 'rm -rf -- "$snapshot"' EXIT
+  local files=(scripts/ci/protected-review.mjs scripts/ci/review-policy-github.mjs
+    scripts/ci/review-provenance.mjs scripts/foundation/protected-provenance-policy.mjs)
+  git -C "$target_root" archive "$base" "${files[@]}" | tar -xf - -C "$snapshot" || return 1
+  result="$(bounded node "$snapshot/scripts/ci/protected-review.mjs" "$repo" "$pr" "$sha")" || return 1
+  jq -e --arg base "$base" '.ok == true and .baseCommit == $base' <<<"$result" >/dev/null
+)
+
 canon_verdict() {
   local labels mwf runs last issues
   # test mode: a faked PR view (MERGE_GATE_VIEW_CMD) with neither canon seam has no gh to ask; production never sets MERGE_GATE_VIEW_CMD.
@@ -115,6 +142,21 @@ canon_verdict() {
     last="$(jq -r '[.[] | select(((.labels // []) | map(.name // .) | index("ci-main-red")) or ((.title // "") | test("red on main"; "i")))] | first // empty | "#\(.number)"' <<<"$issues" 2>/dev/null)" \
       || { echo "refuse:could not parse the open main-red issues (fails closed); only PRs labelled fixes-main-red may merge (canon M02)"; return 0; }
     [ -z "$last" ] || { echo "refuse:main is red (open main-red issue $last); only PRs labelled fixes-main-red may merge (canon M02). After the fix merges, a green full run closes the issue: gh workflow run ci.yml --repo $repo --ref main -f mutation=true"; return 0; }
+  fi
+  local protected_ok=0 review_description
+  if [ "$protected_review" = 1 ]; then
+    review_description="$(bounded gh api "repos/$repo/commits/$sha/status" \
+      --jq '[.statuses[] | select(.context == "AI review")][0].description // ""' 2>/dev/null)" ||
+      { echo "wait:could not read exact-head protected review status"; return 0; }
+    case "$review_description" in
+      "Verified protected review: "*)
+        if ! read_protected_review 2>/dev/null; then
+          echo "refuse:protected review is no longer valid on this exact head"
+          return 0
+        fi
+        protected_ok=1
+        ;;
+    esac
   fi
   # D05-002 Ahmad-final on money/auth paths and destructive migrations
   local files cand excl mig sens diff comments logins
@@ -158,6 +200,8 @@ canon_verdict() {
       echo "refuse:needs-ahmad is on, but no comment from [$logins] has the line 'Approval-Entry: <REG|DEC-id> quote: \"<Ahmad's words, 12+ chars>\" head=$hd' for THIS head (files: $sens) (canon D05-002, rule 11)"; return 0
     fi
   fi
+  # Fresh protected evidence already authenticated separate author and reviewer identities.
+  [ "$protected_ok" = 1 ] && return 0
   # D05-002 reviewer session is never the author session (fail closed)
   # gh status is checked on the capture itself (a pipe to sed would hide a failing gh and read as "no session" = pass): fail closed.
   local araw rraw author reviewer
