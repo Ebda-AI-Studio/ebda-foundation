@@ -257,7 +257,7 @@ done
 # An approved native result may replace the legacy session evidence only if the
 # verifier from the immutable base still passes and Ahmad's approval is present.
 review_repo="$T/store"
-mkdir -p "$review_repo/.github" "$review_repo/scripts/ci" "$review_repo/scripts/foundation" "$T/review-bin"
+mkdir -p "$review_repo/.github/workflows" "$review_repo/scripts/ci" "$review_repo/scripts/foundation" "$T/review-bin"
 git -C "$review_repo" init -q
 printf '{}\n' > "$review_repo/.github/protected-review-provenance.json"
 touch "$review_repo/scripts/ci/review-policy-github.mjs" "$review_repo/scripts/ci/review-provenance.mjs"
@@ -285,14 +285,14 @@ esac
 SH
 chmod +x "$T/review-bin/gh"
 run_protected() (
-  cd "$review_repo" || exit 2
+  cd "$ROOT" || exit 2
   export PATH="$T/review-bin:$PATH"
   export TEST_PROTECTED_REVIEW="$2" TEST_REVIEW_BASE="$review_base"
   export MERGE_GATE_VIEW_CMD="cat $T/protected-view.json" MERGE_GATE_REQUIRED_JSON='["Gate"]'
   export MERGE_GATE_MAIN_WORKFLOW=none MERGE_GATE_LABELS_CMD="cat $T/labels-na"
   export MERGE_GATE_FILES_CMD="cat $T/files-money" MERGE_GATE_COMMENTS_CMD="cat $3"
   export MERGE_GATE_AUTHOR_SESSION_CMD="false" MERGE_GATE_REVIEW_SESSION_CMD="false"
-  bash "$1" 7 "$review_head" --repo Ebda-AI-Studio/ebda-store --workflows "$T"     --protected-review --polls 1 --interval 0 --dry-run 2>&1
+  bash "$1" 7 "$review_head" --repo Ebda-AI-Studio/ebda-store --workflows "$review_repo/.github/workflows"     --protected-review --polls 1 --interval 0 --dry-run 2>&1
 )
 for script in "$ROOT/ops/merge-gate.sh" "$ROOT/os/ops/merge-gate.sh"; do
   n="${script#"$ROOT"/}"

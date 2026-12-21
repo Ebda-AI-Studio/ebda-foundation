@@ -94,7 +94,7 @@ canon_run() { # canon_run <seam var> <gh command...>: the seam if set, empty in 
 # --protected-review enables this check only for a verified review verdict.
 # Run the verifier only from the immutable protected base.
 read_protected_review() (
-  local base_branch encoded_branch base snapshot result
+  local base_branch encoded_branch base target_root snapshot result
   [[ "$repo" =~ ^[a-zA-Z0-9][a-zA-Z0-9-]*/[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || return 1
   [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || return 1
   base_branch="$(bounded gh api "repos/$repo" --jq .default_branch)" || return 1
@@ -102,12 +102,17 @@ read_protected_review() (
   encoded_branch="$(jq -nr --arg branch "$base_branch" '$branch | @uri')" || return 1
   base="$(bounded gh api "repos/$repo/branches/$encoded_branch" --jq .commit.sha)" || return 1
   [[ "$base" =~ ^[0-9a-f]{40}$ ]] || return 1
-  git cat-file -e "$base:.github/protected-review-provenance.json" 2>/dev/null || return 1
+  # --workflows locates the consumer checkout even when the caller is in Foundation.
+  target_root="$(git -C "$wfdir" rev-parse --show-toplevel)" || return 1
+  if ! git -C "$target_root" cat-file -e "$base^{commit}" 2>/dev/null; then
+    bounded git -C "$target_root" fetch --no-tags --no-recurse-submodules "https://github.com/$repo.git" "$base" >&2 || return 1
+  fi
+  git -C "$target_root" cat-file -e "$base:.github/protected-review-provenance.json" 2>/dev/null || return 1
   snapshot="$(mktemp -d)" || return 1
   trap 'rm -rf -- "$snapshot"' EXIT
   local files=(scripts/ci/protected-review.mjs scripts/ci/review-policy-github.mjs
     scripts/ci/review-provenance.mjs scripts/foundation/protected-provenance-policy.mjs)
-  git archive "$base" "${files[@]}" | tar -xf - -C "$snapshot" || return 1
+  git -C "$target_root" archive "$base" "${files[@]}" | tar -xf - -C "$snapshot" || return 1
   result="$(bounded node "$snapshot/scripts/ci/protected-review.mjs" "$repo" "$pr" "$sha")" || return 1
   jq -e --arg base "$base" '.ok == true and .baseCommit == $base' <<<"$result" >/dev/null
 )
