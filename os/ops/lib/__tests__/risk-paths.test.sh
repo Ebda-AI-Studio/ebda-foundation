@@ -47,6 +47,17 @@ must_hit os/ops/stamp-carry.sh
 must_hit os/ops/lib/risk-paths.list
 must_hit ops/merge-gate.sh
 must_hit ci/ai-review/review.mjs
+# what the assistant may do, and the tests and settings that hold the guards' floors
+must_hit capabilities/catalog.json
+must_hit packages/x/capabilities/store.json
+must_hit tests/unit/guard-floor.txt
+must_hit test/ai-review.test.ts
+must_hit apps/api/src/__tests__/x.ts
+must_hit apps/web/src/Button.test.tsx
+must_hit e2e/first-shop.spec.ts
+must_hit vitest.config.ts
+must_hit rules.yaml
+must_hit .gitleaks.toml
 # dependencies: a delta there ships code nobody read
 must_hit package.json
 must_hit apps/api/package.json

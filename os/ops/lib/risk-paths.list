@@ -25,6 +25,15 @@
 (^|/)wrangler[^/]*\.(jsonc|json|toml)$
 (^|/)CODEOWNERS$
 (^|/)(package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|\.npmrc)$
+## what the assistant may do
+(^|/)capabilities/
+## tests and tool settings: they hold the guards' floors, and a lowered floor looks like a harmless test change
+(^|/)(__tests__|__snapshots__|tests?|e2e|evals|fixtures)/
+\.(test|spec)\.[^/]+$
+(^|/)[^/]+\.config\.[cm]?[jt]s$
+(^|/)tsconfig[^/]*\.json$
+(^|/)\.[^/]+$
+\.(ya?ml|toml)$
 ## the gate, the approval tools and the agent rules themselves (foundation)
 ^os/
 ^ops/
