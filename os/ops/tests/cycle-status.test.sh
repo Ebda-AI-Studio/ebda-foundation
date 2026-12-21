@@ -25,6 +25,7 @@ print("OPEN-PR/IN PR rows 2 · REAL-OPEN 1 · ALL-MERGED " + os.environ.get("MER
 print("open PRs with no register row: none")
 if os.environ.get("MERGED", "0") != "0":
     print("REGISTER PR DRIFT: fix the rows above (register-pr-truth.py --rows)")
+    raise SystemExit(3)
 PY
 chmod +x "$T/gh" "$T/notify"
 export REGISTER_COUNT_BIN="$T/regcount.py"
@@ -50,6 +51,9 @@ chk '^register open \(store\+shared\): 4 · PARTIAL 2' "register counts line"
 chk '^drift: none' "no drift line"
 chk 'merge queue entries: store 2 · fdn 2' "queue entries"
 chk 'store: 7 open · red 1 · green 2 · pending 2 · no checks 2 · draft 1' "red/green/pending (label-only failure is not red; zero checks and a cancelled check are never green, M03)"
+chk '^dead CI runs: store: not known' "dead-runs line (the stub's answer is unusable, so not known)"
+chk '^conflicts with main \(GitHub starts no CI\): store not known .* fdn not known' "conflict line (details in pr-stuck.test.sh)"
+chk '^no CI run after 10 min: store not known' "no-CI-run line"
 chk 'running agents \(handoff h.md\): 2' "agents from the handoff"
 chk 'IDLE builder' "idle lane shown"
 chk 'waiting on Ahmad: 3 \(needs-ahmad PRs 2 · approvals via ap 0 · handoff items 1\)' "waiting on Ahmad"
@@ -63,6 +67,26 @@ chk '^DRIFT: OPEN-PR/IN PR rows 2' "drift detail"
 for r in builder1 browser-verifier evidence-verifier reviewer; do bash "$HERE/heartbeat.sh" S1 "$r"; done
 out="$(MERGED=0 bash "$HERE/cycle-status.sh" --session S1 --handoff "$H")"; rc=$?
 eq "$rc" 0 "clean -> rc 0"; chk 'liveness: liveness: ok|liveness: ok' "liveness ok"
+
+# a register check that did not finish cleanly is "not known", never "drift: none" (all lanes are live here, so rc 1 is the register's)
+unk() { # name counter-file
+  out="$(REGISTER_COUNT_BIN="$2" bash "$HERE/cycle-status.sh" --session S1 --handoff "$H")"; rc=$?
+  eq "$rc" 1 "$1 -> rc 1"; chk '^drift: not known' "$1"
+  n=$((n + 1)); if grep -q 'drift: none' <<< "$out"; then echo "FAIL $1 says drift: none"; fail=$((fail + 1)); fi
+}
+unk "the counter does not exist" "$T/missing.py"
+printf 'print("TOTAL 10")\nraise RuntimeError("register unreadable")\n' > "$T/crash.py"; unk "the counter crashes after some output" "$T/crash.py"
+printf 'pass\n' > "$T/silent.py"; unk "the counter says nothing and exits 0" "$T/silent.py"
+printf 'print("TOTAL 10")\nprint("STORE + shared, still open: 4")\n' > "$T/offline.py"; unk "the PR check did not run" "$T/offline.py"
+printf 'print("TOTAL 10")\nprint("STORE + shared, still open: 4")\nprint("gh: no network")\nprint("REGISTER PR DRIFT: fix the rows above")\nraise SystemExit(3)\n' > "$T/truthfail.py"
+unk "the PR check itself failed" "$T/truthfail.py"
+{ cat "$T/regcount.py"; echo 'raise SystemExit(9)'; } > "$T/badexit.py"; unk "clean text but a failing exit code" "$T/badexit.py"
+chk '^register open \(store\+shared\): 4' "the failing exit code case did print its counts"
+
+# "waiting on Ahmad" may not turn an unreadable list into 0
+mv "$T/prs.json" "$T/prs.off"; out="$(bash "$HERE/cycle-status.sh" --session S1 --handoff "$H")"
+chk 'waiting on Ahmad: at least 1 \(needs-ahmad PRs not known' "an unreadable PR list is not zero PRs"
+mv "$T/prs.off" "$T/prs.json"
 
 # --telegram sends the same block, flags drift in the title
 rm -f "$T/notified.txt"; out="$(MERGED=2 bash "$HERE/cycle-status.sh" --session S1 --handoff "$H" --telegram)"; rc=$?

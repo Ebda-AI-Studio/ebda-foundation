@@ -15,6 +15,9 @@ cat > "$T/gh" <<'STUB'
 D="$CASE_DIR"; all="$*"; prog="${all##*--jq }"
 case "$1" in
   pr) if [ "$2" = "comment" ]; then echo "COMMENT" >> "$D/calls.log"; printf '%s' "${all##*--body }" > "$D/posted.txt"; exit 0; fi
+      # second.json / second.fail = what the PR looks like when it is read for the second time
+      echo x >> "$D/reads"
+      if [ "$(grep -c x "$D/reads")" -gt 1 ]; then [ ! -f "$D/second.fail" ] || exit 1; [ ! -f "$D/second.json" ] || { cat "$D/second.json"; exit 0; }; fi
       # like gh, give only the fields that were asked for
       case "$all" in *reviews*) cat "$D/comments.json" ;; *) jq '{comments}' "$D/comments.json" ;; esac ;;
   api) case "$all" in
@@ -35,10 +38,10 @@ mk() {
   jq -n --slurpfile f "$FIX" --argjson c "$1" --argjson r "${4:-[]}" '
     {comments: [$c | to_entries[] | $f[0].comments[0] + {createdAt: "2026-12-20T10:0\(.key):00Z"} + .value],
      reviews: [$r[] | $f[0].reviews[0] + .]}' > "$T/comments.json"
-  printf '%s' "$2" > "$T/files.json"; printf '%s' "${3:-ahead}" > "$T/status"; rm -f "$T/calls.log" "$T/compare.raw"
+  printf '%s' "$2" > "$T/files.json"; printf '%s' "${3:-ahead}" > "$T/status"; rm -f "$T/calls.log" "$T/compare.raw" "$T"/second.*
 }
 expect() { # name want(0|1|2) args...
-  local name="$1" want="$2"; shift 2; n=$((n + 1))
+  local name="$1" want="$2"; shift 2; n=$((n + 1)); rm -f "$T/reads"
   out="$(bash "$SUT" "$@" 2>&1)"; rc=$?
   [ "$rc" -eq "$want" ] || bad "$name: rc=$rc want=$want out=$out"
 }
@@ -54,8 +57,27 @@ expect "plain delta carries (apply)" 0 --apply 7 $NEW
 n=$((n + 1)); [ "$(grep -c COMMENT "$T/calls.log" 2>/dev/null)" = 1 ] || bad "apply posted no comment"
 n=$((n + 1)); grep -q "OK o/r#7" "$T/carry.log" || bad "no log line"
 # the comment --apply posts must itself be a clean approval (of the new head), or the next carry could never read it
-jq -Rs '[{body: .}]' "$T/posted.txt" > "$T/own.json"
-mk "$(cat "$T/own.json")" "$DOC"; OLDSHA=$NEW expect "its own carried comment is a clean approval" 0 7 cccccccccccccccccccccccccccccccccccccccc
+NEXT=cccccccccccccccccccccccccccccccccccccccc
+own() { jq -Rs --argjson before "$1" '$before + [{body: .}]' "$T/posted.txt" > "$T/own.json"; mk "$(cat "$T/own.json")" "$DOC"; }
+own "[$A]"; OLDSHA=$NEW expect "its own carried comment is a clean approval" 0 7 $NEXT
+own '[]'; OLDSHA=$NEW expect "SEC a carried approval with no reviewer's approval behind it refuses" 1 7 $NEXT
+# a carry is a machine's comment: it never answers an objection that was written after the reviewer's own approval
+own "[$A,{\"body\":\"leak found, do not merge\"}]"; OLDSHA=$NEW expect "SEC an objection just before a carried approval still stops" 1 7 $NEXT
+
+# --- the verdict is read again right before posting ---
+changes='[{"author":{"login":"rev1"},"state":"CHANGES_REQUESTED","body":"","includesCreatedEdit":false,"submittedAt":"2026-12-20T11:00:00Z"}]'
+mk "$APPR" "$DOC"; jq --argjson r "$changes" '.reviews = $r' "$T/comments.json" > "$T/second.json"
+expect "SEC Request changes arriving during the compare refuses" 1 --apply 7 $NEW
+no_post "Request changes during the compare"
+mk "$APPR" "$DOC"; jq '.comments += [.comments[0] + {body: "wait, a leak", createdAt: "2026-12-20T11:00:00Z"}]' "$T/comments.json" > "$T/second.json"
+expect "SEC an objection arriving during the compare refuses" 1 --apply 7 $NEW
+no_post "an objection during the compare"
+mk "$APPR" "$DOC"; jq '.comments += [.comments[0] + {body: "APPROVE ccccccccc", createdAt: "2026-12-20T11:00:00Z"}]' "$T/comments.json" > "$T/second.json"
+expect "SEC an approval of another head arriving during the compare refuses" 1 --apply 7 $NEW
+no_post "another approval during the compare"
+mk "$APPR" "$DOC"; : > "$T/second.fail"
+expect "SEC the second read fails: refused" 1 --apply 7 $NEW
+no_post "a failed second read"
 
 # --- what a clean approval may hold: the line, and typed evidence lines ---
 clean() { mk "[{\"body\":\"$1\"}]" "$DOC"; expect "clean approval: $1" 0 7 $NEW; }

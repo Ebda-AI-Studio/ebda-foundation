@@ -17,6 +17,8 @@
 #      Remarks go in a separate comment BEFORE the approval.
 #   3. The newest approval counts, and ANY other trusted comment or review written at the same second or later stops it.
 #      A formal GitHub approval with no text does not object (and is not the reviewer's verdict either).
+#      "Later" counts from the reviewer's OWN newest approval: a carried one is a machine's comment and answers no objection, so an
+#      objection written in the moment before a carry is posted still stops the next reader.
 #   4. A trusted "Request changes" review stops it whenever it was written, until it is dismissed on GitHub.
 #   5. Any edited trusted comment or review stops it: gh does not say when it was edited or what it said. The marker is
 #      includesCreatedEdit (gh has no lastEditedAt); a missing marker counts as edited. A hidden approval is no approval.
@@ -37,11 +39,12 @@ approval_verdict() {
             quiet: (.state == "APPROVED" and text == ""), changes: (.state == "CHANGES_REQUESTED")})) as $r
         | ($c + $r) as $all
         | ($c | map(select(.sha != null)) | max_by(.at)) as $ap
-        | if $ap == null then "NO no clean APPROVE comment by a trusted author"
+        | ($c | map(select(.sha != null and (.text | startswith("APPROVE (carried)") | not))) | max_by(.at)) as $own
+        | if $own == null then "NO no clean APPROVE comment by a trusted author"
           elif any($all[]; .edited) then "NO a trusted comment or review was edited (delete it, then approve again)"
           elif any($all[]; (.at | type) != "string") then "NO a trusted comment or review has no time"
           elif any($r[]; .changes) then "NO a trusted review requests changes (dismiss it on GitHub once it is answered)"
-          elif any($all[]; .sha == null and (.quiet | not) and .at >= $ap.at) then "NO a trusted comment or review follows the approval"
+          elif any($all[]; .sha == null and (.quiet | not) and .at >= $own.at) then "NO a trusted comment or review follows the approval"
           elif any($c[]; .sha == null and (.text | contains("BLOCK") and contains($ap.sha[0:9]))) then "NO a trusted BLOCK names the approved commit"
           else "APPROVE " + $ap.sha end
       end' 2>/dev/null)" || out=""

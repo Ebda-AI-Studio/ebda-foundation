@@ -40,8 +40,13 @@ no() { echo "CARRY-NO $1"; log "NO $R#$pr ${new:0:9}: $1"; exit 1; }
 # 1. the trusted verdict. This always runs, also when the caller names an old sha.
 trusted="${STAMP_TRUSTED:-$(bash "$HERE/policy-get.sh" review.trusted "" 2>/dev/null)}"
 case "$trusted" in ''|*[!A-Za-z0-9_,.\[\]-]*) no "no valid review.trusted list in the POLICY block (fail closed)" ;; esac
-said="$("$GH" pr view "$pr" -R "$R" --json comments,reviews 2>/dev/null)" || no "could not read the PR's comments and reviews"
-verdict="$(approval_verdict "$trusted" <<< "$said")" || no "${verdict#NO }"
+read_verdict() { # sets $verdict, or refuses
+  local said
+  said="$("$GH" pr view "$pr" -R "$R" --json comments,reviews 2>/dev/null)" || no "could not read the PR's comments and reviews"
+  verdict="$(approval_verdict "$trusted" <<< "$said")" || no "${verdict#NO }"
+}
+read_verdict
+first="$verdict"
 short="${verdict#APPROVE }"
 old="$("$GH" api "repos/$R/commits/$short" --jq .sha 2>/dev/null)" || no "approved sha $short not found"
 case "$old" in ''|*[!0-9a-f]*) no "bad approved sha" ;; esac
@@ -66,6 +71,10 @@ policy="$("$GH" api -H 'Accept: application/vnd.github.raw+json' "repos/$POLICY_
   || no "could not read the store's deploy-change-paths.json (fail closed)"
 hits="$(risk_policy_filter "$policy" <<< "$files")" || no "the store's deploy-change-paths.json is not usable (fail closed)"
 [ -z "$hits" ] || no "delta touches risky path(s) on the store list: $(head -5 <<< "$hits" | tr '\n' ' ')"
+
+# 3. the calls above took time: read the verdict again right before acting on it
+read_verdict
+[ "$verdict" = "$first" ] || no "the verdict changed while the delta was being checked"
 
 log "OK $R#$pr ${old:0:9} -> ${new:0:9} ($n files, none risky) apply=$APPLY"
 if [ "$APPLY" = 1 ]; then
