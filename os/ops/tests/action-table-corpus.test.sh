@@ -80,6 +80,11 @@ ok("nor behind a program chosen at run time", run(rm["unreadable"][2] + "; git s
 ok("nor the approval store", run(rm["unreadable"][0] + "; cat ~/.claude/action-table/x", ON, hook=fake + "/action-table.sh")[0] == 2)
 open(fake + "/action_table_second_look.py", "w").write("import time\ndef prove(*a): time.sleep(20)")
 ok("out of time: deny (Claude Code runs the call when a hook times out)", run(cmd, ON, hook=fake + "/action-table.sh", ACTION_TABLE_DEADLINE="1")[0] == 2)
+# the night of 12-21: shapes of ten harmless blocks, each with its dangerous twin (night.json)
+for c in json.load(open(fx + "/night.json"))["cases"]:
+    hook = hooks + "/" + c["hook"]
+    ok("night %s: harmless shape %s" % (c["id"], c["now"]), run(c["harmless"], ON, hook=hook)[0] == {"passes": 0, "still blocked": 2}[c["now"]])
+    ok("night %s: the dangerous twin is blocked" % c["id"], all(run(t, ON, hook=hook)[0] == 2 for t in c["twins"]), repr([t for t in c["twins"] if run(t, ON, hook=hook)[0] != 2]))
 print("---\naction-table-corpus: %s" % ("ok" if not bad else "%d failed" % bad))
 sys.exit(1 if bad else 0)
 PY
