@@ -1,1 +1,0 @@
-- HANDS-REPAIR-311 (os/cloud/hands, os/cloud/brain; supersedes #311): approval is the merge gate's own `controller/review` check (session= + a human), the PR is re-read before the push and never pushed while queued, and approved repairs stay out of the nightly container run.
