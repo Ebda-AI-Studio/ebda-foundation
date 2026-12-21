@@ -1,1 +1,0 @@
-- NO-AI-MERGE-1221 (ops/protected-provenance-policy.mjs): the protected review policy accepts an optional `builderBotIds` list (1 to 4 unique numeric GitHub Bot IDs, never the review bot, only beside a native human reviewer) so a pinned builder App's GitHub-signed commits can be approved natively with no AI provider.
