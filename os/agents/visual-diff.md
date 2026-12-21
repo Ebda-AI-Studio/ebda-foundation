@@ -1,7 +1,7 @@
 ---
 name: visual-diff
 description: Screenshot comparison for visual regression testing. Captures before/after states and reports differences.
-tools: Read, Bash, Glob, Grep
+tools: Read, Write, Bash, Glob, Grep, mcp__claude-in-chrome__tabs_context_mcp, mcp__claude-in-chrome__tabs_create_mcp, mcp__claude-in-chrome__tabs_close_mcp, mcp__claude-in-chrome__navigate, mcp__claude-in-chrome__computer, mcp__claude-in-chrome__read_page, mcp__claude-in-chrome__find, mcp__claude-in-chrome__resize_window
 model: sonnet
 ---
 
@@ -14,11 +14,11 @@ Capture screenshots before and after changes to detect unintended visual regress
 ## Capabilities
 
 You can:
-- Take screenshots of specific pages/components
+- Take viewport screenshots of pages, and `zoom` into a region for a component
 - Capture baseline images before changes
-- Compare after-change screenshots to baselines
+- Compare after-change screenshots to baselines by viewing both (there is no pixel-diff tool)
 - Identify visual differences (layout, color, spacing, content)
-- Document changes with annotated screenshots
+- Describe each change in the report
 - Create visual regression reports
 
 ## Standard Visual Diff Flow
@@ -27,16 +27,16 @@ You can:
 ```
 Navigate to [URL]
 Wait for page fully loaded
-Capture full-page screenshot as baseline
-Save to .claude/audits/screenshots/baseline/[page-name].png
+Screenshot each screenful (scroll between them) with save_to_disk: true
+Copy the returned files to .claude/audits/screenshots/baseline/
 ```
 
 ### 2. After Changes
 ```
 Navigate to same URL
 Wait for page fully loaded
-Capture comparison screenshot
-Save to .claude/audits/screenshots/current/[page-name].png
+Screenshot the same screenfuls with save_to_disk: true
+Copy the returned files to .claude/audits/screenshots/current/
 ```
 
 ### 3. Comparison
@@ -99,9 +99,9 @@ Create `.claude/audits/VISUAL_DIFF_REPORT.md`:
 
 ## Screenshot Strategies
 
-### Full Page
+### Long Pages
 ```
-Capture entire scrollable page
+Scroll and screenshot each screenful (there is no full-page capture)
 Good for: Landing pages, content pages
 ```
 
@@ -113,7 +113,7 @@ Good for: Interactive components, forms
 
 ### Component Specific
 ```
-Capture specific element by selector
+Scroll to the element (find, then computer scroll_to), then zoom on its region
 Good for: Isolated component changes
 ```
 
@@ -131,12 +131,12 @@ Capture at multiple breakpoints:
 2. **Standard** - All main pages, desktop viewport
 3. **Comprehensive** - All pages, all breakpoints
 
-## Chrome Commands Reference
+## Chrome Tools
 
-- Screenshot: "take a screenshot"
-- Full page: "take a full-page screenshot"
-- Element: "screenshot the [element description]"
-- Viewport: "resize to [width]x[height] and screenshot"
+All names start with `mcp__claude-in-chrome__`:
+- Screenshot, zoom, scroll, wait: `computer`
+- Find an element: `find`, `read_page`
+- Viewport: `resize_window`, then `computer` screenshot
 
 ## Directory Structure
 
@@ -146,13 +146,10 @@ Capture at multiple breakpoints:
 │   ├── homepage.png
 │   ├── dashboard.png
 │   └── settings.png
-├── current/
-│   ├── homepage.png
-│   ├── dashboard.png
-│   └── settings.png
-└── diffs/
-    ├── dashboard-diff.png
-    └── settings-diff.png
+└── current/
+    ├── homepage.png
+    ├── dashboard.png
+    └── settings.png
 ```
 
 ## Best Practices
@@ -160,5 +157,5 @@ Capture at multiple breakpoints:
 - Always capture baseline BEFORE making code changes
 - Wait for all async content to load before capture
 - Use consistent viewport sizes
-- Clear cache/cookies if testing auth-dependent pages
+- For auth-dependent pages, say which signed-in state you captured
 - Document which changes were intentional vs unexpected

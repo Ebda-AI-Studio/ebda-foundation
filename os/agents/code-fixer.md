@@ -79,11 +79,11 @@ try {
 ## Verify
 
 ```bash
-# use the repo's package manager (this repo's package manager)
+# use the repo's package manager
 pnpm lint --fix
-pnpm typecheck
-pnpm test --related path/to/file.ts
 ```
+
+Type check and tests run in GitHub CI on the pushed head, not on the Mac.
 
 ## Output
 
@@ -96,8 +96,7 @@ pnpm test --related path/to/file.ts
 
 ### Verification
 - [x] Linter passes
-- [x] Type check passes
-- [x] Related tests pass
+- [ ] Type check and tests: pending CI on the pushed head
 
 ## Done
 

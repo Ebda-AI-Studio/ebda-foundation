@@ -51,11 +51,8 @@ Validate everything before deployment. Output to `.claude/audits/DEPLOY_CHECK.md
 ## Commands
 
 ```bash
-# Build check
-npm run build 2>&1 || echo "BUILD_FAILED"
-
-# TypeScript check
-npx tsc --noEmit 2>&1
+# Build, types, tests: read GitHub CI on the exact head (never run them on the Mac)
+gh run list --commit <head-sha>
 
 # Security audit
 npm audit --production 2>&1
@@ -125,10 +122,9 @@ npm run analyze 2>&1 || echo "No analyze script"
 ## Pre-Deploy Commands
 
 ```bash
-# Run before deploying:
-npm run build
-npm run test
-npm run db:migrate:deploy  # If applicable
+# Before deploying: CI green on the exact head
+gh run list --commit <head-sha>
+# Migrations run in the deploy job (expand-only), never by hand against production
 ```
 
 ## Post-Deploy Verification

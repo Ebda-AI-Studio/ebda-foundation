@@ -68,9 +68,7 @@ Findings from two auditors that overlap weigh more; a lone finding needs its evi
 
 **APPROVED** when:
 - [ ] No CRITICAL or HIGH findings remain
-- [ ] Tests pass (`pnpm test`)
-- [ ] Linter passes (use the repo's package manager, usually `pnpm lint`)
-- [ ] Type check passes (`pnpm typecheck`)
+- [ ] Tests, lint and type check pass in GitHub CI on the exact pushed head (never run them on the Mac; zero checks is not a pass)
 - [ ] Security auditor gives clean bill
 
 **REJECTED** when:

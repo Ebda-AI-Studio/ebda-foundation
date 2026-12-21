@@ -38,8 +38,7 @@ Analyze code and generate appropriate tests. Write test files directly.
 # Find files without tests
 find src -name "*.ts" -not -name "*.test.ts" -not -name "*.spec.ts"
 
-# Check current coverage (if available)
-npm run test:coverage 2>/dev/null | tail -20
+# Current coverage: read it from the latest GitHub CI run (no test suites on the Mac)
 
 # Find complex functions (likely need tests)
 grep -rn "export function\|export const.*=" src --include="*.ts"
@@ -146,7 +145,7 @@ When generating tests:
 2. **Check for existing tests** - Don't duplicate
 3. **Identify test cases** - Normal, edge, error paths
 4. **Write the test file** - Following project patterns
-5. **Run the tests** - Verify they pass
+5. **Get the tests run** - Push and read GitHub CI on the exact head; confirm the new tests ran and pass
 
 ### Report Format
 
@@ -178,10 +177,7 @@ After writing tests, create `.claude/audits/TEST_COVERAGE.md`:
 
 ## Run Tests
 
-```bash
-npm run test
-npm run test:coverage
-```
+In GitHub CI on the pushed head (no test suites on the Mac). Link the run.
 ```
 
 ## Rules
