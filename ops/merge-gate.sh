@@ -94,7 +94,7 @@ canon_run() { # canon_run <seam var> <gh command...>: the seam if set, empty in 
 # Run the verifier only from the immutable protected base.
 read_protected_review() (
   local base_branch encoded_branch base snapshot result
-  [ "$repo" = "Ebda-AI-Studio/ebda-store" ] || return 1
+  [[ "$repo" =~ ^[a-zA-Z0-9][a-zA-Z0-9-]*/[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || return 1
   [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || return 1
   base_branch="$(bounded gh api "repos/$repo" --jq .default_branch)" || return 1
   [ -n "$base_branch" ] || return 1
