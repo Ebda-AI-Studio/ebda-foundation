@@ -17,8 +17,18 @@ export function newNonce() {
   return Array.from(globalThis.crypto.getRandomValues(new Uint8Array(9)), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+/** ONE-WAY-ALL-AGENTS-1222: the owner's shared rules, the same block every other agent gets. It is an OPERATOR file
+ *  (HANDS_RULES_FILE, outside the checkout), never repo content, so it is trusted text; it is still capped, stripped of
+ *  invisible characters, and placed BEFORE the hands' own rules, which win on any conflict. Empty/absent = no section. */
+export const RULES_MAX = 8000;
+export function rulesSection(rules) {
+  const t = typeof rules === 'string' ? stripHidden(rules).trim().slice(0, RULES_MAX) : '';
+  if (!t) return [];
+  return ['', "The owner's standing rules for every agent (trusted, from the operator). The hands' own rules below win on any conflict:", t];
+}
+
 /** evidence (PR repairs): { conflicts?: [path], failingChecks?: [name], logs?: [{check, logEnd}] }, untrusted like the finding. */
-export function buildPrompt(job, repoCfg, slug, nonce = newNonce(), evidence = null) {
+export function buildPrompt(job, repoCfg, slug, nonce = newNonce(), evidence = null, rules = '') {
   const f = job.finding ?? {};
   const data = {
     kind: f.kind,
@@ -52,6 +62,7 @@ export function buildPrompt(job, repoCfg, slug, nonce = newNonce(), evidence = n
           `</evidence-${nonce}>`,
         ]
       : []),
+    ...rulesSection(rules),
     '',
     'Rules:',
     ...(f.kind === 'pr-stuck'

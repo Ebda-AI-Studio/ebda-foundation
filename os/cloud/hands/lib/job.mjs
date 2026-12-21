@@ -313,7 +313,9 @@ async function runJobCore(job, ctx, acc) {
 
     // 2. Claude Code, headless, capped; token through fd 3 (not the env); no GitHub credential at all
     const evidence = conflicts.length ? { conflicts } : logs.length ? { failingChecks: live.triage.failed, logs } : null;
-    const prompt = buildPrompt(job, repoCfg, slug, undefined, evidence);
+    // ONE-WAY-ALL-AGENTS-1222: the owner's shared rules (operator file, outside the checkout); unreadable = no section, never a failure
+    const rules = cfg.rulesFile ? await readFile(cfg.rulesFile, 'utf8').catch(() => '') : '';
+    const prompt = buildPrompt(job, repoCfg, slug, undefined, evidence, rules);
     let result = null;
     let badAuthSource = null;
     // model routing: the brain's per-job choice (haiku | sonnet | opus), else the configured default; recorded with the cost

@@ -13,6 +13,8 @@
 	<string>com.ebda.os.instinct-extract</string>
 	<key>ProgramArguments</key>
 	<array>
+		<string>/usr/bin/caffeinate</string>
+		<string>-i</string>
 		<string>/bin/bash</string>
 		<string>__HOME__/.claude/scripts/instinct-extract.sh</string>
 	</array>

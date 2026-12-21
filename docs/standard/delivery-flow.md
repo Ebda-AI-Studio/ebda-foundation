@@ -108,6 +108,29 @@ Every feature that stores or computes per store has a per-plan cap applied to al
 (d) A Worker's gzipped bundle that reaches 95% of its budget produces a warning annotation and a job-summary line on every PR that shows the size and the headroom; the blocking check at the budget is unchanged.
 (e) Foundation releases are batched: merged changes wait in `changelog.d` and one release carries several of them, instead of one release per change.
 
+## 24. One rule source for every agent; lessons become proposals (ONE-WAY-ALL-AGENTS-1222)
+
+(a) Every agent works from ONE rule source: the owner's global instruction file. It is never forked by hand. Each agent gets it in one of three ways:
+   - **Byte-exact render:** the AGENTS.md copies, via `os/ops/sync-agents-md.sh`.
+   - **Pointer plus a generated block:** Hermes/Ember's persona file, between `ONE-WAY:BEGIN/END` markers, via `os/ops/render-rules-block.sh`.
+   - **Rules file put into the prompt:** the cloud hands read `HANDS_RULES_FILE`, made with `render-rules-block.sh --body`. They place it after the finding fence and before their own rules, which win on conflict. The file is operator config: rule text never enters this repo.
+(b) `os/ops/agents-sync-check.sh` reports drift across every copy. It is a dry run by default; `--apply` re-renders. It exits 1 on:
+   - a stale render or block;
+   - a missing pointer;
+   - a dispatcher that drops user settings;
+   - a copy over the always-loaded byte cap.
+
+   A report-only Stop hook runs it at the end of every session.
+(c) Lessons are mined from signals that carry them, not only from tool traces. `os/ops/lesson-digest.sh` writes them weekly as proposals, each with an evidence pointer, a target layer and an enforcer (or "stated-only"). It has no LLM and no network, and its output stays local. Sources:
+   - what the owner typed in sessions (headless briefs excluded);
+   - the private decisions log;
+   - reviewer BLOCK verdicts;
+   - unindexed memory lessons;
+   - instincts seen in 2+ projects.
+
+   Only an approved proposal is written into the rule source, with its decision id; the renders then carry it to every agent.
+(d) Nightly learning jobs run under `caffeinate -i`. A job fired in a short maintenance wake no longer sleeps with the Mac halfway through: 2026-12-21's extractor ran from 06:00 to 14:47 for that reason. The extractor's model call is bounded and kills its whole process group. Its digest samples evenly across each session instead of reading only the first 200 lines.
+
 ## Ebda wiring (enforcers, constitution rule 2)
 
 | Part | Enforcer | State |
@@ -116,6 +139,7 @@ Every feature that stores or computes per store has a per-plan cap applied to al
 | 3, 4. CI-first chain, same-head stamp, one chain per PR | `os/ops/pr-chain.sh` | added with this change (controller script, not yet in CI) |
 | 5. Open-PR cap 20 non-draft + `WT_PRIORITY=p1` | `os/ops/new-task-worktree.sh`, `os/tests/open-pr-cap.test.sh` (M05, CAP-P1-1216) | enforced |
 | 21 (a-d) | controller script `ebda-auto-stamp.sh` (+ test); the CI check that changed test files ran; the bundle-budget warning at 95% in `scripts/ci/worker-startup-budget.mjs` (with a threshold test) | being added (2026-12-21) |
+| 24 | `os/ops/agents-sync-check.sh` + `os/ops/lib/__tests__/agents-sync-check.test.sh` (Stop hook, report-only); `os/cloud/hands/test/rules-section.test.mjs`; launchd `lesson-digest` | added with this change (2026-12-22) |
 | 1, 6-15 | controller procedure (`loop/LOOP.md`), agent memory `feedback-delivery-flow-optimized-flow-opt-1` | stated-only |
 
 Decisions: FLOW-OPT-1-1216, CAP-P1-1216, HEAVY-ON-CI-1216, VERIFIER-2-1216, ASK-AHMAD-AT-ONCE-1216, OPTIMIZE-1221 (DECISIONS.md).
