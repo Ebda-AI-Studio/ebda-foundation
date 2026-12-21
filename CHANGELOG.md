@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+## v0.4.22
+- NO-AI-MERGE-1221 (ops/protected-provenance-policy.mjs): the protected review policy accepts an optional `builderBotIds` list (1 to 4 unique numeric GitHub Bot IDs, never the review bot, only beside a native human reviewer) so a pinned builder App's GitHub-signed commits can be approved natively with no AI provider.
+
 ## v0.4.21
 - AUDIT-WAIVER-1217 (.github/audit-allow.json, test/audit-allow.test.ts, os/cloud/brain and os/cloud/hands package-lock.json): the withdrawn picomatch waiver (GHSA-fc5q-39xc-vjpf) is removed instead of extended, and the brain and hands lockfiles move vite 8.3.6 -> 8.3.8 (GHSA-p4f5-76q4-ffq7), lockfile only
 - NO-PERSONAL-PATH-1 (os/ops memory scripts, os/standard, test/no-personal-home-path.test.ts, packages/foundation/src/help-article.ts): the memory scripts derive the Claude project slug from $HOME instead of a fixed user name, docs use `<home-slug>`, a guard fails on a personal home path in a tracked file, and the help-article front-matter reader now reads YAML doubled quotes ('' inside single quotes) and backslash-escaped quotes inside double quotes
