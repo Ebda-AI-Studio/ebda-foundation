@@ -3,7 +3,9 @@
 //    50,000 min/month: warn at COST_ACTIONS_WARN_MIN (48000), stop at COST_ACTIONS_STOP_MIN (49500). Needs GITHUB_TOKEN with
 //    org billing read.
 //  - Cloudflare Workers requests this month (GraphQL analytics) against the Workers Paid allowance: warn at
-//    CF_REQUESTS_WARN (default 8,000,000), stop at CF_REQUESTS_STOP (default 10,000,000 = the included amount).
+//    CF_REQUESTS_WARN (default 8,000,000), stop at CF_REQUESTS_STOP (default: where the requests above the included 10 M
+//    cost CF_STOP_USD at $0.30 per million). Using up the included amount is the shops' normal growth, not a reason to halt the hands.
+//  - Minutes GitHub bills at nothing (netAmount 0: public repos) are no spend and are not counted; an item without that field is.
 // States: warn / stop. Crossing back under resolves the finding. A billing API error is a watcher-error, never "under budget".
 import { clearError, finding, graphql, httpJson, isSet, numVar, reportError, reportUnconfigured, settle, WatcherError, type WatchCtx } from './common';
 
@@ -19,7 +21,8 @@ export async function actionsMinutes(ctx: WatchCtx, org: string, d: Date): Promi
   const j = (await httpJson(ctx, `https://api.github.com/organizations/${encodeURIComponent(org)}/settings/billing/usage?year=${d.getUTCFullYear()}&month=${d.getUTCMonth() + 1}`, { headers: { authorization: `Bearer ${ctx.env.GITHUB_TOKEN}`, 'x-github-api-version': '2022-11-28' } })) as { usageItems?: unknown };
   if (!Array.isArray(j.usageItems)) throw new WatcherError('GitHub billing usage has no usageItems');
   let min = 0;
-  for (const i of j.usageItems as Array<{ product?: string; unitType?: string; quantity?: number }>) {
+  for (const i of j.usageItems as Array<{ product?: string; unitType?: string; quantity?: number; netAmount?: number }>) {
+    if (i.netAmount === 0) continue;
     if (String(i.product).toLowerCase() === 'actions' && /minute/i.test(String(i.unitType))) min += Number(i.quantity ?? 0);
   }
   return min;
@@ -52,7 +55,7 @@ export async function watchCostGuard(ctx: WatchCtx): Promise<{ actionsMin: numbe
       const total = rows.reduce((a, r) => a + Number(r.sum?.requests ?? 0), 0);
       out.cfRequests = total;
       await clearError(ctx, ID, 'cloudflare');
-      const lv = level(total, numVar(ctx.env.CF_REQUESTS_WARN, 8_000_000), numVar(ctx.env.CF_REQUESTS_STOP, 10_000_000));
+      const lv = level(total, numVar(ctx.env.CF_REQUESTS_WARN, 8_000_000), numVar(ctx.env.CF_REQUESTS_STOP, 10_000_000 + (numVar(ctx.env.CF_STOP_USD, 20) / 0.3) * 1_000_000));
       if (lv) current.push(finding(ID, `cost-${lv}`, 'cloudflare-requests', lv, `Cloudflare Workers ${total} requests this month (${lv} threshold)`, { severity: lv === 'stop' ? 'P1' : 'P2', detail: { requests: total } }));
     } catch (e) {
       complete = false;
