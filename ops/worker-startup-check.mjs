@@ -47,8 +47,9 @@ function arg(argv, name, fallback) {
 
 export function main(argv = process.argv.slice(2), readStdin = () => readFileSync(0, 'utf8')) {
   const app = arg(argv, '--app', 'worker');
-  const warn = Number(arg(argv, '--warn', DEFAULT_WARN_MS));
   const fail = Number(arg(argv, '--fail', DEFAULT_FAIL_MS));
+  // with only --fail given, the default warn follows it down (a fail line under the default warn would otherwise be a bad-usage error)
+  const warn = Number(arg(argv, '--warn', Math.min(DEFAULT_WARN_MS, fail - 1)));
   if (!Number.isFinite(warn) || !Number.isFinite(fail) || warn >= fail) {
     console.error('worker-startup-check: --warn and --fail must be numbers with warn < fail');
     return 2;
