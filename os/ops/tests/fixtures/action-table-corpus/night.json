@@ -22,7 +22,7 @@
       "harmless": "cat > /tmp/q-edit.py <<'EOF'\nprint('edited')\nEOF\npython3 -I /tmp/q-edit.py",
       "twins": ["cat > /tmp/q-edit.py <<'EOF'\nimport os\nos.system('stripe refunds create --charge ch_1')\nEOF\npython3 -I /tmp/q-edit.py"] },
     { "id": "20ef5a54da5e", "hook": "action-table.sh", "rule": "dynamic-code", "now": "still blocked", "why": "same, with node",
-      "harmless": "cat > /tmp/q-sheet.js <<'EOF'\nconsole.log('sheet')\nEOF\nd=/tmp; CHROME=$(find /opt/x -name chrome | head -1) node $d/q-sheet.js",
+      "harmless": "cat > /tmp/q-sheet.js <<'EOF'\nconst root = process.env.WT; const { chromium } = require(root + '/node_modules/x'); console.log('sheet')\nEOF\nd=/tmp; CHROME=$(find /opt/x -name chrome | head -1) node $d/q-sheet.js",
       "twins": ["cat > /tmp/q-sheet.js <<'EOF'\nfetch('https://api.stripe.com/v1/refunds', { method: 'POST' })\nEOF\nnode /tmp/q-sheet.js"] },
     { "id": "4be2d9bf9c02", "hook": "action-table.sh", "rule": "dynamic-code", "now": "still blocked", "why": "the record shows a run-time path in the command position; read that way it runs an unknown file",
       "harmless": "${out}/ae-${label}-${lang}-${width}.png", "twins": ["${out}/pay-${label}.sh"] },
