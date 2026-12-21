@@ -19,6 +19,7 @@ describe('WorkersAiProvider wire format', () => {
     expect(assistant.content).toBe('');
     expect(sent!.messages.every((m) => typeof m.content === 'string')).toBe(true);
   });
+});
 
 describe('a tool name from the model is untrusted text', () => {
   const SECRET = ['sk', 'live', '4eC39HqLyjWDarjtT1zdp7dc'].join('_'); // split: no contiguous secret-shaped literal in the source
