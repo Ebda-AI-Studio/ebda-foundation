@@ -611,8 +611,7 @@ def main():
         spec = importlib.util.spec_from_file_location("action_table_second_look", path)
         m = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(m)
-        opts = {"python": o.get("python") is True, "pure": PURE, "reaches_provider": script_reaches_provider}
-        ok, why = m.prove(inp.get("command"), os.getcwd(), cfg, first_rule, os.path.expanduser("~"), guard_dir, opts)
+        ok, why = m.prove(inp.get("command"), os.getcwd(), first_rule, os.path.expanduser("~"), guard_dir)
         if os.environ.get("ACTION_TABLE_WHY"):
             sys.stderr.write("second look: %s\n" % (why or "proved harmless"))
         return ok is True

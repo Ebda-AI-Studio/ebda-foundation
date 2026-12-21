@@ -1,67 +1,47 @@
 #!/usr/bin/env bash
-# install-action-table.sh: installs the action-table hook, its second look, its config and the always-loaded-cap check TOGETHER (an older config next to a newer hook
-# switches fixes off without a word). For Ahmad only: it needs a real terminal, so a tool call cannot run it.
-#   bash os/ops/install-action-table.sh              install (keeps a backup)
-#   bash os/ops/install-action-table.sh --rollback   put the newest backup back
-# INSTALL_ACTION_TABLE_HOME=<dir> targets another home (tests); only then is no terminal needed.
+# install-action-table.sh: the four files of the action table belong together (an older config next to a newer hook switches fixes off without a word).
+#   bash os/ops/install-action-table.sh                    prints the exact commands for the real install; writes nothing. Ahmad runs them himself
+#   bash os/ops/install-action-table.sh --test-home <dir>  fills a test folder
+# It never writes to the real ~/.claude, whoever runs it: a script cannot prove that a person is at the terminal, so it does not try.
 set -euo pipefail
-OPS="$(cd "$(dirname "$0")" && pwd)"
-DEST="${INSTALL_ACTION_TABLE_HOME:-$HOME}"
-if [ "$DEST" -ef "$HOME" ] && ! { [ -t 0 ] && [ -t 1 ]; }; then
-  echo "install-action-table: run this in your own terminal" >&2
-  exit 1
-fi
-C="$DEST/.claude"
-BK="$C/backups/action-table"
-# the hook goes last: the files it reads are in place before it changes
+OPS="$(cd "$(dirname "$0")" && pwd -P)"
+OS="$(dirname "$OPS")"
+# order: the hook goes last, so the files it reads are in place before it changes
 FILES=("ops/hooks/action_table_second_look.py:scripts/hooks/action_table_second_look.py" "config/action-table.json:config/action-table.json"
   "ops/always-loaded-cap.sh:scripts/always-loaded-cap.sh" "ops/hooks/action-table.sh:scripts/hooks/action-table.sh")
 
-put() { # <from> <to>: replace in one step, so a hook call never sees half a file
-  mkdir -p "$(dirname "$2")"
-  cp "$1" "$2.new.$$"
-  chmod 755 "$2.new.$$"
-  mv -f "$2.new.$$" "$2"
-}
-
-restore() { # <backup dir>
-  local f to
-  for f in "${FILES[@]}"; do
-    to="${f##*:}"
-    if [ -f "$1/$to" ]; then put "$1/$to" "$C/$to"; fi
-  done
-  # a file that did not exist before goes last, after the old hook is back
-  for f in "${FILES[@]}"; do
-    to="${f##*:}"
-    if [ ! -f "$1/$to" ]; then rm -f "$C/$to"; fi
-  done
-}
-
-check() { # the installed hook must allow a plain read and deny a refund
-  local rc=0
-  printf '%s' '{"tool_name":"Bash","tool_input":{"command":"ls"}}' | HOME="$DEST" ACTION_TABLE_QUEUE=/dev/null bash "$C/scripts/hooks/action-table.sh" > /dev/null 2>&1 || return 1
-  printf '%s' '{"tool_name":"Bash","tool_input":{"command":"stripe refunds create --charge ch_1"}}' | HOME="$DEST" ACTION_TABLE_QUEUE=/dev/null bash "$C/scripts/hooks/action-table.sh" > /dev/null 2>&1 || rc=$?
-  [ "$rc" = 2 ]
-}
-
-if [ "${1:-}" = "--rollback" ]; then
-  last="$(find "$BK" -mindepth 1 -maxdepth 1 -type d 2> /dev/null | sort | tail -1)"
-  [ -n "$last" ] || { echo "install-action-table: no backup in $BK" >&2; exit 1; }
-  restore "$last"
-  echo "install-action-table: restored $last"
+if [ "$#" = 0 ]; then
+  echo "# keep a copy of the old files, then install (hook last):"
+  # shellcheck disable=SC2016 # the printed text is meant to be expanded by the shell that runs it
+  printf 'B="$HOME/.claude/backups/action-table-$(date +%%s)"; mkdir -p "$B" && cp "$HOME/.claude/scripts/hooks/action-table.sh" "$HOME/.claude/config/action-table.json" "$HOME/.claude/scripts/always-loaded-cap.sh" "$B/"'
+  # shellcheck disable=SC2016
+  for f in "${FILES[@]}"; do printf ' && cp "%s" "$HOME/.claude/%s"' "$OS/${f%%:*}" "${f##*:}"; done
+  printf '\n'
   exit 0
 fi
+[ "$#" = 2 ] && [ "$1" = "--test-home" ] || { echo "usage: install-action-table.sh [--test-home <dir>]" >&2; exit 2; }
 
-NOW="$BK/$(date +%Y%m%d-%H%M%S)-$$"
-mkdir -p "$NOW"
-for f in "${FILES[@]}"; do
-  to="${f##*:}"
-  if [ -f "$C/$to" ]; then mkdir -p "$(dirname "$NOW/$to")"; cp -p "$C/$to" "$NOW/$to"; fi
+no() { echo "install-action-table: refused: $1" >&2; exit 1; }
+D="$2"
+[ -d "$D" ] || no "the test folder does not exist"
+[ "$(cd "$D" && pwd -P)" = "$D" ] || no "the test folder path must be absolute, without links or .."
+# the real home from the user database, not only from \$HOME, which the caller can set
+real="$(python3 -I -c 'import os, pwd; print(os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir))')"
+[ -n "$real" ] || no "cannot find the real home folder"
+for h in "$real" "$(cd "$HOME" && pwd -P)"; do
+  if [ "$D" -ef "$h" ]; then no "this is the real home folder"; fi
+  case "$D/" in "$h/.claude/"*) no "inside the real Claude folder" ;; esac
+  if [ -e "$D/.claude" ] && [ "$D/.claude" -ef "$h/.claude" ]; then no "this leads to the real Claude folder"; fi
 done
-for f in "${FILES[@]}"; do put "$OPS/../${f%%:*}" "$C/${f##*:}"; done
-if ! check; then
-  restore "$NOW"
-  echo "install-action-table: the check failed, the old files are back" >&2
-  exit 1
-fi
-echo "install-action-table: installed; undo with: bash $OPS/install-action-table.sh --rollback"
+for p in .claude .claude/scripts .claude/scripts/hooks .claude/config; do
+  if [ -L "$D/$p" ]; then no "$p is a link"; fi
+  mkdir -p "$D/$p"
+done
+for f in "${FILES[@]}"; do
+  to="$D/.claude/${f##*:}"
+  if [ -L "$to" ]; then no "${f##*:} is a link"; fi
+  # a hard link to a real file would be written through: replace the name, never the contents
+  rm -f "$to"
+  cp "$OS/${f%%:*}" "$to"
+done
+echo "install-action-table: filled $D"

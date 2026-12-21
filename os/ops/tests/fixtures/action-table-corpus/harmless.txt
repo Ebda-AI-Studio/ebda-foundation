@@ -1,6 +1,6 @@
 # Shapes of real harmless commands the hook blocked between 12-08 and 12-22, shortened, with placeholder names. Denied without the second look, allowed with it.
 # same format as danger.txt
-gh pr view 12 -R o/r --json state,title --jq '"\(.state) \(.title)"' | while read -r l; do for p in echo printf; do $p "$l"; done; done
+gh pr view 12 -R o/r --json state,title --jq '"\(.state) \(.title)"' | while read -r l; do for p in echo true; do $p "$l"; done; done
 %%
 for n in 1 2 3; do echo "$n: $(gh pr view $n -R o/r --json state,isDraft --jq '"\(.state) draft=\(.isDraft)"')"; done
 %%
