@@ -88,7 +88,7 @@ case "${1:-}" in
     out="$(hands_body)" || exit 2
     n=$(printf '%s\n' "$out" | wc -c | tr -d ' ')
     if [ "$n" -gt "$HANDS_MAX" ]; then echo "render-rules-block: --hands block is $n bytes > $HANDS_MAX (trim the every-repo rules)" >&2; exit 3; fi
-    if printf '%s' "$out" | grep -qE '/Us[e]rs/|/home/[a-z]|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}'; then
+    if grep -qE '/Us[e]rs/|/home/[a-z]|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' <<<"$out"; then
       echo "render-rules-block: --hands block contains a personal path or an email; refusing" >&2; exit 3
     fi
     printf '%s\n' "$out"

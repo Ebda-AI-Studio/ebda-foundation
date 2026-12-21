@@ -51,11 +51,11 @@
   note: no script under os/ops calls update-branch and gh pr merge sits only in allowlisted files; nothing named here stops a push to, or a rebase of, a PR that is in the queue
 - id: M05
   n: 7
-  rule: Open-PR cap 20 non-draft PRs per repo at worktree creation (CAP-P1-1216; P1/money/security/red-main pass with WT_PRIORITY=p1), max 2 builders
+  rule: One PR per theme (GROUPS-1222); no cap on open PRs or agents (NO-CAPS-1222, PR-CAP-OFF-1221)
   status: partial
-  enforcer: os/ops/new-task-worktree.sh, os/ops/drain.sh
-  test: os/tests/open-pr-cap.test.sh, os/tests/drain.test.sh
-  note: the open-PR cap of 20 non-draft PRs is checked at worktree creation (a new branch is refused above it; a branch that already has an open PR is allowed; WT_PRIORITY=p1 is allowed and logged); the "max 2 builders" half is only the drain healing at most OS_MAX_BUILDERS (2) PRs per cycle, nothing counts running builder sessions
+  enforcer: os/ops/rules-contradiction-check.py, os/ops/new-task-worktree.sh
+  test: os/ops/tests/rules-contradiction.test.sh, os/tests/open-pr-cap.test.sh
+  note: the contradiction check reports a file or script default that brings a cap back; new-task-worktree.sh keeps an optional limit (OS_OPEN_PR_CAP, default 1000 = off); nothing checks that related changes share one PR; OS_MAX_BUILDERS limits the CI re-runs of one drain cycle, not agents
 - id: D05-002
   n: 8
   rule: The reviewer is never the author's session; Ahmad is final on money/auth/destructive

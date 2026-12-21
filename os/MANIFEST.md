@@ -40,7 +40,7 @@ The AI OS layer of ebda-foundation: the operating tooling that every business (E
 | `ops/*.sh` + docs/assets | 111 |
 | `ops/lib/` | 59 (+ 50 in `lib/__tests__/`) |
 | `ops/tests/` | 33 (+ 2 fixtures) |
-| `ops/hooks/` | 10 |
+| `ops/hooks/` | 14 |
 | `ops/git-hooks/` | 1 |
 | `ops/remediation/` | 8 |
 | `ops/launchd/` | 37 |

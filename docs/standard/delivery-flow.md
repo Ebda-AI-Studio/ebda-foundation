@@ -38,7 +38,7 @@ A chain refuses to start while another runs on the same PR. Chains run per PR in
 
 ## 5. Land before launching more, but never hold urgent work
 
-There is no cap on open PRs (NO-CAPS-1222, which supersedes CAP-P1-1216); the real limits are CI runner slots and host load. `new-task-worktree.sh` still refuses above `OS_OPEN_PR_CAP` (default 20 non-draft PRs) until that default changes: set it higher for the call. Merging what is ready still comes before opening more. Build in groups (one PR per group of rows); split a group when one part needs a stricter review (money, auth) so the rest is not held by it.
+There is no cap on open PRs (NO-CAPS-1222, which supersedes CAP-P1-1216); the real limits are CI runner slots and host load. `new-task-worktree.sh` has no limit by default (`OS_OPEN_PR_CAP=1000`); a repo that needs one for a while sets a lower value. Merging what is ready still comes before opening more. Build in groups (one PR per group of rows); split a group when one part needs a stricter review (money, auth) so the rest is not held by it.
 
 ## 6. The controller fixes paper failures itself
 
@@ -168,9 +168,13 @@ Every feature that stores or computes per store has a per-plan cap applied to al
    - a stale render or block;
    - a missing pointer;
    - a dispatcher that drops user settings;
-   - a copy over the always-loaded byte cap.
+   - a source over the always-loaded byte cap;
+   - a lower file or a script default that sets another value for a rule of the source (`os/ops/rules-contradiction-check.py`: agent, verifier and PR caps, merge route, runners, who is asked, stamp carrying);
+   - a source that changed since its last record (`--record <DECISION-ID>` stores its hash with the id behind the change; `--apply` never does).
 
-   A report-only Stop hook runs it at the end of every session.
+   A report-only Stop hook runs it at the end of every session (the scan is reused for up to 30 minutes); the weekly `drift-watch.sh` runs it fresh. A true repo-specific override carries `<!-- rules-allow <rule>: reason -->`. The scan prefers silence to false alarms, so a clean run does not prove that no conflict exists.
+
+   `os/ops/hooks/protect-global-rules.sh` is opt-in: it denies hand edits of the generated copies, and an edit of the source without a recorded decision id. It covers the edit tools only; the hash record finds a change made any other way. The owner switches it on with `os/ops/install-hooks.sh --with protect-global-rules`.
 (c) Lessons are mined from signals that carry them, not only from tool traces. `os/ops/lesson-digest.sh` writes them weekly as proposals, each with an evidence pointer, a target layer and an enforcer (or "stated-only"). It has no LLM and no network, and its output stays local. Sources:
    - what the owner typed in sessions (headless briefs excluded);
    - the private decisions log;
@@ -187,7 +191,7 @@ Every feature that stores or computes per store has a per-plan cap applied to al
 |---|---|---|
 | 2. Cheap preflight + repo-wide guards | ebda-store `scripts/ci/preflight.sh` + PR body check requiring `## Preflight` (warn-only first) | being added (2026-12-16) |
 | 3, 4. CI-first chain, same-head stamp, one chain per PR | `os/ops/pr-chain.sh` | added with this change (controller script, not yet in CI) |
-| 5. No open-PR cap (NO-CAPS-1222) | `os/ops/new-task-worktree.sh`, `os/config/os.env`, `os/tests/open-pr-cap.test.sh` | not aligned yet: the script still defaults to 20 non-draft PRs |
+| 5. No open-PR cap (NO-CAPS-1222) | `os/ops/new-task-worktree.sh`, `os/config/os.env`, `os/tests/open-pr-cap.test.sh`; `os/ops/rules-contradiction-check.py` reports a default that brings a cap back | default 1000 = off (2026-12-22) |
 | 21 (a-d) | controller script `ebda-auto-stamp.sh` (+ test); the CI check that changed test files ran; the bundle-budget warning at 95% in `scripts/ci/worker-startup-budget.mjs` (with a threshold test) | being added (2026-12-21) |
 | 22 (a) | ebda-store repo ruleset `ebda-store-merge-queue` (merge_queue: min 3, max 5 merge, build 5, wait 5 min), set 2026-12-21 | enforced by GitHub |
 | 22 (b, c, e) | ebda-store `ci.yml` merge_group-only lanes, `.github/ai-review/target.mjs` + `tests/unit/pr-target-retired.test.ts`, `ops/pipeline-measure.mjs` (store#1641, #1647) | being added (2026-12-21) |

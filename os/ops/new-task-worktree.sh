@@ -59,7 +59,8 @@ if [ "${WT_FORCE:-0}" != "1" ] && [ "${free_kb:-0}" -lt $((MIN_FREE_GB*1024*1024
   exit 3
 fi
 
-# Open-PR cap (constitution M05, OS_OPEN_PR_CAP in os/config/os.env, default 15): too many open PRs for the repo = no new worktree.
+# Open-PR cap: OFF by default (OS_OPEN_PR_CAP=1000 in os/config/os.env; PR-CAP-OFF-1221, NO-CAPS-1222). Set a lower value to limit one repo:
+# then too many open PRs for the repo = no new worktree.
 # Unreadable GitHub (no gh, no network, no origin slug) cannot be counted, so it does not block (the cap is a WIP limit, not a safety gate).
 # WT_FORCE=1 overrides, like the disk floor. The cap is per repo, counted with `gh pr list --state open`.
 # PR-CAP-EXISTING-1 (Ahmad 2026-12-14): above the cap a NEW branch is still refused, but a branch that already has an OPEN PR in
@@ -67,8 +68,8 @@ fi
 # `gh pr list --head "$BRANCH" --state open`; if that lookup errors or finds nothing, behave as before (refuse at the cap).
 # CAP-P1-1216 (Ahmad 2026-12-16: "remove the cap or raise in those situations"): drafts do not count (they hold no review/CI
 # slot), and urgent work never waits on the cap: WT_PRIORITY=p1 (P1 finding, money, security, red main) is allowed over it
-# and logged. Default cap raised 15 -> 20 (os/config/os.env).
-CAP="${OS_OPEN_PR_CAP:-20}"
+# and logged.
+CAP="${OS_OPEN_PR_CAP:-1000}"
 SLUGPATH="$(git -C "$ROOT" remote get-url origin 2>/dev/null | sed -E 's#/+$##; s#^.*[:/]([^/:]+/[^/]+)$#\1#; s#\.git$##')"
 if [ "${WT_PRIORITY:-}" = "p1" ]; then
   printf 'ALLOWED regardless of the open-PR cap: WT_PRIORITY=p1 for %s (CAP-P1-1216).\n' "$BRANCH" >&2

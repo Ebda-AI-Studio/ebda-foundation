@@ -10,6 +10,7 @@
 #   1. installed ~/.claude/scripts/*.sh|lib/* vs foundation ops/ (byte diff)
 #   2. foundation repo: unpushed commits + uncommitted tracked changes
 #   3. installed LaunchAgents vs ops/launchd templates (token-substituted)
+#   4. the one rule source: agents-sync-check.sh --fresh (generated copies, recorded hash, contradictions; ONE-TRUTH-1222)
 # shellcheck source=lib/os-config.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/os-config.sh" 2>/dev/null || . "$HOME/.claude/scripts/lib/os-config.sh" 2>/dev/null || true
 command -v os_config_load >/dev/null 2>&1 && os_config_load
@@ -81,6 +82,16 @@ while IFS=$'\t' read -r _name _rel _flag; do
     [ "$t_sig" = "$i_sig" ] || issues+=("PLIST-DRIFT: $label (schedule/program differs from template)")
   fi
 done < <([ -f "$MAC_LIST" ] && cat "$MAC_LIST")
+
+# --- 4. the one rule source: copies, recorded hash, contradictions in lower files (ONE-TRUTH-1222) ---
+# a full rescan here (--fresh); the Stop check reuses a recent scan
+if [ -f "$HERE/agents-sync-check.sh" ]; then
+  rules_out=$(bash "$HERE/agents-sync-check.sh" --fresh 2>&1); rules_rc=$?
+  while IFS= read -r l; do issues+=("RULES: $l"); done < <(grep -E '^(DRIFT|FAIL) |^ +(CONFLICT|LOST|UNREAD) ' <<<"$rules_out" | sed 's/^ *//')
+  [ "$rules_rc" -le 1 ] || issues+=("RULES: agents-sync-check.sh could not run (exit $rules_rc): $(tail -1 <<<"$rules_out")")
+else
+  issues+=("RULES: agents-sync-check.sh is not installed beside drift-watch.sh")
+fi
 
 echo "== drift-watch =="
 if [ "${#issues[@]}" -eq 0 ]; then

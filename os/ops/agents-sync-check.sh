@@ -11,37 +11,49 @@
 #   OS on the Mac    ebda-foundation os/ops/agent-dispatch.sh  INHERITS (claude -p as Ahmad loads the user CLAUDE.md)
 #                                                              unless it passes --setting-sources without "user"
 #   OS cloud hands   os/cloud/hands (sandbox HOME)             UNMANAGED: user rules never reach the container
-# Plus known contradictions between the source and later decisions (WARN).
+# Plus (ONE-TRUTH-1222), so that nothing drifts away from the source:
+#   - the source still equals its recorded hash + decision id (lib/rules-source.py). This DETECTS what the opt-in edit hook
+#     (hooks/protect-global-rules.sh) cannot see: Bash writes and other programs.
+#   - no lower file sets a different value for the same rule (rules-contradiction-check.py). The result is reused for
+#     30 minutes while the source is unchanged, because the Stop check runs this at the end of every turn; --fresh rescans.
 #
-# Usage: agents-sync-check.sh            dry run (default): report only, write nothing
-#        agents-sync-check.sh --apply    re-render the AGENTS.md copies via sync-agents-md.sh, then re-check
-#        agents-sync-check.sh --strict   UNMANAGED and WARN also fail
-# Exit: 0 clean, 1 drift (render mismatch, missing pointer, cap exceeded), 2 usage/source error.
+# Usage: agents-sync-check.sh                  dry run (default): report only; writes nothing but the scan cache
+#        agents-sync-check.sh --apply          re-render the AGENTS.md copies via sync-agents-md.sh, then re-check
+#        agents-sync-check.sh --record <ID>    after a change on the owner's word: record the new hash under that decision id
+#                                              (the id must be defined in DECISIONS.md and sit on a changed line); --apply never records
+#        agents-sync-check.sh --fresh          do not reuse the last contradiction scan
+#        agents-sync-check.sh --strict         UNMANAGED and WARN also fail
+# Exit: 0 clean, 1 drift (render mismatch, missing pointer, cap exceeded, unrecorded change, contradiction), 2 usage/source error.
 # Env (tests): AGC_HOME AGC_SYNC AGC_FDN AGC_DECISIONS AGC_CAP
 # OS_DECISIONS_FILE comes from the per-machine ~/.ebda-os.local.env (never in git)
+# shellcheck disable=SC2088  # "~/..." below are labels for the reader, never paths
 # shellcheck source=lib/os-config.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/os-config.sh" 2>/dev/null || . "$HOME/.claude/scripts/lib/os-config.sh" 2>/dev/null || true
 command -v os_config_load >/dev/null 2>&1 && os_config_load
 set -uo pipefail
 H="${AGC_HOME:-$HOME}"
 SYNC="${AGC_SYNC:-$HOME/.claude/scripts/sync-agents-md.sh}"
-RRB="${AGC_RRB:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/render-rules-block.sh}"
-FDN="${AGC_FDN:-$H/Desktop/projects/Ebda-AI-Studio/internal-projects/ebda-foundation}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+RRB="${AGC_RRB:-$HERE/render-rules-block.sh}"
+FDN="${AGC_FDN:-${OS_HOME:-}}"
 # private decisions log: path from the environment only (this script is public in ebda-foundation)
 DEC="${AGC_DECISIONS:-${OS_DECISIONS_FILE:-}}"
 CAP="${AGC_CAP:-16384}"
 SRC="$H/.claude/CLAUDE.md"
 SOUL="$H/.hermes/SOUL.md"
 
-APPLY=0; STRICT=0
-for a in "$@"; do
-  case "$a" in
+APPLY=0; STRICT=0; FRESH=0; RECORD=""
+while [ $# -gt 0 ]; do
+  case "$1" in
     --apply) APPLY=1 ;;
     --strict) STRICT=1 ;;
+    --fresh) FRESH=1 ;;
+    --record) shift; RECORD="${1:-}"; [ -n "$RECORD" ] || { echo "agents-sync-check: --record needs a decision id" >&2; exit 2; } ;;
     --dry-run) ;;
-    -h|--help) sed -n 2,22p "$0"; exit 0 ;;
-    *) echo "agents-sync-check: unknown argument $a" >&2; exit 2 ;;
+    -h|--help) sed -n 2,31p "$0"; exit 0 ;;
+    *) echo "agents-sync-check: unknown argument $1" >&2; exit 2 ;;
   esac
+  shift
 done
 [ -f "$SRC" ] || { echo "agents-sync-check: source $SRC missing" >&2; exit 2; }
 [ -f "$SYNC" ] || { echo "agents-sync-check: renderer $SYNC missing" >&2; exit 2; }
@@ -57,19 +69,32 @@ b=$(bytes "$SRC")
 if [ "$b" -gt "$CAP" ]; then row FAIL "~/.claude/CLAUDE.md" "$b bytes > cap $CAP"; fail=1
 else row OK "~/.claude/CLAUDE.md" "source, $b / $CAP bytes"; fi
 
+# --- 1b. the source changed only on a recorded decision (hash + id)
+RS="$HERE/lib/rules-source.py"
+if [ -n "$RECORD" ]; then
+  if out=$(HOME="$H" OS_DECISIONS_FILE="$DEC" python3 -I "$RS" record "$RECORD" 2>&1); then row OK "~/.claude/CLAUDE.md" "$out"
+  else row FAIL "~/.claude/CLAUDE.md" "$out"; fail=1; fi
+fi
+out=$(HOME="$H" python3 -I "$RS" check 2>&1); rc=$?
+case "$rc" in
+  0) row OK "~/.claude/CLAUDE.md" "$out" ;;
+  3) row UNMANAGED "~/.claude/CLAUDE.md" "$out"; soft=1 ;;
+  *) row DRIFT "~/.claude/CLAUDE.md" "$out"; fail=1 ;;
+esac
+
 # --- 2. byte-exact renders (sync-agents-md.sh owns the render; HOME scoped so tests stay sandboxed)
 if [ "$APPLY" -eq 1 ]; then HOME="$H" bash "$SYNC" | sed 's/^/           /'; fi
 drift_out=$(HOME="$H" bash "$SYNC" --check 2>&1); drc=$?
 for t in "$H/AGENTS.md" "$H/.codex/AGENTS.md"; do
   label="~${t#"$H"}"
-  if printf '%s\n' "$drift_out" | grep -qxF "drift: $t"; then
+  if grep -qxF "drift: $t" <<<"$drift_out"; then
     if [ -f "$t" ]; then row DRIFT "$label" "differs from render of CLAUDE.md (fix: --apply)"
     else row DRIFT "$label" "missing (fix: --apply)"; fi
     fail=1
   else
-    tb=$(bytes "$t")
-    if [ "$tb" -gt "$CAP" ]; then row FAIL "$label" "render $tb bytes > cap $CAP"; fail=1
-    else row OK "$label" "render matches ($tb bytes)"; fi
+    # the cap is on the rules (step 1). A matching render is those bytes plus a fixed header line, so capping it again only
+    # raised a false alarm when the source was within ~350 bytes of its cap (2026-12-22).
+    row OK "$label" "render matches ($(bytes "$t") bytes with its header)"
   fi
 done
 [ "$drc" -gt 1 ] && { row FAIL "sync-agents-md.sh" "--check exited $drc: $drift_out"; fail=1; }
@@ -104,7 +129,7 @@ fi
 AD="$FDN/os/ops/agent-dispatch.sh"
 if [ ! -f "$AD" ]; then
   row UNMANAGED "os agent-dispatch.sh" "not found at $AD"; soft=1
-elif grep -E 'claude -p|CLAUDE_BIN.*-p' "$AD" | grep -qE -- '--setting-sources +(project|local)([^,]|$)'; then
+elif grep -qE -- '--setting-sources +(project|local)([^,]|$)' < <(grep -E 'claude -p|CLAUDE_BIN.*-p' "$AD"); then
   row DRIFT "os agent-dispatch.sh" "claude -p excludes user settings: CLAUDE.md not loaded"; fail=1
 else
   row OK "os agent-dispatch.sh" "claude -p as Ahmad inherits ~/.claude/CLAUDE.md"
@@ -120,11 +145,21 @@ if [ -f "$HJ" ]; then
   fi
 fi
 
-# --- 6. known contradictions (source vs later decisions); add a line per ruling that supersedes source text
-warn() { row WARN "$1" "$2"; soft=1; }
-if grep -q 'Open-PR cap 15' "$SRC" && [ -f "$DEC" ] && grep -q 'PR-CAP-OFF-1221' "$DEC"; then
-  warn "CLAUDE.md rule 7" "says 'Open-PR cap 15' but PR-CAP-OFF-1221 set OS_OPEN_PR_CAP=1000 (SOUL follows the decision)"
+# --- 6. contradictions: a lower file that sets another value for a rule of the source
+SCAN="$HERE/rules-contradiction-check.py"; CACHE="$H/.claude/rules-source/scan.txt"
+key="$(cat "$SRC" "$SCAN" 2>/dev/null | cksum | tr ' ' '-')"
+if [ "$FRESH" -eq 0 ] && [ -n "$(find "$CACHE" -mmin -30 2>/dev/null)" ] && [ "$(sed -n 1p "$CACHE")" = "$key" ]; then
+  scan_rc=$(sed -n 2p "$CACHE"); scan_out=$(sed 1,2d "$CACHE")
+else
+  scan_out=$(RCC_HOME="$H" OS_PROJECTS_DIR="${OS_PROJECTS_DIR:-}" OS_ORG="${OS_ORG:-}" OS_HOME="$FDN" nice python3 -I "$SCAN" 2>&1); scan_rc=$?
+  if mkdir -p "${CACHE%/*}" 2>/dev/null && printf '%s\n%s\n%s\n' "$key" "$scan_rc" "$scan_out" > "$CACHE.$$" 2>/dev/null; then mv -f "$CACHE.$$" "$CACHE"; fi
 fi
+case "$scan_rc" in
+  0) row OK "contradictions" "$(tail -1 <<<"$scan_out")" ;;
+  1) row DRIFT "contradictions" "$(tail -1 <<<"$scan_out")"; fail=1 ;;
+  *) row FAIL "contradictions" "the check could not run fully (exit $scan_rc)"; fail=1 ;;
+esac
+[ "$scan_rc" = 0 ] || sed 's/^/           /' <<<"$scan_out"
 
 if [ "$fail" -ne 0 ]; then echo "result: DRIFT"; exit 1; fi
 if [ "$STRICT" -eq 1 ] && [ "$soft" -ne 0 ]; then echo "result: UNMANAGED/WARN (strict)"; exit 1; fi

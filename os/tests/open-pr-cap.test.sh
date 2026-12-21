@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Constitution M05: new-task-worktree.sh refuses a new worktree when the repo has more open PRs than OS_OPEN_PR_CAP (default 20 NON-DRAFT, os/config/os.env; WT_PRIORITY=p1 passes, CAP-P1-1216).
+# Constitution M05: new-task-worktree.sh refuses a new worktree when the repo has more open PRs than OS_OPEN_PR_CAP (NON-DRAFT PRs; WT_PRIORITY=p1 passes, CAP-P1-1216).
+# The default is no cap (1000, os/config/os.env; PR-CAP-OFF-1221, NO-CAPS-1222); the refusal cases below set a cap of 20 themselves.
 # Runs against a stub gh and a throwaway repo; nothing touches GitHub. Usage: bash os/tests/open-pr-cap.test.sh
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -24,8 +25,10 @@ exit 1
 STUB
 chmod +x "$T/bin/gh"
 run() { env -i HOME="$T/home" PATH="$T/bin:/usr/bin:/bin:/usr/sbin:/sbin" T="$T" OS_PROJECTS_DIR="$T/proj" PROJECTS_ROOT="$T/proj" OS_WORKTREE_ROOT="$T/wt" \
-  WT_MIN_FREE_GB=0 WT_SKIP_DEPS=1 EBDA_OS_LOCAL_ENV="$T/none.env" "$@" bash "$NTW" widget "${BR:-feat/x}" 2>&1; }
+  WT_MIN_FREE_GB=0 WT_SKIP_DEPS=1 EBDA_OS_LOCAL_ENV="$T/none.env" ${CAPSET-OS_OPEN_PR_CAP=20} "$@" bash "$NTW" widget "${BR:-feat/x}" 2>&1; }
 
+CAPSET=""; out="$(run OPEN_N=200)"; rc=$?; unset CAPSET
+[ "$rc" != 4 ] && ! grep -q "above the cap" <<<"$out" && ok "no cap by default: 200 open PRs are not refused (NO-CAPS-1222)" || no "the default still caps open PRs (rc=$rc): $out"
 out="$(OPEN_N=21 run OPEN_N=21)"; rc=$?
 [ "$rc" = 4 ] && grep -q "21 open PRs, above the cap of 20" <<<"$out" && ok "21 open PRs: refused (exit 4), message names the cap" || no "21 open not refused (rc=$rc): $out"
 grep -q -- "--repo Acme/widget" "$T/gh.args" && grep -q -- "--state open" "$T/gh.args" && ok "counts gh pr list --state open for the target repo" || no "wrong gh args: $(cat "$T/gh.args" 2>/dev/null)"
@@ -57,7 +60,7 @@ WTD="$(ls -d "$T"/wt/widget__feat-pr1 2>/dev/null)"
 out="$(run OPEN_N=21)"; grep -q 'isDraft' "$T/gh.args" && ok "the count asks for isDraft (drafts are filtered out)" || no "count does not filter drafts: $(cat "$T/gh.args" 2>/dev/null)"
 BR=fix/p1-urgent; out="$(run OPEN_N=99 WT_PRIORITY=p1)"; rc=$?; unset BR
 [ "$rc" != 4 ] && grep -q 'CAP-P1-1216' <<<"$out" && ok "WT_PRIORITY=p1: allowed over the cap and logged" || no "p1 held by the cap (rc=$rc): $out"
-grep -q 'OS_OPEN_PR_CAP="${OS_OPEN_PR_CAP:-20}"' "$ROOT/os/config/os.env" && ok "cap lives in os/config/os.env (default 20)" || no "os.env lacks OS_OPEN_PR_CAP=20"
+grep -q 'OS_OPEN_PR_CAP="${OS_OPEN_PR_CAP:-1000}"' "$ROOT/os/config/os.env" && ok "the default lives in os/config/os.env (1000 = no cap)" || no "os.env lacks OS_OPEN_PR_CAP=1000"
 
 echo "open-pr-cap: $p passed, $f failed"
 [ "$f" -eq 0 ]

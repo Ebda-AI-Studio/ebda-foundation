@@ -25,5 +25,15 @@ grep -q 'com.ebda.os.optjob' "$T/out2" && fail "opt-in job reported although not
 grep -q 'TEMPLATE-MISSING' "$T/out2" && fail "flag column read as part of the template path" || pass "flag column is not part of the template path"
 run_dw OS_OPT_TEST=1
 grep -q 'PLIST-MISSING: com.ebda.os.optjob' "$T/out2" && pass "opted-in job that is not installed is reported (must fire)" || { fail "opted-in job not reported"; cat "$T/out2"; }
+# ONE-TRUTH-1222: the weekly job runs the rule-source check. Must fire: a lower file with another value. Must not fire once it is fixed.
+S="$T/home/.claude"; mkdir -p "$T/home/Desktop/projects/app"
+printf '%s\n' '- CI runs on GitHub-hosted runners; merge ONLY via the gate; stamp carrying is OFF.' '<!-- POLICY:BEGIN -->' 'ask.other=default' 'team.builders=nocap' \
+  'team.verifiers=nocap' 'pr.softcap=nocap' '<!-- POLICY:END -->' > "$S/CLAUDE.md"
+cp "$OPS/sync-agents-md.sh" "$S/scripts/"
+echo 'Soft cap: 25 open PRs per repo.' > "$T/home/Desktop/projects/app/CLAUDE.md"
+run_dw
+grep -q 'RULES: CONFLICT \[pr-cap\].*app/CLAUDE.md:1' "$T/out2" && pass "a rule conflict is reported by the weekly job (must fire)" || { fail "rule conflict not reported"; cat "$T/out2"; }
+echo '# app' > "$T/home/Desktop/projects/app/CLAUDE.md"; run_dw
+grep -q 'RULES: CONFLICT' "$T/out2" && fail "conflict still reported after the fix" || pass "no conflict once the file is fixed (must not fire)"
 echo "drift-watch-paths: $_pass passed, $_fail failed"
 [ "$_fail" = 0 ]
