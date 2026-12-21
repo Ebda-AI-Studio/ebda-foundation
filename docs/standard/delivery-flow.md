@@ -172,6 +172,8 @@ Every feature that stores or computes per store has a per-plan cap applied to al
    - a lower file or a script default that sets another value for a rule of the source (`os/ops/rules-contradiction-check.py`: agent, verifier and PR caps, merge route, runners, who is asked, stamp carrying);
    - a source that changed since its last record (`--record <DECISION-ID>` stores its hash with the id behind the change; `--apply` never does).
 
+   It exits 3 when a part could not be checked (a renderer, the scanner or the record failed). "The tool failed" is never reported as a match or as drift. The scripts under it follow the same rule: exit 1 is a difference that was found, exit 2 is a failure.
+
    A report-only Stop hook runs it at the end of every session (the scan is reused for up to 30 minutes); the weekly `drift-watch.sh` runs it fresh. A true repo-specific override carries `<!-- rules-allow <rule>: reason -->`. The scan prefers silence to false alarms, so a clean run does not prove that no conflict exists.
 
    `os/ops/hooks/protect-global-rules.sh` is opt-in: it denies hand edits of the generated copies, and an edit of the source without a recorded decision id. It covers the edit tools only; the hash record finds a change made any other way. The owner switches it on with `os/ops/install-hooks.sh --with protect-global-rules`.

@@ -98,6 +98,7 @@ render() {
 
 # every mode that renders works from one checked snapshot, so an edit in the middle of a run cannot give half of it
 case "${1:-}" in ""|--body|--hands|--check|--write)
+  if [ -n "${2:-}" ] && [ "$2" -ef "$SRC" ]; then refuse "$2 is the source itself (a link to $SRC): remove the link; nothing written"; fi
   RS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/rules-source.py"
   tmp="$(mktemp -d)" || refuse "no temporary directory"
   trap 'rm -rf "$tmp"' EXIT
@@ -121,11 +122,13 @@ case "${1:-}" in
     ;;
   --check|--write)
     f="${2:-}"; [ -f "$f" ] || { echo "render-rules-block: target $f missing" >&2; exit 2; }
+    [ -r "$f" ] || refuse "$f cannot be read; nothing compared or written"
     render "$want"
+    block="$(cat "$want")" && [ -n "$block" ] || refuse "the rendered block cannot be read back; nothing written"
     # a start marker without its end would make --write drop everything after it
     marks="$(grep -c '<!-- ONE-WAY:BEGIN' "$f")/$(grep -c '<!-- ONE-WAY:END -->' "$f")"
-    have=$(awk '/<!-- ONE-WAY:BEGIN/{on=1} on{print} /<!-- ONE-WAY:END -->/{on=0}' "$f")
-    if [ "$have" = "$(cat "$want")" ]; then echo "render-rules-block: $f up to date"; exit 0; fi
+    have=$(awk '/<!-- ONE-WAY:BEGIN/{on=1} on{print} /<!-- ONE-WAY:END -->/{on=0}' "$f") || refuse "$f cannot be read; nothing compared or written"
+    if [ "$have" = "$block" ]; then echo "render-rules-block: $f up to date"; exit 0; fi
     if [ "$1" = "--check" ]; then
       if [ -z "$have" ]; then echo "render-rules-block: $f has no ONE-WAY block"; else echo "render-rules-block: $f block differs from render"; fi
       exit 1
@@ -144,7 +147,7 @@ case "${1:-}" in
         skip && /<!-- ONE-WAY:END -->/ { skip=0; next }
         !skip { print }' "$f" > "$want.new" || refuse "could not build the new $f; nothing written"
     fi
-    [ "$(awk '/<!-- ONE-WAY:BEGIN/{on=1} on{print} /<!-- ONE-WAY:END -->/{on=0}' "$want.new")" = "$(cat "$want")" ] \
+    [ "$(awk '/<!-- ONE-WAY:BEGIN/{on=1} on{print} /<!-- ONE-WAY:END -->/{on=0}' "$want.new")" = "$block" ] \
       || refuse "the new $f would not hold the whole block; nothing written"
     python3 -I "$RS" put "$want.new" "$f" || refuse "could not replace $f; it stays as it was"
     echo "render-rules-block: wrote block into $f"

@@ -80,5 +80,21 @@ cp "$SRC" "$T/whole"; printf '# rules\n- half of it (NEW-RULE-1222), long enough
 rs record NEW-RULE-1222; { [ "$rrc" = 1 ] && grep -q 'not complete' <<<"$rout"; } && ok "a cut-off source is not recorded as the approved one" || no "recorded a cut-off source (rc=$rrc)" "$rout"
 cp "$T/whole" "$SRC"
 
+# "cannot tell" (2) is never "changed" (1) and never "no record yet" (3)
+R="$HOME/.claude/rules-source"; cp "$R/record" "$T/record"
+rm "$R/record"; rs check; { [ "$rrc" = 2 ] && grep -q 'record is gone' <<<"$rout"; } && ok "a deleted record beside its saved copy is reported, not 'no record yet'" || no "deleted record (rc=$rrc)" "$rout"
+echo 'half' > "$R/record"; rs check; { [ "$rrc" = 2 ] && grep -q 'damaged' <<<"$rout"; } && ok "a damaged record is a failure (2), not a changed source" || no "damaged record (rc=$rrc)" "$rout"
+cp "$T/record" "$R/record"
+RULES_SOURCE_MIN=abc rs complete "$SRC"; [ "$rrc" = 2 ] && ok "an unexpected error exits 2, not python's 1" || no "crash (rc=$rrc)" "$rout"
+
+# put never writes to the source, whatever link the target is
+printf 'replacement\n' > "$T/new"; before="$(cksum < "$SRC")"
+for kind in symlink hardlink; do
+  rm -f "$T/link"; if [ $kind = symlink ]; then ln -s "$SRC" "$T/link"; else ln "$SRC" "$T/link"; fi
+  rs put "$T/new" "$T/link"
+  { [ "$rrc" = 2 ] && grep -q 'is the source itself' <<<"$rout" && [ "$(cksum < "$SRC")" = "$before" ] && [ "$(cksum < "$T/link")" = "$before" ]; } && ok "put refuses a $kind to the source" || no "put through a $kind (rc=$rrc)" "$rout"
+done
+rs put "$T/new" "$SRC"; { [ "$rrc" = 2 ] && [ "$(cksum < "$SRC")" = "$before" ]; } && ok "put refuses the source by its own name" || no "put on the source (rc=$rrc)" "$rout"
+
 echo "protect-global-rules: $_pass passed, $_fail failed"
 [ "$_fail" = 0 ]

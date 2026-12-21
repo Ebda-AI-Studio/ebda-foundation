@@ -24,7 +24,9 @@
 #                                              (the id must be defined in DECISIONS.md and sit on a changed line); --apply never records
 #        agents-sync-check.sh --fresh          do not reuse the last contradiction scan
 #        agents-sync-check.sh --strict         UNMANAGED and WARN also fail
-# Exit: 0 clean, 1 drift (render mismatch, missing pointer, cap exceeded, unrecorded change, contradiction), 2 usage/source error.
+# Exit: 0 clean, 1 drift (render mismatch, missing pointer, cap exceeded, unrecorded change, contradiction), 2 usage/source error,
+#       3 a part could not be checked or written (it wins over 1; the DRIFT rows are still printed). Not 2: a Stop hook that exits 2
+#       blocks the session. A helper's exit code counts only together with the line that proves its answer.
 # Env (tests): AGC_HOME AGC_SYNC AGC_FDN AGC_DECISIONS AGC_CAP
 # OS_DECISIONS_FILE comes from the per-machine ~/.ebda-os.local.env (never in git)
 # shellcheck disable=SC2088  # "~/..." below are labels for the reader, never paths
@@ -51,7 +53,7 @@ while [ $# -gt 0 ]; do
     --fresh) FRESH=1 ;;
     --record) shift; RECORD="${1:-}"; [ -n "$RECORD" ] || { echo "agents-sync-check: --record needs a decision id" >&2; exit 2; } ;;
     --dry-run) ;;
-    -h|--help) sed -n 2,31p "$0"; exit 0 ;;
+    -h|--help) sed -n 2,31p "$0"; exit 0 ;;   # the header above, up to the env line
     *) echo "agents-sync-check: unknown argument $1" >&2; exit 2 ;;
   esac
   shift
@@ -59,8 +61,9 @@ done
 [ -f "$SRC" ] || { echo "agents-sync-check: source $SRC missing" >&2; exit 2; }
 [ -f "$SYNC" ] || { echo "agents-sync-check: renderer $SYNC missing" >&2; exit 2; }
 
-fail=0; soft=0
+fail=0; soft=0; broken=0
 row() { printf '%-10s %-34s %s\n' "$1" "$2" "$3"; }
+nocheck() { row FAIL "$1" "$2"; broken=1; }   # the check itself failed: no answer, so neither a match nor drift
 bytes() { wc -c < "$1" | tr -d ' '; }
 
 echo "agents-sync-check ($([ $APPLY -eq 1 ] && echo apply || echo dry-run)) source=$SRC"
@@ -73,23 +76,36 @@ else row OK "~/.claude/CLAUDE.md" "source, $b / $CAP bytes"; fi
 # --- 1b. the source changed only on a recorded decision (hash + id)
 RS="$HERE/lib/rules-source.py"
 if [ -n "$RECORD" ]; then
-  if out=$(HOME="$H" OS_DECISIONS_FILE="$DEC" python3 -I "$RS" record "$RECORD" 2>&1); then row OK "~/.claude/CLAUDE.md" "$out"
-  else row FAIL "~/.claude/CLAUDE.md" "$out"; fail=1; fi
+  out=$(HOME="$H" OS_DECISIONS_FILE="$DEC" python3 -I "$RS" record "$RECORD" 2>&1); rc=$?
+  case "$rc:$out" in
+    "0:rules-source: recorded "*) row OK "~/.claude/CLAUDE.md" "$out" ;;
+    *"nothing recorded"*) row FAIL "~/.claude/CLAUDE.md" "$out"; fail=1 ;;
+    *) nocheck "~/.claude/CLAUDE.md" "recording failed (exit $rc): $(tail -1 <<<"$out")" ;;
+  esac
 fi
 out=$(HOME="$H" python3 -I "$RS" check 2>&1); rc=$?
-case "$rc" in
-  0) row OK "~/.claude/CLAUDE.md" "$out" ;;
-  3) row UNMANAGED "~/.claude/CLAUDE.md" "$out"; soft=1 ;;
-  *) row DRIFT "~/.claude/CLAUDE.md" "$out"; fail=1 ;;
+case "$rc:$out" in
+  "0:unchanged since "*) row OK "~/.claude/CLAUDE.md" "$out" ;;
+  "1:CHANGED since "*) row DRIFT "~/.claude/CLAUDE.md" "$out"; fail=1 ;;
+  "3:no record yet"*) row UNMANAGED "~/.claude/CLAUDE.md" "$out"; soft=1 ;;
+  *) nocheck "~/.claude/CLAUDE.md" "not compared with its record (exit $rc): $(tail -1 <<<"$out")" ;;
 esac
 
 # --- 2. byte-exact renders (sync-agents-md.sh owns the render; HOME scoped so tests stay sandboxed)
-if [ "$APPLY" -eq 1 ]; then HOME="$H" bash "$SYNC" 2>&1 | sed 's/^/           /'; fi
+if [ "$APPLY" -eq 1 ]; then
+  out=$(HOME="$H" bash "$SYNC" 2>&1); rc=$?; sed 's/^/           /' <<<"$out"
+  [ "$rc" -eq 0 ] || nocheck "sync-agents-md.sh" "--apply failed (exit $rc): $(tail -1 <<<"$out")"
+fi
 drift_out=$(HOME="$H" bash "$SYNC" --check 2>&1); drc=$?
+# exit 1 is an answer only when it names a copy; without that line the renderer died before it compared anything
+named=0; for t in "$H/AGENTS.md" "$H/.codex/AGENTS.md"; do if grep -qxF "drift: $t" <<<"$drift_out"; then named=1; fi; done
+[ "$drc" -ne 1 ] || [ "$named" -eq 1 ] || drc="1 without naming a copy"
 for t in "$H/AGENTS.md" "$H/.codex/AGENTS.md"; do
   label="~${t#"$H"}"
-  if [ "$drc" -gt 1 ]; then
-    row FAIL "$label" "not compared: the renderer refused (see below)"; fail=1   # no answer is not a match
+  if [ "$drc" != 0 ] && [ "$drc" != 1 ]; then
+    nocheck "$label" "not compared: the renderer failed (see below)"
+  elif ! grep -qxF "drift: $t" <<<"$drift_out" && { [ ! -f "$t" ] || [ ! -s "$t" ]; }; then
+    nocheck "$label" "missing or empty, but the renderer did not report it"
   elif grep -qxF "drift: $t" <<<"$drift_out"; then
     if [ -f "$t" ]; then row DRIFT "$label" "differs from render of CLAUDE.md (fix: --apply)"
     else row DRIFT "$label" "missing (fix: --apply)"; fi
@@ -100,7 +116,7 @@ for t in "$H/AGENTS.md" "$H/.codex/AGENTS.md"; do
     row OK "$label" "render matches ($(bytes "$t") bytes with its header)"
   fi
 done
-[ "$drc" -gt 1 ] && { row FAIL "sync-agents-md.sh" "--check exited $drc: $drift_out"; fail=1; }
+[ "$drc" = 0 ] || [ "$drc" = 1 ] || nocheck "sync-agents-md.sh" "--check exited $drc: $drift_out"
 
 # --- 3. Hermes / Ember: pointer + restated IDs
 if [ ! -f "$SOUL" ]; then
@@ -117,18 +133,14 @@ else
   [ -n "$only_src" ] && row INFO "~/.hermes/SOUL.md" "reaches via pointer only (not restated): $only_src"
   if grep -q 'ONE-WAY:BEGIN' "$SOUL"; then
     out=$(RRB_SRC="$SRC" bash "$RRB" --check "$SOUL" 2>&1); rc=$?
-    if [ "$rc" -eq 1 ] && [ "$APPLY" -eq 1 ]; then
-      out=$(RRB_SRC="$SRC" bash "$RRB" --write "$SOUL" 2>&1); rc=$?; [ "$rc" -ne 0 ] || rc=written
-    fi
-    if [ "$rc" = 0 ]; then
-      row OK "~/.hermes/SOUL.md" "generated rules block matches the render"
-    elif [ "$rc" = written ]; then
-      row OK "~/.hermes/SOUL.md" "generated rules block re-rendered (backup beside it)"
-    elif [ "$rc" -gt 1 ]; then
-      row FAIL "~/.hermes/SOUL.md" "$(tail -1 <<<"$out")"; fail=1
-    else
-      row DRIFT "~/.hermes/SOUL.md" "generated rules block is stale (fix: --apply)"; fail=1
-    fi
+    case "$rc:$out" in
+      0:*" up to date") row OK "~/.hermes/SOUL.md" "generated rules block matches the render" ;;
+      1:*" block differs from render"|1:*" has no ONE-WAY block")
+        if [ "$APPLY" -eq 0 ]; then row DRIFT "~/.hermes/SOUL.md" "generated rules block is stale (fix: --apply)"; fail=1
+        elif out=$(RRB_SRC="$SRC" bash "$RRB" --write "$SOUL" 2>&1); then row OK "~/.hermes/SOUL.md" "generated rules block re-rendered (backup beside it)"
+        else nocheck "~/.hermes/SOUL.md" "$(tail -1 <<<"$out")"; fi ;;
+      *) nocheck "~/.hermes/SOUL.md" "rules block not compared (exit $rc): $(tail -1 <<<"$out")" ;;
+    esac
   else
     row UNMANAGED "~/.hermes/SOUL.md" "hand-written restatements, no generated block (approval item)"; soft=1
   fi
@@ -172,15 +184,18 @@ if [ "$FRESH" -eq 0 ] && [ -n "$(find "$CACHE" -mmin -30 2>/dev/null)" ] && [ "$
 fi
 if [ -z "$saved" ]; then
   scan_out=$(RCC_HOME="$H" OS_PROJECTS_DIR="${OS_PROJECTS_DIR:-}" OS_ORG="${OS_ORG:-}" OS_HOME="$FDN" nice python3 -I "$SCAN" 2>&1); scan_rc=$?
-  if mkdir -p "${CACHE%/*}" 2>/dev/null && printf '%s\n%s\n%s\n%s\n%s\n' "$key" "$scan_rc" "$(reported_sum "$scan_out")" "$(date +%H:%M)" "$scan_out" > "$CACHE.$$" 2>/dev/null; then mv -f "$CACHE.$$" "$CACHE"; fi
+  # the scanner ends with its summary line; without it (a crash, python missing) there is no result to believe or to save
+  if ! grep -qE '^rules-contradiction-check: [0-9]+ files, ' <<<"$(tail -1 <<<"$scan_out")"; then scan_rc="$scan_rc, no summary line"
+  elif mkdir -p "${CACHE%/*}" 2>/dev/null && printf '%s\n%s\n%s\n%s\n%s\n' "$key" "$scan_rc" "$(reported_sum "$scan_out")" "$(date +%H:%M)" "$scan_out" > "$CACHE.$$" 2>/dev/null; then mv -f "$CACHE.$$" "$CACHE"; fi
 fi
 case "$scan_rc" in
   0) row OK "contradictions" "$(tail -1 <<<"$scan_out")$saved" ;;
   1) row DRIFT "contradictions" "$(tail -1 <<<"$scan_out")$saved"; fail=1 ;;
-  *) row FAIL "contradictions" "the check could not run fully (exit $scan_rc)$saved"; fail=1 ;;
+  *) nocheck "contradictions" "the check could not run fully (exit $scan_rc)$saved" ;;
 esac
 [ "$scan_rc" = 0 ] || sed 's/^/           /' <<<"$scan_out"
 
+if [ "$broken" -ne 0 ]; then echo "result: FAILED (a part could not be checked$([ "$fail" -ne 0 ] && echo ', and there is drift'))"; exit 3; fi
 if [ "$fail" -ne 0 ]; then echo "result: DRIFT"; exit 1; fi
 if [ "$STRICT" -eq 1 ] && [ "$soft" -ne 0 ]; then echo "result: UNMANAGED/WARN (strict)"; exit 1; fi
 echo "result: OK$([ "$soft" -ne 0 ] && echo ' (with UNMANAGED/WARN items: see plan)')"

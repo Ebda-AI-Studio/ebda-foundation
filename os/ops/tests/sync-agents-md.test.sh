@@ -58,5 +58,24 @@ if [ "$(id -u)" != 0 ]; then
   { [ "$rc" -eq 2 ] && ! grep -q 'newer rule' "$T/.codex/AGENTS.md" && grep -q '## 4. pointers' "$T/.codex/AGENTS.md"; } && pass "unwritable target: exit 2, old copy kept" || fail "unwritable target rc=$rc"
 fi
 
+# 8. "could not compare" is exit 2, never exit 1 (= drift) and never 0
+mkdir -p "$T/bin"; printf '#!/bin/sh\nexit 1\n' > "$T/bin/mktemp"; chmod +x "$T/bin/mktemp"
+src; run >/dev/null; before="$(sums)"
+out=$(PATH="$T/bin:$PATH" run --check 2>&1); crc=$?; PATH="$T/bin:$PATH" run >/dev/null 2>&1; rc=$?
+{ [ "$crc" -eq 2 ] && [ "$rc" -eq 2 ] && ! grep -q '^drift:' <<<"$out" && [ "$(sums)" = "$before" ]; } && pass "no temp file: exit 2, copies kept" || fail "no temp file: check=$crc write=$rc"
+mv "$T/AGENTS.md" "$T/kept"; mkdir "$T/AGENTS.md"; run --check >/dev/null 2>&1; rc=$?; rmdir "$T/AGENTS.md"; mv "$T/kept" "$T/AGENTS.md"
+[ "$rc" -eq 2 ] && pass "a copy that cannot be compared: exit 2" || fail "uncomparable copy rc=$rc, want 2"
+
+# 9. a copy that is the source itself (link): refused before anything is written, the other copy included
+for kind in symlink hardlink; do
+  src; run >/dev/null; echo '- newest rule' >> "$T/.claude/CLAUDE.md"; before="$(cksum < "$T/.claude/CLAUDE.md")"; other="$(cksum < "$T/AGENTS.md")"
+  rm "$T/.codex/AGENTS.md"
+  if [ $kind = symlink ]; then ln -s ../.claude/CLAUDE.md "$T/.codex/AGENTS.md"; else ln "$T/.claude/CLAUDE.md" "$T/.codex/AGENTS.md"; fi
+  out=$(run 2>&1); rc=$?; run --check >/dev/null 2>&1; crc=$?
+  { [ "$rc" -eq 2 ] && [ "$crc" -eq 2 ] && grep -q 'is the source itself' <<<"$out" && [ "$(cksum < "$T/.claude/CLAUDE.md")" = "$before" ] && [ "$(cksum < "$T/AGENTS.md")" = "$other" ]; } \
+    && pass "copy is a $kind to the source: refused, nothing written" || fail "$kind to the source: rc=$rc check=$crc $out"
+  rm "$T/.codex/AGENTS.md"
+done
+
 echo "── $_pass passed, $_fail failed ──"
 [ "$_fail" -eq 0 ]

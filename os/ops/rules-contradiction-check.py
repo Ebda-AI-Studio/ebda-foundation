@@ -367,8 +367,13 @@ def main(argv):
     for key in src.lost:
         print("LOST     %s: the source no longer states this in a form the check can read; update the reader in this script" % key)
     print("rules-contradiction-check: %d files, %d conflict(s), %d allowed, %d value(s) lost, %d unread" % (n_files, hits, allowed, len(src.lost), unread))
-    return 1 if hits else 2 if src.lost or unread else 0
+    return 2 if src.lost or unread else 1 if hits else 0  # an incomplete check says so, also when it found something
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    try:
+        code = main(sys.argv[1:])
+    except Exception as e:  # python's own exit code for a crash is 1, which means "conflicts found" here
+        print("rules-contradiction-check: crashed: %s: %s" % (type(e).__name__, e), file=sys.stderr)
+        code = 2
+    sys.exit(code)

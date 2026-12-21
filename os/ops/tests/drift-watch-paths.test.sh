@@ -35,5 +35,12 @@ run_dw
 grep -q 'RULES: CONFLICT \[pr-cap\].*app/CLAUDE.md:1' "$T/out2" && pass "a rule conflict is reported by the weekly job (must fire)" || { fail "rule conflict not reported"; cat "$T/out2"; }
 echo '# app' > "$T/home/Desktop/projects/app/CLAUDE.md"; run_dw
 grep -q 'RULES: CONFLICT' "$T/out2" && fail "conflict still reported after the fix" || pass "no conflict once the file is fixed (must not fire)"
+# a rule check that fails without a DRIFT/FAIL row, or ends 0 without its result line, is reported (must fire)
+W="$T/dw"; mkdir -p "$W"; cp -R "$OPS/lib" "$W/"; cp "$OPS/drift-watch.sh" "$W/"
+for body in 'exit 1' 'exit 0' 'echo boom; exit 3'; do
+  echo "$body" > "$W/agents-sync-check.sh"
+  env HOME="$T/home" OS_STATE_DIR="$T/state" OS_PROJECTS_DIR="$T/home/Desktop/projects" OS_ORGS=Ebda-AI-Studio OS_HOME="$F" OS_LAUNCHD_PREFIX=com.ebda.os EBDA_OS_LOCAL_ENV="$T/none.env" bash "$W/drift-watch.sh" >"$T/out3" 2>&1
+  grep -q 'RULES: agents-sync-check.sh gave no usable answer' "$T/out3" && pass "rule check '$body' is reported (must fire)" || { fail "rule check '$body' counted as clean"; cat "$T/out3"; }
+done
 echo "drift-watch-paths: $_pass passed, $_fail failed"
 [ "$_fail" = 0 ]

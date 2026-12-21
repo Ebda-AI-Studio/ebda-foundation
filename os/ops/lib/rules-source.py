@@ -4,11 +4,13 @@
 Two callers, one test ("the changed lines carry a decision id that DECISIONS.md defines"):
   hook                 PreToolUse payload on stdin (hooks/protect-global-rules.sh). Exit 0 allow, 2 deny + reason on stderr.
   record <ID>          store hash + id + a copy of ~/.claude/CLAUDE.md after an approved change (agents-sync-check.sh --record).
-  check                compare the file with the record. Exit 0 same, 1 changed outside the record, 3 no record yet.
+  check                compare the file with the record. Exit 0 same, 1 changed outside the record, 3 no record yet,
+                       2 cannot tell (record gone or damaged, file unreadable, crash).
 Shared by the renderers (sync-agents-md.sh, render-rules-block.sh), so that no agent ever gets an empty or half rule file:
   complete <FILE>      exit 2 + the reason when FILE is not a whole rule source (size, sections 1 to 4, final newline). A cut at a
                        line end inside the last section is not seen here; `check` reports it as a change.
   put <NEW> <TARGET>   replace TARGET in one step (temp file beside it, then rename); on any error TARGET stays as it was.
+                       Refused (2) when TARGET is ~/.claude/CLAUDE.md itself, also through a symlink or hard link.
 
 The id test proves that a decision with that id EXISTS, not that it approves this exact text: an agent that quotes an unrelated
 id passes. The reader of DECISIONS.md is still the owner. Env: HOME, OS_DECISIONS_FILE (private path, from the per-machine env file).
@@ -173,6 +175,8 @@ def problems(text):
 
 def put(text, target):
     """Replace target in one step: a reader sees the old file or the new one, and any error leaves the old one."""
+    if same(target, SOURCE):  # its own name, a symlink or a hard link: the generated text must never land in the source
+        raise Closed("%s is the source itself (%s); nothing written" % (target, SOURCE))
     target = os.path.realpath(target)
     os.makedirs(os.path.dirname(target), exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=".rules-", dir=os.path.dirname(target))
@@ -212,13 +216,15 @@ def record(want):
 def check():
     rec = os.path.join(STORE, "record")
     if not os.path.exists(rec):
+        if os.path.exists(os.path.join(STORE, "source.recorded")):
+            raise Closed("the record is gone although its saved copy is there (%s): compare the source with that copy, then "
+                         "agents-sync-check.sh --record <ID> on the owner's word" % STORE)
         print("no record yet: the owner's session runs agents-sync-check.sh --record <ID> once")
         return 3
     try:
         want, rid, day = read(rec).strip().split("\t")
     except ValueError:
-        print("the record is damaged: %s" % rec)
-        return 1
+        raise Closed("the record is damaged: %s" % rec)
     if digest(read(SOURCE)) == want:
         print("unchanged since %s (%s)" % (day, rid))
         return 0
@@ -248,6 +254,9 @@ def main(argv):
             return 0
     except (Closed, OSError, UnicodeDecodeError) as e:
         print("rules-source: %s" % e, file=sys.stderr)
+        return 2
+    except Exception as e:  # python's own exit code for a crash is 1, which means "changed" / "refused" here
+        print("rules-source: unexpected %s: %s" % (type(e).__name__, e), file=sys.stderr)
         return 2
     print("usage: rules-source.py hook | check | record <ID> | complete <FILE> | put <NEW> <TARGET>", file=sys.stderr)
     return 2

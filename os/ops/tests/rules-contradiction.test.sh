@@ -189,6 +189,8 @@ F=""
 grep -v 'team.verifiers' "$H/.claude/CLAUDE.md" > "$T/s" && cp "$T/s" "$H/.claude/CLAUDE.md"
 printf 'nothing here\n' > "$T/v.md"
 run --files "$T/v.md"; { [ "$rc" = 2 ] && grep -q 'LOST     team.verifiers' <<<"$out"; } && ok "a value gone from the source exits 2 and names it" || no "lost value (rc=$rc)" "$out"
+sed 's/^def scan(/def scan_gone(/' "$C" > "$T/broken.py"; out=$(RCC_HOME="$H" python3 -I "$T/broken.py" --files "$T/v.md" 2>&1); rc=$?
+[ "$rc" = 2 ] && ok "a scanner that crashes exits 2, not 1 (= conflicts)" || no "crash (rc=$rc)" "$out"
 rm "$H/.claude/CLAUDE.md"; run --files "$T/v.md"; [ "$rc" = 2 ] && ok "a missing source exits 2" || no "missing source (rc=$rc)" "$out"
 
 echo "rules-contradiction: $_pass passed, $_fail failed"

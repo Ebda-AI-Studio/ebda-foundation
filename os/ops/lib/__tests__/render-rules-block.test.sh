@@ -88,6 +88,19 @@ w; kept "target with a lost end marker" 'repair them by hand'
 good; w
 { [ "$rc" -eq 0 ] && grep -q 'verify before asserting' "$S" && ! grep -q 'good old rules' "$S" && [ "$(sed -n 1p "$S")" = 'You are Ember.' ] && [ "$(tail -1 "$S")" = 'Be kind.' ]; } \
   && ok "a whole block is written, the text around it stays" || bad "good write (rc=$rc)" "$out"
+# 6. the target is the source itself (link): refused before the backup, source byte for byte as it was
+fixture ""; before=$(cksum < "$T/CLAUDE.md"); rm -f "$T"/SOUL.md*
+for kind in symlink hardlink; do
+  if [ $kind = symlink ]; then ln -s CLAUDE.md "$S"; else ln "$T/CLAUDE.md" "$S"; fi
+  w; { [ "$rc" -eq 2 ] && grep -q 'is the source itself' <<<"$out" && [ "$(cksum < "$T/CLAUDE.md")" = "$before" ] && [ -z "$(find "$T" -name 'SOUL.md.bak*')" ]; } \
+    && ok "target is a $kind to the source: refused, no backup, source untouched" || bad "$kind to the source (rc=$rc)" "$out"
+  rm -f "$T"/SOUL.md*; fixture ""
+done
+# 7. --check on a target it cannot read is exit 2, not "differs" (1)
+if [ "$(id -u)" != 0 ]; then
+  good; chmod 000 "$S"; out=$(RRB_SRC="$T/CLAUDE.md" bash "$R" --check "$S" 2>&1); rc=$?; chmod 644 "$S"
+  [ "$rc" -eq 2 ] && ok "--check on an unreadable target exits 2" || bad "unreadable target (rc=$rc)" "$out"
+fi
 : > "$T/CLAUDE.md"
 for m in "" --body --hands; do
   so=$(RRB_SRC="$T/CLAUDE.md" bash "$R" ${m:+"$m"} 2>/dev/null); rc=$?

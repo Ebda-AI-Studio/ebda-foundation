@@ -86,9 +86,12 @@ done < <([ -f "$MAC_LIST" ] && cat "$MAC_LIST")
 # --- 4. the one rule source: copies, recorded hash, contradictions in lower files (ONE-TRUTH-1222) ---
 # a full rescan here (--fresh); the Stop check reuses a recent scan
 if [ -f "$HERE/agents-sync-check.sh" ]; then
-  rules_out=$(bash "$HERE/agents-sync-check.sh" --fresh 2>&1); rules_rc=$?
+  rules_before=${#issues[@]}; rules_out=$(bash "$HERE/agents-sync-check.sh" --fresh 2>&1); rules_rc=$?
   while IFS= read -r l; do issues+=("RULES: $l"); done < <(grep -E '^(DRIFT|FAIL) |^ +(CONFLICT|LOST|UNREAD) ' <<<"$rules_out" | sed 's/^ *//')
-  [ "$rules_rc" -le 1 ] || issues+=("RULES: agents-sync-check.sh could not run (exit $rules_rc): $(tail -1 <<<"$rules_out")")
+  # clean needs both exit 0 and the result line; a failure needs at least one row above that says what is wrong
+  if [ "$rules_rc" -eq 0 ]; then rules_ok=0; grep -q '^result: OK' <<<"$rules_out" && rules_ok=1
+  else rules_ok=$(( ${#issues[@]} > rules_before )); fi
+  [ "$rules_ok" -eq 1 ] || issues+=("RULES: agents-sync-check.sh gave no usable answer (exit $rules_rc): $(tail -1 <<<"$rules_out")")
 else
   issues+=("RULES: agents-sync-check.sh is not installed beside drift-watch.sh")
 fi

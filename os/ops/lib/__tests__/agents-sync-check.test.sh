@@ -2,6 +2,7 @@
 # agents-sync-check.test.sh - behavioural test for agents-sync-check.sh. Sandboxed: temp HOME,
 # temp foundation tree, the REAL sync-agents-md.sh as renderer. Cleans up after itself.
 # Each case fails if the check is removed: drift must exit 1 and NAME the target; dry run must not write.
+# shellcheck disable=SC2088  # "~/..." below are the labels the check prints, never paths
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # installed beside the scripts (~/.claude/scripts) or in the foundation's os/ops/lib/__tests__
@@ -86,9 +87,50 @@ has 'OK .*rules block matches' && ok "fresh SOUL block reports OK" || bad "fresh
 # 5c. an empty source: --apply changes no agent's file, and nothing is called a match
 cp "$H/.claude/CLAUDE.md" "$T/whole"; before=$(cat "$H/AGENTS.md" "$H/.codex/AGENTS.md" "$H/.hermes/SOUL.md" | cksum); : > "$H/.claude/CLAUDE.md"
 run --apply
-{ [ "$rc" -eq 1 ] && [ "$(cat "$H/AGENTS.md" "$H/.codex/AGENTS.md" "$H/.hermes/SOUL.md" | cksum)" = "$before" ]; } && ok "--apply with an empty source leaves every copy alone" || bad "empty source (rc=$rc)" "$out"
+{ [ "$rc" -eq 3 ] && [ "$(cat "$H/AGENTS.md" "$H/.codex/AGENTS.md" "$H/.hermes/SOUL.md" | cksum)" = "$before" ]; } && ok "--apply with an empty source leaves every copy alone" || bad "empty source (rc=$rc)" "$out"
 { ! has 'render matches' && ! has 'matches the render' && has 'FAIL .*~/AGENTS.md' && has 'FAIL .*SOUL.md'; } && ok "a renderer that refuses is a FAIL, never a match" || bad "refusal shown as OK" "$out"
 cp "$T/whole" "$H/.claude/CLAUDE.md"
+
+# 5d. "the tool failed" (exit 3, FAIL) is never "no difference", and never plain drift (exit 1)
+failed() {  # <case> <words a FAIL row must hold>
+  { [ "$rc" -eq 3 ] && has "FAIL .*$2" && ! has 'result: OK' && ! has 'render matches'; } && ok "$1: FAIL, exit 3" || bad "$1 (rc=$rc)" "$out"; }
+mkdir -p "$T/nomktemp"; printf '#!/bin/sh\necho "mktemp: No space left on device" >&2\nexit 1\n' > "$T/nomktemp/mktemp"; chmod +x "$T/nomktemp/mktemp"
+PATH="$T/nomktemp:$PATH" run; failed "no temp file (disk full)" '~/AGENTS.md'
+has 'FAIL .*SOUL.md' && ok "no temp file: the SOUL block is a FAIL too" || bad "SOUL without a temp dir" "$out"
+PATH="$T/nomktemp:$PATH" run --apply; failed "no temp file with --apply" '~/.codex/AGENTS.md'
+printf 'exit 1\n' > "$T/silent.sh"
+AGC_SYNC="$T/silent.sh" run; failed "a renderer that exits 1 without naming a copy" '~/AGENTS.md'
+mv "$H/AGENTS.md" "$T/kept"; printf 'exit 0\n' > "$T/yes.sh"
+AGC_SYNC="$T/yes.sh" run
+{ [ "$rc" -eq 3 ] && has 'FAIL .*~/AGENTS.md'; } && ok "a missing copy is never a match, whatever the renderer says" || bad "missing copy passed (rc=$rc)" "$out"
+: > "$H/AGENTS.md"; AGC_SYNC="$T/yes.sh" run
+{ [ "$rc" -eq 3 ] && has 'FAIL .*~/AGENTS.md'; } && ok "an empty copy is never a match" || bad "empty copy passed (rc=$rc)" "$out"
+rm "$H/AGENTS.md"; mkdir "$H/AGENTS.md"; run; failed "a copy that cannot be compared (a directory)" '~/AGENTS.md'
+rmdir "$H/AGENTS.md"; mv "$T/kept" "$H/AGENTS.md"
+printf 'exit 1\n' > "$T/rrb.sh"; cp "$H/.hermes/SOUL.md" "$T/soul"
+AGC_RRB="$T/rrb.sh" run --apply
+{ [ "$rc" -eq 3 ] && has 'FAIL .*SOUL.md' && cmp -s "$T/soul" "$H/.hermes/SOUL.md"; } && ok "a block renderer that dies with exit 1 is a FAIL, and nothing is re-rendered" || bad "dead block renderer (rc=$rc)" "$out"
+# a scanner or record helper that dies (python also exits 1 then) is not "contradictions found" / "source changed"
+mkdir -p "$T/crash/lib"; cp "$HERE/agents-sync-check.sh" "$HERE/sync-agents-md.sh" "$HERE/render-rules-block.sh" "$T/crash/"; cp "$HERE/lib/rules-source.py" "$HERE/lib/os-config.sh" "$T/crash/lib/"
+echo 'raise RuntimeError("scanner died")' > "$T/crash/rules-contradiction-check.py"
+out=$(bash "$T/crash/agents-sync-check.sh" --fresh 2>&1); rc=$?
+{ [ "$rc" -eq 3 ] && has 'FAIL .*contradictions'; } && ok "a scanner that dies is a FAIL" || bad "dead scanner (rc=$rc)" "$out"
+[ ! -e "$H/.claude/rules-source/scan.txt" ] || ! grep -q 'scanner died' "$H/.claude/rules-source/scan.txt" && ok "a dead scan is not saved for the next run" || bad "dead scan cached"
+echo 'pass' > "$T/crash/rules-contradiction-check.py"
+out=$(bash "$T/crash/agents-sync-check.sh" --fresh 2>&1); rc=$?
+{ [ "$rc" -eq 3 ] && has 'FAIL .*contradictions'; } && ok "a scanner that says nothing is a FAIL, not clean" || bad "silent scanner (rc=$rc)" "$out"
+cp "$HERE/rules-contradiction-check.py" "$T/crash/"; echo 'raise SystemExit(1)' > "$T/crash/lib/rules-source.py"
+out=$(bash "$T/crash/agents-sync-check.sh" --fresh 2>&1); rc=$?
+{ [ "$rc" -eq 3 ] && has 'FAIL .*~/.claude/CLAUDE.md'; } && ok "a record helper that dies is a FAIL, not a changed source" || bad "dead record helper (rc=$rc)" "$out"
+
+# 5e. a copy that is a link to the source: nothing is written, the source stays byte for byte (P1 of the review: `put` followed the link)
+for kind in symlink hardlink; do
+  mv "$H/AGENTS.md" "$T/kept"; if [ $kind = symlink ]; then ln -s "$H/.claude/CLAUDE.md" "$H/AGENTS.md"; else ln "$H/.claude/CLAUDE.md" "$H/AGENTS.md"; fi
+  run --apply
+  { [ "$rc" -eq 3 ] && has 'FAIL .*~/AGENTS.md' && has 'is the source itself' && cmp -s "$T/whole" "$H/.claude/CLAUDE.md"; } && ok "copy is a $kind to the source: FAIL, source untouched" || bad "$kind to the source (rc=$rc)" "$out"
+  rm "$H/AGENTS.md"; cp "$T/whole" "$H/.claude/CLAUDE.md"; mv "$T/kept" "$H/AGENTS.md"
+done
+run --fresh; [ "$rc" -eq 0 ] && ok "clean again after the failures" || bad "not clean again (rc=$rc)" "$out"
 
 # 6. dispatch drops user settings -> exit 1
 printf '#!/bin/sh\nclaude -p --setting-sources project "$P"\n' > "$F/os/ops/agent-dispatch.sh"
