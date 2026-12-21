@@ -113,6 +113,7 @@ canon_run() { # canon_run <seam var> <gh command...>: the seam if set, empty in 
   local sv="$1"; shift
   if [ -n "${!sv:-}" ]; then eval "${!sv}"; elif [ -n "${MERGE_GATE_VIEW_CMD:-}" ]; then return 0; else "$@"; fi
 }
+# --protected-review enables this check only for a verified review verdict.
 # Run the verifier only from the immutable protected base.
 read_protected_review() (
   local base_branch encoded_branch base snapshot result
