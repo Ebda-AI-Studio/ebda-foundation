@@ -1,1 +1,0 @@
-- D09-045 / D07-011 (ops/headers-live.policy.json): add a first-party-only Store API class with enforced CSP, no framing, and one-year HSTS with subdomains.

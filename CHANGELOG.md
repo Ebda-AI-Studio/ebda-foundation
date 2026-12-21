@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.4.24
+- D09-045 / D07-011 (ops/headers-live.policy.json): add a first-party-only Store API class with enforced CSP, no framing, and one-year HSTS with subdomains.
+- ASSISTANT-TOOL-EVENTS (packages/foundation/src/smart-layer/loop.ts, index.ts): a tool that throws, a call to a tool that was not offered (`tool_not_available`) and the names of the tools offered each turn are now handed to a new `deps.onToolEvent` (tool name, error code and store id only: no prompt text, arguments, results or error messages), so the host can log and capture what the turn used to swallow (store row 760).
+- SELECT-TOOLS-AR-TEST (packages/foundation/src/smart-layer/plan/select-tools.test.ts): the title tie-break of #386 is also tested with an Arabic question («إلغاء طلب»).
+- SELECT-TOOLS-COVERAGE (packages/foundation/src/smart-layer/plan/select-tools.coverage.test.ts, select-tools.fixture.json): a table of 25 real merchant requests (English and Egyptian Arabic) must keep the right tool inside the 15-tool cap, run against a snapshot of the real Store registry (159 tools), including the Amelia case «21k gold ring» + "raise stock by 1" for inventory_adjust.
+
 ## v0.4.23
 - HANDS-REPAIR-1 (os/cloud/hands, os/cloud/brain, os/config/hands.ebda.json, ops/brain-drift.mjs): the API-key hands can claim and repair approved PRs while `/fallback on --hands` is live; the Cloudflare stop judges money and the OS's own use instead of the shops' traffic; `run-batch.mjs --dry-run --open-prs` rehearses on the real PRs, `--status` shows the spend per PR, `mac-local.sh --check` names what is missing. ebda-store and ebda-whatsapp are still refused by the secrets check, before anything is spent.
 - HANDS-REPAIR-311 (os/cloud/hands, os/cloud/brain; supersedes #311): approval is the merge gate's own `controller/review` check (session= + a human), the PR is re-read before the push and never pushed while queued, and approved repairs stay out of the nightly container run.
