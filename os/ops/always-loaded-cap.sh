@@ -27,11 +27,21 @@ PROJECTS="${OS_PROJECTS_DIR:-}"
 MEM_FILE="${ALWAYS_LOADED_MEMORY_FILE:-$HOME/.claude/projects/$(printf '%s' "$HOME" | tr / -)/memory/MEMORY.md}"
 STATE="${OS_STATE_DIR:-$HOME/.whisky-os-state}/always-loaded-cap"
 
-over=(); n=0
+# Pending allowlist: a file over its cap whose trim PR is open (the session cannot fix it now) is "warn only", not a failure.
+# Sources: env ALWAYS_LOADED_PENDING (space-separated paths) + the file ALWAYS_LOADED_PENDING_FILE
+# (default $HOME/.claude/always-loaded-pending.txt: one path per line, "# PR url" notes after the path). Remove a line when its PR merges.
+PENDING_FILE="${ALWAYS_LOADED_PENDING_FILE:-$HOME/.claude/always-loaded-pending.txt}"
+PENDING=" ${ALWAYS_LOADED_PENDING:-} "
+if [ -f "$PENDING_FILE" ]; then
+  while IFS= read -r pl; do pl="${pl%%#*}"; pl="${pl%"${pl##*[![:space:]]}"}"; [ -n "$pl" ] && PENDING="$PENDING$pl "; done < "$PENDING_FILE"
+fi
+over=(); pend=(); n=0
 check() { # <file> <cap>
   [ -f "$1" ] || return 0
   local sz; sz="$(wc -c < "$1" | tr -d ' ')"; n=$((n+1))
-  if [ "$sz" -gt "$2" ]; then
+  if [ "$sz" -gt "$2" ] && [[ "$PENDING" == *" $1 "* ]]; then
+    printf 'PEND  %s: %s bytes, cap %s (+%s) - trim PR pending, warn only\n' "$1" "$sz" "$2" "$((sz-$2))"; pend+=("$1")
+  elif [ "$sz" -gt "$2" ]; then
     printf 'OVER  %s: %s bytes, cap %s (+%s)\n' "$1" "$sz" "$2" "$((sz-$2))"; over+=("$1 $sz/$2")
   else
     printf 'ok    %s: %s bytes, cap %s\n' "$1" "$sz" "$2"
@@ -41,13 +51,13 @@ check() { # <file> <cap>
 check "$HOME/.claude/CLAUDE.md" "$CAP_CLAUDE"
 check "$MEM_FILE" "$CAP_MEMORY"
 if [ -d "$PROJECTS" ]; then
-  while IFS= read -r f; do check "$f" "$CAP_REPO"; done < <(find "$PROJECTS" -maxdepth 6 -name CLAUDE.md -type f \
-    -not -path '*/node_modules/*' -not -path '*/_worktrees/*' -not -path '*/.claude/*' -not -path '*/graphify-out/*' 2>/dev/null | sort)
+  while IFS= read -r f; do check "$f" "$CAP_REPO"; done < <(find "$PROJECTS" -maxdepth 6 \
+    \( -name node_modules -o -name _worktrees -o -name .claude -o -name graphify-out -o -name .git \) -prune -o -name CLAUDE.md -type f -print 2>/dev/null | sort) # -prune, not -not -path: it must not WALK those folders (median 37 s per stop)
 fi
 for e in ${ALWAYS_LOADED_EXTRA:-}; do check "${e%:*}" "${e##*:}"; done
 
 if [ "${#over[@]}" -eq 0 ]; then
-  echo "always-loaded-cap: $n file(s) within their caps"
+  echo "always-loaded-cap: $n file(s) checked, ${#pend[@]} pending trim PR (warn only), none enforced-over"
   command -v write_status >/dev/null 2>&1 && write_status "always-loaded-cap" "true" "$n always-loaded files within caps"
   exit 0
 fi

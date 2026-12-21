@@ -25,7 +25,10 @@ export AT_HERE="$HERE"
 command -v python3 > /dev/null 2>&1 || { echo "action-table: python3 not found - denying (the gate cannot run)" >&2; exit 2; }
 payload="$(cat 2> /dev/null || true)"
 printf '%s' "$payload" | python3 -I -c '
-import base64, glob, hashlib, hmac, json, os, re, shlex, sys, time
+import base64, faulthandler, glob, hashlib, hmac, json, os, re, shlex, sys, time
+
+class Hard(Exception):
+    """a rule, a guard or an error decided this command while an earlier piece of it was still waiting for the second look"""
 
 def deny(msg):
     sys.stderr.write("BLOCKED by the action table: %s\n" % msg)
@@ -33,6 +36,8 @@ def deny(msg):
 
 def main():
     here = os.environ.get("AT_HERE", "")
+    # Claude Code lets a call RUN when its hook times out (30 s; seen twice in the logs): stop first and deny. The C timer also works during a long regex
+    faulthandler.dump_traceback_later(float(os.environ.get("ACTION_TABLE_DEADLINE") or 12), exit=True, file=open(os.devnull, "w"))
     cands = [os.path.join(here, "..", "..", "config", "action-table.json"), os.path.join(here, "..", "config", "action-table.json"),
              os.path.expanduser("~/.claude/config/action-table.json")]
     if os.environ.get("ACTION_TABLE_CONFIG"):
@@ -570,6 +575,48 @@ def main():
             return False
         return re.search(cfg.get("payment_hosts", "$^") + r"|api\.ebda\.app", txt) is not None and NETCALL.search(txt) is not None
 
+    def first_rule(prog, argv, ind):
+        """the id of the first queued rule that matches one command, with the same inline-code reading as the loop below; None = no rule"""
+        for r in cfg["queued"]:
+            if "bash" in r and bash_match(r["bash"], prog, argv, ind):
+                return r["id"]
+        if prog in INTERP and argv.startswith("-c ") and can_exec(prog, argv):
+            for r in cfg["queued"]:
+                progs = ref(r.get("bash", {}).get("prog"))
+                if not isinstance(progs, list) or set(progs) & (SHELLS | INTERP):
+                    continue
+                for p in progs:
+                    for m in re.finditer(r"(?<![\w-])" + re.escape(p) + r"(?![\w-])", argv):
+                        tail = re.sub(r"[\x22\x27,\[\]()]", " ", argv[m.end():]).strip()
+                        if bash_match(r["bash"], p, argv, True) or bash_match(r["bash"], p, tail, True):
+                            return r["id"]
+        return None
+    def raw_rule(text):
+        """a queued rule that matches from any mention of its program in text that could not be split: no quoting is understood, so data can match too (the deny then stands)"""
+        for piece in re.split(r"[\n;|&]", text):
+            for r in cfg["queued"]:
+                progs = ref(r.get("bash", {}).get("prog"))
+                for p in progs if isinstance(progs, list) else []:
+                    for m in re.finditer(r"(?<![\w.-])" + re.escape(p) + r"(?![\w:.-])", piece):
+                        if bash_match(r["bash"], p, piece[m.end():].strip(), True):
+                            return r["id"]
+        return None
+    def second_look():
+        """true only when action_table_second_look.py PROVES the whole command harmless; switched off, a missing file, any error or any doubt = false = the deny stands"""
+        o = cfg.get("second_look")
+        path = os.path.join(here, "action_table_second_look.py")
+        if not (isinstance(o, dict) and o.get("on") is True and os.path.isfile(path)):
+            return False
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("action_table_second_look", path)
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        opts = {"python": o.get("python") is True, "pure": PURE, "reaches_provider": script_reaches_provider}
+        ok, why = m.prove(inp.get("command"), os.getcwd(), cfg, first_rule, os.path.expanduser("~"), guard_dir, opts)
+        if os.environ.get("ACTION_TABLE_WHY"):
+            sys.stderr.write("second look: %s\n" % (why or "proved harmless"))
+        return ok is True
+
     hit, action = None, ""
     if name == "Bash":
         cmd = inp.get("command") or ""
@@ -577,65 +624,97 @@ def main():
             deny("Bash command is not a string (failing closed)")
         if any(g in cmd for g in guard_strs):
             deny("the approval store (%s) is not reachable by tool calls" % guard_dir)
+        # Two kinds of deny. A RULE or a GUARD decided: final, the second look is never asked. The tokenizer could not READ a piece (unread): the scan goes on over every other
+        # piece first, and only when no rule and no guard matches anywhere may the second look be asked. The first reason found is the one reported, as before.
+        unread = []
+        def refuse(msg):
+            if unread:
+                raise Hard()
+            deny(msg)
+        cmds, blind = [], None
         try:
-            cmds = list(simple_commands(cmd, {}))
+            for c in simple_commands(cmd, {}):
+                cmds.append(c)
         except ValueError as e:
-            deny("could not parse the command (%s); simplify it (failing closed)" % e)
+            unread.append(("could not parse the command (%s); simplify it (failing closed)" % e, None, ""))
+            blind = raw_rule(cmd)  # nothing after the unreadable piece was split into commands: look for a rule match in the raw text
         cwd = os.getcwd()
-        for prog, argv, seg in cmds:
-            if prog == "cd" and (len(seg) < 2 or seg[1] != "-"):  # a bare `cd` goes to $HOME
-                cwd = os.path.realpath(os.path.join(cwd, os.path.expandvars(os.path.expanduser(seg[1] if len(seg) > 1 else "~"))))
-            for t in seg:
-                if re.search(r"\$\(|\$\{|`", t) and re.search(r"claude|action", t):
-                    deny("a substitution that mentions claude/action could reach the approval store (%s)" % guard_dir)
-            for t in seg:  # a path under the Claude dir that spells part of itself at run time ($ * ? [ ..) could build the approval store name: deny (HOOK-NARROW-1215)
-                for pth in re.findall(r"[^\s\x22\x27=:;,()<>|&]*\.claude[^\s\x22\x27=:;,()<>|&]*", t):
-                    rest = pth.split(".claude", 1)[1]
-                    if re.search(r"[$*?\[]|\.\.", rest) and not (re.match(r"^/(projects|handoff|scripts|config|plans|skills|agents|todos|logs)/", rest) and ".." not in rest):
-                        deny("a path that spells part of itself at run time ($ * ? [ ..) under the Claude dir could reach the approval store (%s)" % guard_dir)
-            for t in seg:  # every word, the command word and redirect / process-substitution targets included
-                for cand in {t, t.split("=", 1)[-1]}:
-                    if cand and not cand.startswith("-") and touches(cand, cwd, prog in RECURSIVE):
-                        deny("the approval store (%s) is not reachable by tool calls" % guard_dir)
-                    if cand and re.search(r"[*?\[]", cand) and touches(cand, cwd, True) and re.search(r"\$\(|\$[A-Za-z_{]|`", cmd):
-                        deny("a glob that reaches the approval store directory, in a command that also builds words by substitution or variable, is denied")
-            if prog == "action-table-approve.sh" or (prog in SHELLS and len(seg) > 1 and seg[1].rsplit("/", 1)[-1] == "action-table-approve.sh"):
-                deny("approvals are made from Ahmad own terminal, not by a tool call")
-            if prog == "$dyn":
-                hit, action = {"id": "dynamic-code", "class": "unresolved-command"}, "%s: %s" % (argv, redact_tokens(seg))
-                break
-            if any("bash" in a and bash_match(a["bash"], prog, argv) for a in cfg["auto"]):
-                continue
-            if LOC is not None and script_reaches_provider(prog, seg, cwd):
-                hit, action = {"id": "script-reaches-provider", "class": "money-out"}, "%s (a script that names a payment or production host and can connect) %s" % (prog, redact_tokens(seg))
-                break
-            if LOC is not None and seg_local(prog, argv, seg, cwd, 0):
-                continue
-            seg_ind =bool(getattr(seg, "ind", False))
-            for r in cfg["queued"]:
-                if "bash" in r and bash_match(r["bash"], prog, argv, seg_ind):
-                    hit, action = r, redact_tokens(seg)
+        try:
+            if blind:
+                raise Hard()
+            for prog, argv, seg in cmds:
+                if prog == "cd" and (len(seg) < 2 or seg[1] != "-"):  # a bare `cd` goes to $HOME
+                    cwd = os.path.realpath(os.path.join(cwd, os.path.expandvars(os.path.expanduser(seg[1] if len(seg) > 1 else "~"))))
+                for t in seg:
+                    if re.search(r"\$\(|\$\{|`", t) and re.search(r"claude|action", t):
+                        unread.append(("a substitution that mentions claude/action could reach the approval store (%s)" % guard_dir, None, ""))
+                for t in seg:  # a path under the Claude dir that spells part of itself at run time ($ * ? [ ..) could build the approval store name: deny (HOOK-NARROW-1215)
+                    for pth in re.findall(r"[^\s\x22\x27=:;,()<>|&]*\.claude[^\s\x22\x27=:;,()<>|&]*", t):
+                        rest = pth.split(".claude", 1)[1]
+                        if re.search(r"[$*?\[]|\.\.", rest) and not (re.match(r"^/(projects|handoff|scripts|config|plans|skills|agents|todos|logs)/", rest) and ".." not in rest):
+                            refuse("a path that spells part of itself at run time ($ * ? [ ..) under the Claude dir could reach the approval store (%s)" % guard_dir)
+                for t in seg:  # every word, the command word and redirect / process-substitution targets included
+                    for cand in {t, t.split("=", 1)[-1]}:
+                        if cand and not cand.startswith("-") and touches(cand, cwd, prog in RECURSIVE):
+                            refuse("the approval store (%s) is not reachable by tool calls" % guard_dir)
+                        if cand and re.search(r"[*?\[]", cand) and touches(cand, cwd, True) and re.search(r"\$\(|\$[A-Za-z_{]|`", cmd):
+                            refuse("a glob that reaches the approval store directory, in a command that also builds words by substitution or variable, is denied")
+                if prog == "action-table-approve.sh" or (prog in SHELLS and len(seg) > 1 and seg[1].rsplit("/", 1)[-1] == "action-table-approve.sh"):
+                    refuse("approvals are made from Ahmad own terminal, not by a tool call")
+                if prog == "$dyn":
+                    dyn = {"id": "dynamic-code", "class": "unresolved-command"}, "%s: %s" % (argv, redact_tokens(seg))
+                    if re.match(r"copying or linking a queued|locating a queued|queued program with", argv):  # it did read this: a queued program is involved
+                        hit, action = dyn
+                        break
+                    unread.append((None,) + dyn)
+                    continue
+                if any("bash" in a and bash_match(a["bash"], prog, argv) for a in cfg["auto"]):
+                    continue
+                if LOC is not None and script_reaches_provider(prog, seg, cwd):
+                    hit, action = {"id": "script-reaches-provider", "class": "money-out"}, "%s (a script that names a payment or production host and can connect) %s" % (prog, redact_tokens(seg))
                     break
-            if not hit and prog in INTERP and can_exec(prog, argv):
-                # inline code (perl -e / ruby -e / awk system() / python -c / node -e) that CAN run a program or open a connection: judge the code text as if it were the argv of
-                # each named program it mentions. Code that cannot (a string edit, a markdown rewrite that says refund or gh) is data and is not judged here.
+                if LOC is not None and seg_local(prog, argv, seg, cwd, 0):
+                    continue
+                seg_ind =bool(getattr(seg, "ind", False))
                 for r in cfg["queued"]:
-                    progs = ref(r.get("bash", {}).get("prog"))
-                    if not isinstance(progs, list) or set(progs) & (SHELLS | INTERP):
-                        continue
-                    for p in progs:
-                        for m in re.finditer(r"(?<![\w-])" + re.escape(p) + r"(?![\w-])", argv):
-                            # the text from the name onward, quotes / commas / brackets blanked: subprocess.run(["gh","pr","merge"]) and system("gh pr merge --admin") read as `gh pr merge ...`
-                            tail = re.sub(r"[\x22\x27,\[\]()]", " ", argv[m.end():]).strip()
-                            if bash_match(r["bash"], p, argv, True) or bash_match(r["bash"], p, tail, True):
-                                hit, action = r, "%s (inline code) %s" % (prog, redact_tokens(seg))
+                    if "bash" in r and bash_match(r["bash"], prog, argv, seg_ind):
+                        hit, action = r, redact_tokens(seg)
+                        break
+                if not hit and prog in INTERP and can_exec(prog, argv):
+                    # inline code (perl -e / ruby -e / awk system() / python -c / node -e) that CAN run a program or open a connection: judge the code text as if it were the argv of
+                    # each named program it mentions. Code that cannot (a string edit, a markdown rewrite that says refund or gh) is data and is not judged here.
+                    for r in cfg["queued"]:
+                        progs = ref(r.get("bash", {}).get("prog"))
+                        if not isinstance(progs, list) or set(progs) & (SHELLS | INTERP):
+                            continue
+                        for p in progs:
+                            for m in re.finditer(r"(?<![\w-])" + re.escape(p) + r"(?![\w-])", argv):
+                                # the text from the name onward, quotes / commas / brackets blanked: subprocess.run(["gh","pr","merge"]) and system("gh pr merge --admin") read as `gh pr merge ...`
+                                tail = re.sub(r"[\x22\x27,\[\]()]", " ", argv[m.end():]).strip()
+                                if bash_match(r["bash"], p, argv, True) or bash_match(r["bash"], p, tail, True):
+                                    hit, action = r, "%s (inline code) %s" % (prog, redact_tokens(seg))
+                                    break
+                            if hit:
                                 break
                         if hit:
                             break
-                    if hit:
-                        break
-            if hit:
-                break
+                if hit:
+                    break
+        except Exception:
+            if not unread:
+                raise
+            hit = hit or {"id": "scan-stopped", "class": "unresolved-command"}
+        if unread:
+            if not hit:
+                try:
+                    clear = second_look() is True
+                except BaseException:  # sys.exit(0) inside it included: only a returned True clears
+                    clear = False
+                if clear:
+                    sys.exit(0)
+            msg, hit, action = unread[0]
+            if msg:
+                deny(msg)
     else:
         if not any("mcp" in a and re.search(a["mcp"]["tool_re"], name) for a in cfg["auto"]):
             for r in cfg["queued"]:
