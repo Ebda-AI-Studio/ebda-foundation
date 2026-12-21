@@ -15,7 +15,8 @@
 #   - the source still equals its recorded hash + decision id (lib/rules-source.py). This DETECTS what the opt-in edit hook
 #     (hooks/protect-global-rules.sh) cannot see: Bash writes and other programs.
 #   - no lower file sets a different value for the same rule (rules-contradiction-check.py). The result is reused for
-#     30 minutes while the source is unchanged, because the Stop check runs this at the end of every turn; --fresh rescans.
+#     30 minutes, because the Stop check runs this at the end of every turn. The row then says "saved result from HH:MM". A change
+#     in the source, the scanner or any file it reported on rescans at once; a NEW conflict elsewhere can wait for the 30 minutes.
 #
 # Usage: agents-sync-check.sh                  dry run (default): report only; writes nothing but the scan cache
 #        agents-sync-check.sh --apply          re-render the AGENTS.md copies via sync-agents-md.sh, then re-check
@@ -148,16 +149,27 @@ fi
 # --- 6. contradictions: a lower file that sets another value for a rule of the source
 SCAN="$HERE/rules-contradiction-check.py"; CACHE="$H/.claude/rules-source/scan.txt"
 key="$(cat "$SRC" "$SCAN" 2>/dev/null | cksum | tr ' ' '-')"
+# checksum of every file the result reports on: once one of them is edited or removed, the saved result is no longer true
+reported_sum() {
+  sed -nE 's/^(CONFLICT|ALLOWED) +\[[a-z-]+\] ([^:]+):[0-9]+: .*/\2/p' <<<"$1" | sort -u | while IFS= read -r p; do
+    case "$p" in "~/"*) p="$H/${p#\~/}" ;; esac
+    echo "== $p"; cat "$p" 2>/dev/null || echo "(gone)"
+  done | cksum | tr ' ' '-'
+}
+# saved result: line 1 source + scanner, 2 exit code, 3 reported files, 4 time of the scan, then the output
+saved=""; scan_out=""; scan_rc=2
 if [ "$FRESH" -eq 0 ] && [ -n "$(find "$CACHE" -mmin -30 2>/dev/null)" ] && [ "$(sed -n 1p "$CACHE")" = "$key" ]; then
-  scan_rc=$(sed -n 2p "$CACHE"); scan_out=$(sed 1,2d "$CACHE")
-else
+  scan_rc=$(sed -n 2p "$CACHE"); scan_out=$(sed 1,4d "$CACHE")
+  [ "$(sed -n 3p "$CACHE")" != "$(reported_sum "$scan_out")" ] || saved=" (saved result from $(sed -n 4p "$CACHE"), use --fresh)"
+fi
+if [ -z "$saved" ]; then
   scan_out=$(RCC_HOME="$H" OS_PROJECTS_DIR="${OS_PROJECTS_DIR:-}" OS_ORG="${OS_ORG:-}" OS_HOME="$FDN" nice python3 -I "$SCAN" 2>&1); scan_rc=$?
-  if mkdir -p "${CACHE%/*}" 2>/dev/null && printf '%s\n%s\n%s\n' "$key" "$scan_rc" "$scan_out" > "$CACHE.$$" 2>/dev/null; then mv -f "$CACHE.$$" "$CACHE"; fi
+  if mkdir -p "${CACHE%/*}" 2>/dev/null && printf '%s\n%s\n%s\n%s\n%s\n' "$key" "$scan_rc" "$(reported_sum "$scan_out")" "$(date +%H:%M)" "$scan_out" > "$CACHE.$$" 2>/dev/null; then mv -f "$CACHE.$$" "$CACHE"; fi
 fi
 case "$scan_rc" in
-  0) row OK "contradictions" "$(tail -1 <<<"$scan_out")" ;;
-  1) row DRIFT "contradictions" "$(tail -1 <<<"$scan_out")"; fail=1 ;;
-  *) row FAIL "contradictions" "the check could not run fully (exit $scan_rc)"; fail=1 ;;
+  0) row OK "contradictions" "$(tail -1 <<<"$scan_out")$saved" ;;
+  1) row DRIFT "contradictions" "$(tail -1 <<<"$scan_out")$saved"; fail=1 ;;
+  *) row FAIL "contradictions" "the check could not run fully (exit $scan_rc)$saved"; fail=1 ;;
 esac
 [ "$scan_rc" = 0 ] || sed 's/^/           /' <<<"$scan_out"
 

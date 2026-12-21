@@ -94,13 +94,16 @@ AGC_CAP="$n" run
 # 8. contradictions (ONE-TRUTH-1222): a lower file with another value -> exit 1 with file:line; the scan is reused, --fresh rescans
 printf '# app\nSoft cap: 25 open PRs per repo.\n' > "$H/projects/app/CLAUDE.md"
 run
-[ "$rc" -eq 0 ] && ok "a recent scan is reused while the source is unchanged" || bad "scan not reused (rc=$rc)" "$out"
+[ "$rc" -eq 0 ] && has 'saved result from [0-2][0-9]:[0-5][0-9], use --fresh' && ok "a recent scan is reused while the source is unchanged, and says so" || bad "scan not reused or silent about it (rc=$rc)" "$out"
 run --fresh
-[ "$rc" -eq 1 ] && has 'DRIFT .*contradictions' && has 'CONFLICT \[pr-cap\] ~/projects/app/CLAUDE.md:2' && ok "--fresh reports the conflicting line" || bad "contradiction (rc=$rc)" "$out"
+[ "$rc" -eq 1 ] && has 'DRIFT .*contradictions' && has 'CONFLICT \[pr-cap\] ~/projects/app/CLAUDE.md:2' && ! has 'saved result' && ok "--fresh reports the conflicting line" || bad "contradiction (rc=$rc)" "$out"
 run
-[ "$rc" -eq 1 ] && has 'CONFLICT \[pr-cap\]' && ok "a reused scan keeps its conflicts" || bad "cached conflict lost (rc=$rc)" "$out"
-rm "$H/projects/app/CLAUDE.md"; run --fresh
-[ "$rc" -eq 0 ] && ok "clean again once the file is fixed" || bad "still dirty (rc=$rc)" "$out"
+[ "$rc" -eq 1 ] && has 'CONFLICT \[pr-cap\]' && has 'saved result from' && ok "a reused scan keeps its conflicts" || bad "cached conflict lost (rc=$rc)" "$out"
+printf '# app\nno cap here\n' > "$H/projects/app/CLAUDE.md"; run
+[ "$rc" -eq 0 ] && ! has 'saved result' && ok "fixing a reported file rescans at once, without --fresh" || bad "a fixed conflict is still shown (rc=$rc)" "$out"
+printf '# app\nSoft cap: 25 open PRs per repo.\n' > "$H/projects/app/CLAUDE.md"; run --fresh
+rm "$H/projects/app/CLAUDE.md"; run
+[ "$rc" -eq 0 ] && ok "removing a reported file rescans too" || bad "still dirty (rc=$rc)" "$out"
 
 # 9. the source's record: only a defined id on a changed line records; a silent write is drift, and --apply cannot launder it
 run --record NOT-THERE-1222
