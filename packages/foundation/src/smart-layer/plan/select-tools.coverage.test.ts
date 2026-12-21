@@ -93,6 +93,19 @@ describe('selectTools coverage: a real merchant request keeps the tool that does
     expect(out).toContain(expected);
   });
 
+  // A noun beats a verb: a price request with the stock verb goes to the price tool; the stock tool is not pulled in by the verb alone.
+  // The Store's inventory_adjust now carries the stock phrases in its description ("raise the stock by 1", "زوّد المخزون"), which the snapshot predates.
+  const withStockPhrases = tools.map((t) =>
+    t.name === 'inventory_adjust'
+      ? { ...t, description: `${t.description} Say: "raise the stock by 1", "increase stock", "reduce stock", "stock quantity to 10", "زوّد المخزون", "نقّص المخزون", "كمية المخزون 10".` }
+      : t,
+  );
+  it.each(['زوّد سعر المنتج', 'raise the product price'])('"%s" picks the price tool, not inventory_adjust', (question) => {
+    const out = selectTools(question, withStockPhrases, registry, { mode: 'act', untrustedInContext: false }).map((t) => t.name);
+    expect(out).toContain('product_update_fields');
+    expect(out).not.toContain('inventory_adjust');
+  });
+
   it('every expected tool exists in the snapshot (a typo in the table cannot pass by accident)', () => {
     const names = new Set(tools.map((t) => t.name));
     expect(SELECT_TOOLS_REQUESTS.map(([, t]) => t).filter((t) => !names.has(t))).toEqual([]);
