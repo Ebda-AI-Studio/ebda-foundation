@@ -269,6 +269,29 @@ describe('runTurn: tool outcomes are reported, never silent (store row 760)', ()
     expect(offered[0]).toMatchObject({ storeId: 's1' });
     expect(Array.isArray((offered[0] as { tools: unknown }).tools)).toBe(true);
   });
+  it('a secret-shaped tool name from the model reaches neither the reporter, the audit nor the tool message', async () => {
+    const SECRET = ['sk', 'live', '4eC39HqLyjWDarjtT1zdp7dc'].join('_'); // split: no contiguous secret-shaped literal in the source
+    const f = fakeAdapter();
+    const events: ToolEvent[] = [];
+    const p = scriptedProvider([call(SECRET, {}), say('مش قادر')]);
+    await runTurn(f.adapter, f.ctx(), { text: 'فين المنتجات' }, { provider: p, onToolEvent: (e) => events.push(e) });
+    expect(events).toContainEqual({ kind: 'not_available', storeId: 's1', tool: 'invalid_name' });
+    expect(JSON.stringify(events)).not.toContain(SECRET);
+    expect(JSON.stringify(f.storage)).not.toContain(SECRET);
+    expect(JSON.stringify(p.requests[1]!.messages.filter((m) => m.role === 'tool'))).not.toContain(SECRET);
+  });
+  it('an async reporter that rejects is swallowed, and the offered list it gets is a copy', async () => {
+    const f = fakeAdapter();
+    let offered: string[] | undefined;
+    const p = scriptedProvider([say('أهلا')]);
+    const r = await runTurn(f.adapter, f.ctx(), { text: 'فين المنتجات' }, {
+      provider: p,
+      onToolEvent: async (e) => { if (e.kind === 'offered') { offered = e.tools; e.tools.push('tampered'); } throw new Error('reporter down'); },
+    });
+    expect(r.status).toBe('answered');
+    expect(offered).toContain('tampered');
+    expect(JSON.stringify(f.storage)).not.toContain('tampered');
+  });
   it('a reporter that throws never breaks the turn', async () => {
     const f = fakeAdapter();
     const p = scriptedProvider([call('drop_database', {}), say('مش قادر')]);
