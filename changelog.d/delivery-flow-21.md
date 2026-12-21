@@ -1,0 +1,1 @@
+- DELIVERY-FLOW-21 (docs/standard/delivery-flow.md): new section 21, "When code runs out, verify; stamps come from verdicts" (OPTIMIZE-1221), its wiring row and the decision id.
