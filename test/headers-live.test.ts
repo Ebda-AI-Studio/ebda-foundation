@@ -1,10 +1,12 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain .mjs without types
 import { admits, checkCronSchedules, checkHeaders, externalSourceProblems, isFirstPartySource, parseCsp, strictCspProblems, thirdPartyProblems } from '../ops/headers-live.mjs';
 
-const policy = JSON.parse(readFileSync(resolve(__dirname, '../ops/headers-live.policy.json'), 'utf8'));
+const policyBytes = readFileSync(resolve(__dirname, '../ops/headers-live.policy.json'));
+const policy = JSON.parse(policyBytes.toString('utf8'));
 const ALL = (cls: string) => policy.classes[cls].uses as string[];
 
 /** A CSP that admits every listed third party of a class (built from the policy file's first alternative per need) and is strict. */
@@ -37,6 +39,29 @@ describe('headers-live per host class', () => {
     const ro = hdrs({ 'content-security-policy': undefined, 'content-security-policy-report-only': goodCsp(ALL('admin')) });
     expect(failed(await run('admin', ro))).toContain('strict CSP');
     expect(failed(await run('embed', { ...ro, 'content-security-policy-report-only': "default-src 'self'" }))).toEqual([]);
+  });
+  describe('Store API', () => {
+    // The API serves JSON; default-src 'none' also denies objects without an explicit object-src.
+    const csp = "default-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+    const apiHeaders = (over: Record<string, string | undefined> = {}) =>
+      hdrs({ 'content-security-policy': csp, 'strict-transport-security': `${HSTS}; preload`, ...over }, 'api');
+
+    it('accepts the security headers served by the Store API health endpoint', async () => {
+      expect(policy.classes.api).toMatchObject({ firstPartyOnly: true, uses: [] });
+      expect(failed(await run('api', apiHeaders()))).toEqual([]);
+    });
+
+    it.each([
+      ['report-only CSP', { 'content-security-policy': undefined, 'content-security-policy-report-only': csp }, 'strict CSP'],
+      ['frameable response', { 'content-security-policy': csp.replace("frame-ancestors 'none'", "frame-ancestors 'self'") }, 'frame-ancestors'],
+      ['third-party connection', { 'content-security-policy': `${csp}; connect-src https://us.i.posthog.com` }, 'third parties not blocked'],
+      ['short HSTS', { 'strict-transport-security': 'max-age=300; includeSubDomains' }, 'HSTS'],
+      ['HSTS without subdomains', { 'strict-transport-security': 'max-age=31536000' }, 'HSTS'],
+      ['missing nosniff', { 'x-content-type-options': undefined }, 'x-content-type-options'],
+      ['missing referrer policy', { 'referrer-policy': undefined }, 'referrer-policy'],
+    ] as const)('rejects %s', async (_case, overrides, check) => {
+      expect(failed(await run('api', apiHeaders(overrides)))).toEqual([check]);
+    });
   });
   it('strictness: unsafe-eval, unsafe-inline without nonce, wildcard, https: in script-src, no object-src none', () => {
     const ok = "default-src 'self'; script-src 'self' 'nonce-x'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'";
@@ -107,6 +132,9 @@ describe('headers-live per host class', () => {
 });
 
 describe('policy file', () => {
+  it('pins the exact policy bytes that foundation sync copies to consumer locks', () => {
+    expect(createHash('sha256').update(policyBytes).digest('hex')).toBe('4cf560b80375b9be263f50e1428282e619e03b5e5fe9de079f09650804a2412b');
+  });
   it('lists every third party the canon names and every class uses only listed ones', () => {
     for (const n of ['posthog', 'meta-pixel', 'sentry', 'cloudflare-insights', 'fonts', 'maps', 'viewer-3d', 'payments-embed']) expect(policy.thirdParties[n], n).toBeTruthy();
     for (const c of Object.values(policy.classes) as Array<{ uses: string[] }>) for (const u of c.uses) expect(policy.thirdParties[u], u).toBeTruthy();
