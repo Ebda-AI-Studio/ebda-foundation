@@ -150,4 +150,17 @@ describe('selectTools', () => {
     const out = selectTools('cancel', two, caps, o).map((t) => t.name);
     expect(out).toEqual(['orders_cancel_guide', 'backorders_list']);
   });
+  it('the same in Arabic: «إلغاء طلب» offers the cancel screen before «الطلبات المتأخرة» (store row 3673)', () => {
+    const caps = view([
+      cap('orders.cancel', 'إلغاء طلب', 'Cancel an order', [], { policy: 'free' }),
+      cap('stock.backorders', 'الطلبات المتأخرة', 'Backorders', [], { policy: 'free' }),
+    ]);
+    // the backorders tool also says «إلغاء» in its description, so both score 2 and only the title words tell them apart
+    const two = [
+      tool('backorders_list', 'stock.backorders', 'إلغاء عنصر منتظر', 'free'),
+      tool('orders_cancel_guide', 'orders.cancel', 'فين اعمل ده', 'free'),
+    ];
+    const out = selectTools('إلغاء طلب', two, caps, o).map((t) => t.name);
+    expect(out).toEqual(['orders_cancel_guide', 'backorders_list']);
+  });
 });
