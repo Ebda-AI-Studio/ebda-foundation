@@ -199,13 +199,13 @@ for script in "$ROOT/ops/merge-gate.sh" "$ROOT/os/ops/merge-gate.sh"; do
   out="$(sg "$script" "$T/labels-none" "$T/files-excluded" "$T/msg-none" '')"; rc=$?
   [ "$rc" = 0 ] && ok "$n: tests/, test/, docs/, fixtures/, *.md and *.test.* under money/auth names are not sensitive" || no "$n: excluded paths flagged (rc=$rc): $out"
   # --- identity service (apps/accounts): sessions, refresh tokens, identity code are sensitive; account UI copy and design tokens are not
-  for p in apps/accounts/migrations/0009_refresh_sibling_issued.sql apps/accounts/src/session-store.ts apps/accounts/src/routes/refresh.ts \
+  for apath in apps/accounts/migrations/0009_refresh_sibling_issued.sql apps/accounts/src/session-store.ts apps/accounts/src/routes/refresh.ts \
     apps/accounts/src/identity/link.ts packages/accounts/src/tokens.ts accounts/src/token-rotation.ts; do
     printf '%s\n' "$p" > "$T/files-acct"
     out="$(sg "$script" "$T/labels-none" "$T/files-acct" "$T/msg-none" 'session=R1' "$T/cm-ok")"; rc=$?
     [ "$rc" = 1 ] && grep -q "needs-ahmad label" <<<"$out" && ok "$n: $p needs the needs-ahmad label" || no "$n: $p was not treated as sensitive (rc=$rc): $out"
   done
-  for p in apps/web/src/app/account-settings/page.tsx apps/web/src/components/AccountSettingsForm.tsx apps/accounts/src/routes/health.ts \
+  for apath in apps/web/src/app/account-settings/page.tsx apps/web/src/components/AccountSettingsForm.tsx apps/accounts/src/routes/health.ts \
     apps/accounts/docs/session-design.md apps/accounts/src/session-store.test.ts apps/accounts/tests/refresh.ts src/design/tokens.ts apps/web/src/lib/session-timer.ts; do
     printf '%s\n' "$p" > "$T/files-acct"
     out="$(sg "$script" "$T/labels-none" "$T/files-acct" "$T/msg-none" '' "$T/cm-none")"; rc=$?
