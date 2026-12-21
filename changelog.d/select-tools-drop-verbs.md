@@ -1,0 +1,1 @@
+- SELECT-TOOLS-DROP-VERBS (packages/foundation/src/smart-layer/plan/select-tools.ts): only a quantity verb or "show" may drop a tool from the offered 15, and never a screen whose own example says that verb about the noun; "change", "add", "set" and "give" no longer drop the tool a real question needs
