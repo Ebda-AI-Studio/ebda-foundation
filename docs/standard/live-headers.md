@@ -6,10 +6,13 @@ Canon D09-045 (strict CSP everywhere, never break a third party we use), D07-011
 node scripts/foundation/headers-live.mjs \
   --url slug-host=https://<slug>.myebda.com/ --url custom-domain=https://<merchant-domain>/ \
   --url myebda=https://myebda.com/ --url admin=https://store.ebda.app/ --url accounts=https://accounts.ebda.app/ \
+  --url api=https://api.ebda.app/health \
   [--schedules live-schedules.json]
 ```
 
 Per URL (final response, up to 3 redirects): an ENFORCED strict CSP, HSTS with the class's max-age (and includeSubDomains where the class needs it), `frame-ancestors` inside the class allowlist, `X-Content-Type-Options: nosniff`, a `Referrer-Policy`, and a CSP that admits every third party the class uses. Report-only passes only for a class marked `report-only-ok` (embeds; Decision 45 "report-only first for embeds"). Exit 1 on any FAIL.
+
+The Store JSON API (`api`) is first-party-only: no browser third parties, no framing, and at least one year of HSTS with `includeSubDomains`. Use `/health` as the header probe target; this does not check deploy commit or cron state.
 
 "Strict" = `default-src` or `script-src`; no `'unsafe-eval'`; no `'unsafe-inline'` in script-src without a nonce/hash/`'strict-dynamic'`; no `*`/`https:`/`http:`/`data:` in script-src; `object-src 'none'`; `base-uri` and `frame-ancestors` present. A header with several policies must pass every one.
 
