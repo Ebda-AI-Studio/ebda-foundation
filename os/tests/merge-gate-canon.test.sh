@@ -198,6 +198,20 @@ for script in "$ROOT/ops/merge-gate.sh" "$ROOT/os/ops/merge-gate.sh"; do
   [ "$rc" = 0 ] && ok "$n: design tokens / auth-ui-copy.md are not sensitive" || no "$n: benign paths flagged (rc=$rc): $out"
   out="$(sg "$script" "$T/labels-none" "$T/files-excluded" "$T/msg-none" '')"; rc=$?
   [ "$rc" = 0 ] && ok "$n: tests/, test/, docs/, fixtures/, *.md and *.test.* under money/auth names are not sensitive" || no "$n: excluded paths flagged (rc=$rc): $out"
+  # --- identity service (apps/accounts): sessions, refresh tokens, identity code are sensitive; account UI copy and design tokens are not
+  for apath in apps/accounts/src/data.ts apps/accounts/src/jwt.ts apps/accounts/src/keys.ts apps/accounts/src/passkeys.ts apps/accounts/src/otp.ts \
+    apps/accounts/src/clients.ts apps/accounts/migrations/0005_login_attempt_nonce.sql apps/accounts/migrations/0009_refresh_sibling_issued.sql \
+    apps/accounts/scripts/rotate-keys.mjs apps/accounts/wrangler.jsonc; do
+    printf '%s\n' "$apath" > "$T/files-acct"
+    out="$(sg "$script" "$T/labels-none" "$T/files-acct" "$T/msg-none" 'session=R1' "$T/cm-ok")"; rc=$?
+    [ "$rc" = 1 ] && grep -q "needs-ahmad label" <<<"$out" && ok "$n: $apath needs the needs-ahmad label" || no "$n: $apath was not treated as sensitive (rc=$rc): $out"
+  done
+  for apath in apps/web/src/app/account-settings/page.tsx apps/web/src/components/AccountSettingsForm.tsx apps/accounts/README.md \
+    apps/accounts/docs/session-design.md apps/accounts/src/jwt.test.ts apps/accounts/src/keys.spec.ts apps/accounts/tests/refresh.ts src/design/tokens.ts apps/web/src/lib/session-timer.ts; do
+    printf '%s\n' "$apath" > "$T/files-acct"
+    out="$(sg "$script" "$T/labels-none" "$T/files-acct" "$T/msg-none" '' "$T/cm-none")"; rc=$?
+    [ "$rc" = 0 ] && ok "$n: $apath is not sensitive" || no "$n: $apath was flagged sensitive (rc=$rc): $out"
+  done
   # --- migrations: additive is not sensitive; DROP / RENAME / TRUNCATE are; an unreadable diff is
   out="$(sg "$script" "$T/labels-none" "$T/files-mig" "$T/msg-none" '' "$T/cm-none" "$T/diff-additive")"; rc=$?
   [ "$rc" = 0 ] && ok "$n: an additive migration (ADD COLUMN / CREATE TABLE / CREATE INDEX) is not sensitive" || no "$n: additive migration flagged (rc=$rc): $out"

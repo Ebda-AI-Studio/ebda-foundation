@@ -1,0 +1,1 @@
+- MERGE-GATE-ACCOUNTS (os/ops/merge-gate.sh, ops/merge-gate.sh, os/tests/merge-gate-canon.test.sh): the sensitive-path default now covers the whole identity service (apps/accounts/ src, migrations, scripts and wrangler.jsonc; tests, docs and .md stay exempt), with a must-match / must-not-match path table of real files.
