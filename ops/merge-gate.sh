@@ -22,7 +22,7 @@
 # checkout, pass --workflows <target checkout>/.github/workflows (or run from the target checkout via the installed gate);
 # without it the gate refuses (exit 2) rather than demand this repo's checks from another repo's PR (2026-11-12: ebda-whatsapp
 # #72 waited 90 min for ebda-foundation's "OS brain Worker" / "PR sanity").
-# test seams: MERGE_GATE_VIEW_CMD (prints the `gh pr view --json state,headRefOid,mergeable,statusCheckRollup` JSON),
+# test seams: MERGE_GATE_VIEW_CMD (prints the `gh pr view --json state,headRefOid,mergeable,statusCheckRollup,changedFiles,isDraft` JSON),
 #             MERGE_GATE_MERGE_CMD (replaces the final gh pr merge), MERGE_GATE_REQUIRED_JSON, MERGE_GATE_MAX_WAIT_S, MERGE_GATE_MAX_TICKS.
 set -uo pipefail
 pr="${1:?usage: merge-gate.sh <pr> <expected-head-sha> [--repo R] [--polls N] [--interval S] [--max-wait-min M] [--dry-run]}"
@@ -86,6 +86,16 @@ bounded() { # bounded <cmd...>: run with a wall-clock limit (timeout, else perl 
 canon_labels() {
   if [ -n "${MERGE_GATE_LABELS_CMD:-}" ]; then eval "$MERGE_GATE_LABELS_CMD"
   else gh pr view "$pr" --repo "$repo" --json labels --jq '.labels[].name'; fi
+}
+pr_files() { # every changed path of the PR, both names of a rename. `gh pr view --json files` stops at 100 (store #1687: 100 of 162).
+  local total rows n
+  total="$(jq -r '.changedFiles // empty' <<<"$json" 2>/dev/null)"
+  rows="$(gh api --paginate "repos/$repo/pulls/$pr/files?per_page=100" --jq '.[] | [.filename, (.previous_filename // "")] | @tsv')" || return 1
+  n="$(grep -c . <<<"$rows")"
+  if [ "$n" != "$total" ] || [ "$n" -ge 3000 ]; then
+    echo "refuse:the file list of this PR may be short ($n read, changedFiles=${total:-unknown}; GitHub lists at most 3000), so money/auth paths cannot be ruled out (canon D05-002)"; return 1
+  fi
+  tr '\t' '\n' <<<"$rows" | sed '/^$/d'
 }
 canon_run() { # canon_run <seam var> <gh command...>: the seam if set, empty in test mode, else the real command
   local sv="$1"; shift
@@ -160,7 +170,7 @@ canon_verdict() {
   fi
   # D05-002 Ahmad-final on money/auth paths and destructive migrations
   local files cand excl mig sens diff comments logins
-  files="$(canon_run MERGE_GATE_FILES_CMD gh pr view "$pr" --repo "$repo" --json files --jq '.files[].path' 2>/dev/null)" || { echo "wait:could not read the PR files"; return 0; }
+  files="$(canon_run MERGE_GATE_FILES_CMD pr_files 2>/dev/null)" || { case "$files" in refuse:*) echo "$files" ;; *) echo "wait:could not read the PR files" ;; esac; return 0; }
   excl='^((apps|packages|services|libs?)/[^/]+/)?(tests?|__tests__|__fixtures__|fixtures|docs?)/|[.](md|mdx|txt)$|[.](test|spec)[.][A-Za-z]+$|[.](svg|png|webp|jpe?g|gif|ico|avif|woff2?|ttf|otf)$'
   files="$(grep -Eiv "$excl" <<<"$files")"
   # static assets: under a public/ dir only static extensions are excluded (allowlist; anything else there stays sensitive), and nothing under migrations/ drizzle/ db/ supabase/ is ever excluded
@@ -205,7 +215,7 @@ canon_verdict() {
   # D05-002 reviewer session is never the author session (fail closed)
   # gh status is checked on the capture itself (a pipe to sed would hide a failing gh and read as "no session" = pass): fail closed.
   local araw rraw author reviewer
-  araw="$(canon_run MERGE_GATE_AUTHOR_SESSION_CMD gh pr view "$pr" --repo "$repo" --json commits --jq '.commits[-1].messageBody' 2>/dev/null)" \
+  araw="$(canon_run MERGE_GATE_AUTHOR_SESSION_CMD gh api "repos/$repo/commits/${sha:-$want}" --jq .commit.message 2>/dev/null)" \
     || { echo "wait:could not read the head commit (author session check fails closed)"; return 0; }
   rraw="$(canon_run MERGE_GATE_REVIEW_SESSION_CMD gh api --paginate "repos/$repo/commits/${sha:-$want}/statuses?per_page=100" 2>/dev/null)" \
     || { echo "wait:could not read the review artifact (reviewer separation check fails closed)"; return 0; }
@@ -248,7 +258,7 @@ canon_verdict() {
 
 view() {
   if [ -n "${MERGE_GATE_VIEW_CMD:-}" ]; then eval "$MERGE_GATE_VIEW_CMD"
-  else gh pr view "$pr" --repo "$repo" --json state,headRefOid,mergeable,statusCheckRollup; fi
+  else gh pr view "$pr" --repo "$repo" --json state,headRefOid,mergeable,statusCheckRollup,changedFiles,isDraft; fi
 }
 
 # one verdict word per poll: ok | wait:<why> | refuse:<why>
@@ -264,6 +274,7 @@ evaluate() {
     . as $p
     | ([($p.statusCheckRollup // [])[]] | to_entries | map(.value + {__i: .key}) | group_by(nm) | map(sort_by([ts, .__i]) | last) | sort_by(.__i)) as $c
     | if ($p.headRefOid | startswith($want) | not) then "refuse:head moved to \($p.headRefOid[0:9]) (expected \($want))"
+      elif ($p.isDraft == true) then "refuse:PR is a draft: mark it ready first (gh pr ready)"
       elif [$c[] | select(st == "COMPLETED" and (cc | IN("SUCCESS","SKIPPED","NEUTRAL") | not)) | nm] | length > 0
         then "refuse:failing check(s): \([$c[] | select(st == "COMPLETED" and (cc | IN("SUCCESS","SKIPPED","NEUTRAL") | not)) | nm] | join(", "))"
       elif ($c | length) == 0 then "wait:no checks have reported yet"

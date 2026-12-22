@@ -367,5 +367,64 @@ for script in "$ROOT/ops/merge-gate.sh" "$ROOT/os/ops/merge-gate.sh"; do
   st "$T/page2" 'failure|session=R1'; out="$(paged "$script")"; rc=$?
   [ "$rc" = 1 ] && grep -q "not an approval (state=failure)" <<<"$out" && ok "$n: a trusted failure on page 2 beats a newer bot success on page 1" || no "$n: page 2 failure lost (rc=$rc): $out"
 done
+
+# ---- the REAL file list and head commit (no seam). Like gh: `pr view --json files` stops at 100 files and `--json commits` at
+# 100 commits; the REST files list serves page 2 only with --paginate. The fake applies the caller's own --jq.
+mkdir -p "$T/big-bin"
+cat > "$T/big-bin/gh" <<'SH'
+#!/usr/bin/env bash
+q=""; prev=""; for a in "$@"; do [ "$prev" = --jq ] && q="$a"; prev="$a"; done
+echo "$*" >> "$GHLOG"
+case "$*" in
+  *statuses*) cat "$STATUSES" ;;
+  *"/files"*) jq -r "$q" "$FILES1"; case " $* " in *" --paginate "*) jq -r "$q" "$FILES2" ;; esac ;;
+  *"/commits/"*) jq -r "$q" "$HEADC" ;;
+  *"--json files"*) jq -r '.[].filename' "$FILES1" ;;
+  *"--json commits"*) echo "commit number 100, not the head" ;;
+  *headRefOid*) cat "$VIEW" ;;
+esac
+SH
+chmod +x "$T/big-bin/gh"
+jq -n '[range(100) | {filename: "src/ui/f\(.).tsx"}]' > "$T/f100.json"
+jq -n '[{filename: "apps/store/src/payments/charge.ts"}]' > "$T/f-money.json"
+jq -n '[{filename: "src/ui/old-charge.ts", previous_filename: "src/payments/charge.ts"}]' > "$T/f-moved.json"
+jq -n '[range(2900) | {filename: "src/ui/g\(.).tsx"}]' > "$T/f2900.json"
+echo '[]' > "$T/f0.json"
+echo '{"commit":{"message":"x\n\nClaude-Session: https://claude.ai/code/AUTHOR"}}' > "$T/headc.json"
+st "$T/st-big" 'success|session=REVIEWER'
+big() { # big <script> <changedFiles> <files-page-1> <files-page-2> [head-commit-json]
+  jq --argjson c "$2" '. + {changedFiles: $c, isDraft: false}' "$T/view.json" > "$T/view-big.json"
+  env -u MERGE_GATE_VIEW_CMD -u MERGE_GATE_FILES_CMD -u MERGE_GATE_AUTHOR_SESSION_CMD PATH="$T/big-bin:$PATH" GHLOG="$T/gh-big.log" \
+    VIEW="$T/view-big.json" FILES1="$3" FILES2="$4" HEADC="${5:-$T/headc.json}" STATUSES="$T/st-big" \
+    MERGE_GATE_REQUIRED_JSON='["Gate"]' MERGE_GATE_LABELS_CMD="true" MERGE_GATE_MAIN_WORKFLOW=none MERGE_GATE_MAX_TICKS=2 \
+    bash "$1" 7 "$SHA" --repo Acme/widget --workflows "$T" --polls 1 --interval 0 --dry-run 2>&1
+}
+for script in "$ROOT/ops/merge-gate.sh" "$ROOT/os/ops/merge-gate.sh"; do
+  n="${script#"$ROOT"/}"
+  out="$(big "$script" 101 "$T/f100.json" "$T/f-money.json")"; rc=$?
+  [ "$rc" = 1 ] && grep -q "lacks the needs-ahmad label" <<<"$out" && ok "$n: a payment file at place 101 is caught" || no "$n: file 101 missed (rc=$rc): $out"
+  out="$(big "$script" 101 "$T/f100.json" "$T/f-moved.json")"; rc=$?
+  [ "$rc" = 1 ] && grep -q "src/payments/charge.ts" <<<"$out" && ok "$n: the old name of a renamed payment file counts" || no "$n: previous name missed (rc=$rc): $out"
+  out="$(big "$script" 162 "$T/f100.json" "$T/f0.json")"; rc=$?
+  [ "$rc" = 1 ] && grep -q "may be short (100 read, changedFiles=162" <<<"$out" && ok "$n: a short file list is refused" || no "$n: short list passed (rc=$rc): $out"
+  out="$(big "$script" 3000 "$T/f100.json" "$T/f2900.json")"; rc=$?
+  [ "$rc" = 1 ] && grep -q "may be short (3000 read" <<<"$out" && ok "$n: a list at GitHub's 3000 limit is refused" || no "$n: 3000 limit passed (rc=$rc): $out"
+  out="$(big "$script" 100 "$T/f100.json" "$T/f0.json")"; rc=$?
+  [ "$rc" = 0 ] && ok "$n: a complete list of ordinary files passes" || no "$n: complete list refused (rc=$rc): $out"
+  echo '{"commit":{"message":"x\n\nClaude-Session: https://claude.ai/code/REVIEWER"}}' > "$T/headc-self.json"
+  out="$(big "$script" 100 "$T/f100.json" "$T/f0.json" "$T/headc-self.json")"; rc=$?
+  [ "$rc" = 1 ] && grep -q "is the author session" <<<"$out" && ok "$n: the author session is read from the exact head commit" || no "$n: head commit not read (rc=$rc): $out"
+done
+
+# ---- a draft is refused before anything: a skipped required check must not make the gate close and reopen it
+jq '.isDraft = true | .statusCheckRollup[0].conclusion = "SKIPPED"' "$T/view.json" > "$T/view-draft.json"
+for script in "$ROOT/ops/merge-gate.sh" "$ROOT/os/ops/merge-gate.sh"; do
+  n="${script#"$ROOT"/}"
+  : > "$T/gh-big.log"
+  out="$(env PATH="$T/big-bin:$PATH" GHLOG="$T/gh-big.log" MERGE_GATE_VIEW_CMD="cat $T/view-draft.json" MERGE_GATE_REQUIRED_JSON='["Gate"]' \
+    MERGE_GATE_LABELS_CMD="true" MERGE_GATE_MAIN_WORKFLOW=none MERGE_GATE_NOCI_MIN=0 MERGE_GATE_MAX_TICKS=2 MERGE_GATE_MERGE_CMD="true" MERGE_GATE_MQ_SLEEP=0 \
+    bash "$script" 7 "$SHA" --repo Acme/widget --workflows "$T" --polls 1 --interval 0 2>&1)"; rc=$?
+  [ "$rc" = 1 ] && grep -q "PR is a draft" <<<"$out" && ! grep -qE "^pr (close|reopen)" "$T/gh-big.log" && ok "$n: a draft is refused and never closed and reopened" || no "$n: draft handled wrong (rc=$rc, gh: $(cat "$T/gh-big.log")): $out"
+done
 echo "merge-gate-canon: $p passed, $f failed"
 [ "$f" -eq 0 ]

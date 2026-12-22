@@ -14,7 +14,8 @@ echo "$*" >> "$FK/gh.log"
 case "$1 $2" in
   "pr view") f="$FK/pr-$3.json"; [ -f "$f" ] && cat "$f" && exit 0; exit 1 ;;
   "pr edit"|"run cancel"|"run rerun") exit 0 ;;
-  "api repos/o/r/pulls/"*) n="${2#repos/o/r/pulls/}"; n="${n%%/*}"; [ -f "$FK/files-$n" ] && cat "$FK/files-$n"; exit 0 ;;
+  "api repos/o/r/pulls/"*) n="${2#repos/o/r/pulls/}"; n="${n%%/*}"; [ -f "$FK/files-$n" ] && cat "$FK/files-$n"
+    case " $* " in *" --paginate "*) [ -f "$FK/files-$n-p2" ] && cat "$FK/files-$n-p2" ;; esac; exit 0 ;;
   "api repos/o/r/actions/runs"*)
     sha="$(printf '%s' "$2" | sed -n 's/.*head_sha=\([a-z0-9]*\).*/\1/p')"; st="$(printf '%s' "$2" | sed -n 's/.*status=\([a-z_]*\).*/\1/p')"
     f="$FK/runs-$sha-$st.json"; if [ -f "$f" ]; then cat "$f"; else echo '{"workflow_runs":[]}'; fi; exit 0 ;;
@@ -83,6 +84,10 @@ pr 30 OPEN MERGEABLE s30; pr 31 OPEN MERGEABLE s31; pr 32 OPEN MERGEABLE s32
 printf 'apps/api/migrations/0201_add_x.sql\n' > "$FK/files-30"; printf 'apps/api/migrations/0202_add_y.sql\n' > "$FK/files-31"; printf 'README.md\n' > "$FK/files-32"
 : > "$FK/gh.log"; out="$(mt run)"; rc=$?
 ok "distinct migration numbers pass" "$rc" "0"
+printf 'apps/api/migrations/0202_past_100.sql\n' > "$FK/files-30-p2"
+out="$(mt run)"; rc=$?
+ok "a migration past the first page of files is seen" "$rc" "1"
+rm "$FK/files-30-p2"
 printf 'apps/api/migrations/201_dup.sql\n' > "$FK/files-31"
 : > "$FK/gh.log"; runs s32 in_progress 8001
 out="$(mt run)"; rc=$?

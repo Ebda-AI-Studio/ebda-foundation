@@ -1,0 +1,1 @@
+- G56 (ops/merge-gate.sh, os/ops/lib/merge_gate.py): the gate refuses a draft PR before anything else, so a skipped required check on a draft no longer makes it close and reopen the PR.

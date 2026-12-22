@@ -211,6 +211,9 @@ def evaluate(pr, want, required, defer_heavy=False):
     name = _name
     if not head.startswith(want):
         return f"refuse:head moved to {head[:9]} (expected {want})"
+    if pr.get("isDraft") is True:
+        # refused before any wait: a skipped required check on a draft must not make the gate close and reopen it
+        return "refuse:PR is a draft: mark it ready first (gh pr ready)"
     if pr.get("mergeable") == "CONFLICTING":
         # a conflicting PR can never go green: say so now instead of waiting hours (UNKNOWN is transient and still waits)
         return "refuse:rebase needed - this PR conflicts with main (mergeable=CONFLICTING) and can never go green; merge or rebase main, resolve, push, then run the gate again"
