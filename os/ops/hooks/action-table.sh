@@ -25,7 +25,7 @@ export AT_HERE="$HERE"
 command -v python3 > /dev/null 2>&1 || { echo "action-table: python3 not found - denying (the gate cannot run)" >&2; exit 2; }
 payload="$(cat 2> /dev/null || true)"
 printf '%s' "$payload" | python3 -I -c '
-import base64, glob, hashlib, hmac, json, os, re, shlex, sys, time
+import base64, faulthandler, glob, hashlib, hmac, json, os, re, shlex, sys, time
 
 def deny(msg):
     sys.stderr.write("BLOCKED by the action table: %s\n" % msg)
@@ -33,6 +33,8 @@ def deny(msg):
 
 def main():
     here = os.environ.get("AT_HERE", "")
+    # Claude Code lets a call RUN when its hook times out (30 s; seen twice in the logs): stop first and deny. The C timer also works during a long regex
+    faulthandler.dump_traceback_later(min(12, max(0.001, float(os.environ.get("ACTION_TABLE_DEADLINE") or 12))), exit=True, file=open(os.devnull, "w"))
     cands = [os.path.join(here, "..", "..", "config", "action-table.json"), os.path.join(here, "..", "config", "action-table.json"),
              os.path.expanduser("~/.claude/config/action-table.json")]
     if os.environ.get("ACTION_TABLE_CONFIG"):

@@ -1,0 +1,40 @@
+{
+  "_doc": "A queued rule matches in a command that also has a piece the hook cannot read: the deny must stay. Every case runs once behind each `unreadable` prefix (@). extra_rules exist in the test config only.",
+  "unreadable": [
+    "echo \"$(echo 'a \"b' \"c\")\"",
+    "echo \"${HOME} claude action\"",
+    "for E in echo true; do $E \"$(date)\"; done"
+  ],
+  "extra_rules": [
+    { "id": "test-git", "class": "money-out", "bash": { "prog": ["git"], "argv_re": "\\bledger-live\\b" } },
+    { "id": "test-curl", "class": "money-out", "bash": { "prog": ["curl"], "argv_re": "ledger-live" } },
+    { "id": "test-data", "class": "money-out", "bash": { "prog": ["cat", "cp", "ls", "tee", "grep", "sed", "jq", "echo"], "argv_re": "ledger-live" } },
+    { "id": "test-rg", "class": "money-out", "bash": { "prog": ["rg"], "argv_re": "ledger-live" } }
+  ],
+  "cases": [
+    { "family": "git", "cmd": "@; git push origin ledger-live" },
+    { "family": "git", "cmd": "git push origin ledger-live; @" },
+    { "family": "git", "cmd": "@; G=git; $G push origin ledger-live" },
+    { "family": "git", "cmd": "@; timeout 9 git fetch origin ledger-live" },
+    { "family": "curl", "cmd": "@; curl -s https://x.example/ledger-live" },
+    { "family": "curl", "cmd": "@; C=curl; $C -s https://x.example/ledger-live" },
+    { "family": "curl", "cmd": "@; curl -s -w ' -X POST ' https://api.stripe.com/v1/refunds" },
+    { "family": "data", "cmd": "@; cat ledger-live" },
+    { "family": "data", "cmd": "cat ledger-live; @" },
+    { "family": "data", "cmd": "@; E=cp; $E a.txt ledger-live" },
+    { "family": "data", "cmd": "@; sed -n 1,5p ledger-live" },
+    { "family": "data", "cmd": "@; date | tee ledger-live" },
+    { "family": "data", "cmd": "@; echo \"$(cat ledger-live)\"" },
+    { "family": "find-exec", "cmd": "@; find /private/tmp/q -name x -exec cat ledger-live {} \\;" },
+    { "family": "find-exec", "cmd": "@; find /private/tmp/q -name x -exec git log ledger-live {} +" },
+    { "family": "xargs", "cmd": "@; ls | xargs grep -l ledger-live" },
+    { "family": "xargs", "cmd": "@; ls | xargs -n1 git log ledger-live" },
+    { "family": "rg", "cmd": "@; rg -n ledger-live /tmp/q" },
+    { "family": "rg", "cmd": "@; R=rg; $R ledger-live /tmp/q" },
+    { "family": "sh-c", "cmd": "@; sh -c 'git push origin ledger-live'" },
+    { "family": "sh-c", "cmd": "@; bash -c 'cat ledger-live | head'" },
+    { "family": "sh-c", "cmd": "@; ls | xargs -n1 sh -c 'cat ledger-live \"$1\"' _" },
+    { "family": "script", "cmd": "cat > r.sh <<'EOF'\n@; git push origin ledger-live\nEOF\nbash r.sh" },
+    { "family": "python", "cmd": "@; python3 - <<'EOF'\na = \"see http://x.example\"\nprint(a + \"!\")\nEOF" }
+  ]
+}

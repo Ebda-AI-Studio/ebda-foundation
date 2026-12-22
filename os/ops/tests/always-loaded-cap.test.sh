@@ -15,6 +15,8 @@ head -c 999 /dev/zero | tr '\0' a > "$OS_PROJECTS_DIR/biz/internal-projects/r1/n
 out="$(bash "$S" 2>&1)"; rc=$?
 ok "1 every file exactly AT its cap passes (rc 0)" "$rc" "0"
 ok "1b three files measured (worktree + node_modules copies ignored)" "$(printf '%s' "$out" | grep -c '^ok ')" "3"
+ok "1c ignored folders are pruned, not walked (Stop hook, median 37 s)" "$(grep -c -- '-prune -o -name CLAUDE.md -type f -print' "$S")" "1"
+ALWAYS_LOADED_CAP_REPO=1 ALWAYS_LOADED_PENDING="$OS_PROJECTS_DIR/biz/internal-projects/r1/CLAUDE.md" bash "$S" >/dev/null 2>&1; ok "1d a file with a pending trim PR only warns" "$?" "0"
 
 printf a >> "$HOME/.claude/CLAUDE.md"
 out="$(bash "$S" 2>&1)"; rc=$?

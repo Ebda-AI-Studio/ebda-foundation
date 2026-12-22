@@ -1,0 +1,1 @@
+- HOOK-FAST-STOP (os/ops/always-loaded-cap.sh, os/ops/hooks/action-table.sh): PROPOSAL, waits for Ahmad. The always-loaded check no longer walks ignored folders (37 s to under 0.1 s); the action table denies before its own timeout; a corpus of dangerous commands that must stay denied
