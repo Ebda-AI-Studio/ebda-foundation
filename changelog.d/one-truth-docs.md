@@ -1,1 +1,0 @@
-- ONE-TRUTH-DOCS-1222 (docs/standard/delivery-flow.md, os/standard/host-capacity.md, CLAUDE.md): the standards follow the owner's one rule source: no fixed number of builders, verifiers or open PRs (NO-CAPS-1222), one agent at a time in the signed-in browser.

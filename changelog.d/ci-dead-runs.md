@@ -1,1 +1,0 @@
-- CI-DEAD-RUNS-1222 (`os/ops/ci-dead-runs.sh`): now tracked and tested; after `--apply` it reports every dead run that is still open (exit 3), and never force-cancels. An AI review run is dead only when its title is exactly "AI review <this repo> <sha>" and that sha heads no open PR.

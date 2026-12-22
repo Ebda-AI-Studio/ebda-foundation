@@ -1,1 +1,0 @@
-- G56 (ops/merge-gate.sh, os/ops/merge-gate.sh): a head with no CI run for 10 minutes is closed and reopened once by the gate, so the merge no longer waits forever. A missing `AI review` status whose `AI review request` check is green is a queued review: the gate waits and does not restart it.

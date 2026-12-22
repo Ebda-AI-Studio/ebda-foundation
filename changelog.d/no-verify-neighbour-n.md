@@ -1,1 +1,0 @@
-- NO-VERIFY-NEIGHBOUR-N (os/ops/hooks/block-no-verify.sh): PROPOSAL, waits for Ahmad. `git commit -m x; grep -n foo` is no longer refused: -n counts only for the git command it was typed for; lines the hook cannot read for certain keep the old verdict

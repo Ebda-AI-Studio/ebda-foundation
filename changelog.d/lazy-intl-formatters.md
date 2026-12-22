@@ -1,1 +1,0 @@
-- LAZY-LOAD-COST-STANDARD-1221 (packages/foundation/src/instapay-extract.ts, lazy-intl.test.ts): the Africa/Cairo Intl.DateTimeFormat is built on first use (memoized), not at import: about 20 ms off the startup of every Worker that imports the foundation; a guard test fails on any top-level `new Intl.*`

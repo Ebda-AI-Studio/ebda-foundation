@@ -1,1 +1,0 @@
-- INSTALL-3 (os/install.sh, os/ops/brain-webhook-watch.sh, os/ops/reap-orphan-sdk-claude*.sh): the installer names and keeps a launchd job it has no template for (`--remove-unknown` removes it), and the webhook watchdog and orphan reaper jobs are now part of the foundation.
