@@ -1,0 +1,1 @@
+- A worktree added by a command of several lines, or with `;` glued to a word, now gets its git hooks and dependencies too.

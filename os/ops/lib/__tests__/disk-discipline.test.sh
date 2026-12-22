@@ -185,6 +185,17 @@ NEW="$T/hk-wt"; git -C "$R" worktree add -q --no-checkout "$NEW" -b feat/hk 2>/d
 : > "$T/wtd.calls"
 printf '%s' "$(cmdp "$R" "git worktree add $NEW -b feat/hk")" | bash "$P" >/dev/null 2>&1
 grep -q "hk-wt" "$T/wtd.calls" && ok "PostToolUse: 'git worktree add <path>' runs wt-deps on the new path" || no "PostToolUse did not run wt-deps"
+# an agent's command is usually several lines, or has `;` / `&&` glued to a word: the add must still be seen
+while IFS='|' read -r label cmd; do # -r: the backslashes reach printf %b as written
+  : > "$T/wtd.calls"
+  printf '%s' "$(cmdp "$R" "$(printf '%b' "$cmd")")" | bash "$P" >/dev/null 2>&1
+  grep -q "hk-wt" "$T/wtd.calls" && ok "PostToolUse: add seen $label" || no "PostToolUse missed the add $label"
+done <<CASES
+on a second line|git fetch -q origin\ngit worktree add $NEW -b feat/hk
+after a glued semicolon|git fetch -q origin; git worktree add $NEW -b feat/hk
+with a semicolon glued to the path|git worktree add $NEW;git status
+after a continued line|git worktree add \\\\\n  $NEW -b feat/hk
+CASES
 : > "$T/wtd.calls"
 printf '%s' "$(cmdp "$R" 'git status')" | bash "$P" >/dev/null 2>&1
 [ ! -s "$T/wtd.calls" ] && ok "PostToolUse: unrelated Bash command is ignored" || no "PostToolUse fired on git status"
