@@ -75,4 +75,33 @@ bash "$OPS/sched-fail-watch.sh" >/dev/null 2>&1; [ $? = 0 ] && ok "quiet tick ex
 [ "$(issues)" = 0 ] && [ "$(notes)" = 0 ] && ok "nothing failed: no issue, no telegram" || no "noise on a quiet tick"
 grep -qE 'claude( |-p)' "$OPS/sched-fail-watch.sh" && no "watcher calls a model" || ok "no model call in the watcher (zero tokens)"
 grep -qE '"\$\{[A-Za-z_]+\[@\]\}"' "$OPS/sched-fail-watch.sh" && no "bare array expansion (bash 3.2 empty-array hazard)" || ok "no bare \${arr[@]} expansion (bash 3.2 safe)"
+
+# ---------- (c) copies that must be fresh: a job that stops running has no exit code to read ----------
+: > "$GH_LOG"; : > "$NOTE_LOG"; echo '[]' > "$RUNS"; rm -f "$T/la/"*.plist; mkdir -p "$WHISKY_OS_STATE"
+pull="$WHISKY_OS_STATE/cf-backup-pull-status.json"
+t0="$(date -u +%s)"
+at() { SFW_NOW=$((t0 + $1 * 3600)) run; }
+# checked_at as the real job writes it (JavaScript toISOString: with milliseconds)
+status() { printf '{"ok":"%s","summary":"%s","detail":{},"checked_at":"%s"}\n' "$1" "$2" "$(date -u +%Y-%m-%dT%H:%M:%S.123Z)" > "$pull"; }
+fresh_reset() { rm -rf "$SFW_STATE/fresh" "$pull"; : > "$NOTE_LOG"; }
+
+fresh_reset; at 48; [ "$(notes)" = 0 ] && ok "job not installed on this Mac: nothing to watch" || no "alarm for a job that is not installed"
+: > "$T/la/app.ebda.cf-backup-pull.plist"
+
+fresh_reset; status true "copied"; at 0; at 20
+[ "$(notes)" = 0 ] && ok "everything fine: silent" || no "noise on a fresh copy ($(notes))"
+
+fresh_reset; at 0; [ "$(notes)" = 0 ] && ok "copy missing: a first sight waits for the night" || no "alarm on first sight"
+at 27; [ "$(notes)" = 1 ] && grep -q 'no status file' "$NOTE_LOG" && ok "copy missing: red the next morning" || no "missing copy not seen ($(notes))"
+at 28; [ "$(notes)" = 1 ] && ok "copy missing: said once, not every tick" || no "repeated ($(notes))"
+at 51; [ "$(notes)" = 2 ] && ok "copy missing: said again a day later" || no "no daily repeat ($(notes))"
+
+fresh_reset; status true "copied"; at 0; status false "2026-12-21 is half: no manifest"; at 1
+[ "$(notes)" = 0 ] && ok "copy half: one failed run still has the next ones" || no "alarm on one failed run"
+at 27; [ "$(notes)" = 1 ] && grep -q 'is half' "$NOTE_LOG" && ok "copy half: red the next morning, with the job's reason" || no "half copy not seen ($(notes))"
+status true "copied"; at 1; [ "$(notes)" = 1 ] && [ ! -e "$SFW_STATE/fresh/cf-backup-pull.told" ] && ok "a good copy clears it" || no "recovery left state behind"
+
+fresh_reset; status true "copied"; at 27
+[ "$(notes)" = 1 ] && ok "stopped job: an old 'true' is red at first sight" || no "a stopped job's old true passed ($(notes))"
+
 echo "sched-fail-watch: $p passed, $f failed"; [ "$f" = 0 ]
