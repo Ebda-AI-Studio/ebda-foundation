@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+## v0.4.27
+- `ebda-builder-push.sh` now runs the pre-push checks before anything is sent, on both routes: the secret scan over every commit since main (merge resolutions included) and the action-pin check. It refuses when gitleaks is not installed. Secret scan: a secret typed while resolving a merge conflict passed every range scan (git shows no diff for a merge commit), and a range git could not read counted as clean. `ops/gitleaks-scan.sh` is now the one scan, used by the pre-push gate, both gitleaks workflows and the builder publisher; products get the script and the pre-push gate with the next sync, and the Store and Chat `gitleaks.yml` then each need their own one-line change.
+- 4036 (smart-layer/loop.ts, docs/smart-layer.md): a change the product refuses for permission at preview time is now said plainly and ends the turn with status `refused`, with no further model call. `tool.preview` must throw `ToolForbidden` for that.
+- D07-014 + D02-013 (ops/dependabot-patch-merge.mjs, .github/dependabot.yml, os/ops/token-scope-audit.sh): patch-only Dependabot PRs can be taken through the merge gate (dry run unless --apply); the token audit also reads the agent env files.
+- CHAT-OPENS-SOON-1222 (packages/foundation/src/facts.ts): the Ebda Chat line says one shared inbox that opens soon; `status` is unchanged.
+- COMPANY-REGISTER-1222 (packages/foundation/src/{brand,facts}.ts, test/legal-identity-guard.test.ts): the company identity follows the commercial register extract of 2026-12-22: English legal name "Ebda Studio" (supersedes the Arabic-only form of LEGALNAME-ARABIC-1), register number 322004 with its office and registration date, and the head office address. No tax number exists and the guard still refuses one. `foundedOn` is now the year only, "2026" (COMPANY-INFO-1222), and the guard refuses anything else. The byte-pinned Chat legal documents are unchanged and wait for counsel.
+- G65 (os/ops/host-lock.sh, ops/host-lock.sh): the heavy-test lock is served in order of arrival; a killed waiter is skipped and never runs; a waiter says how many are ahead; the two copies are now one file.
+- M09 (packages/foundation/src/capability.ts, test/hardcoded-hosts-ratchet.test.ts): the help link reads its host from facts.ts; the other typed hosts are counted and the count only goes down.
+- LEARN-1222 (docs/standard/delivery-flow.md 25, ops/pr-overlap.sh, ops/backfill-test-guard.mjs, os/ops/unproven-rows.py): lessons became checks: a warning when an open or queued PR holds the same files, a warning for a data step with no test on existing rows, and a merged-but-unproven line in cycle status.
+- LEGAL-FACTS-1222 (legal/whatsapp, test/legal.test.ts): Chat privacy 1.4 states the default two-year message retention and the owner's choice (30 days to ten years); Chat terms 1.4 clause 6.1 names InstaPay as the way to top up, and card once available. The DPA stays 1.3.
+- BACKUP-FRESH-1222 (os/ops/sched-fail-watch.sh): alerts when the Mac backup copy has had no good run for 26 hours, including when the job did not run at all. INSTALL ORDER: first ebda-store `bash scripts/ops/install-cf-backup-pull.sh` (the new job writes the status file), then the OS scripts.
+- SCALE-31-H (ops/perf-habits-guard.mjs, docs/standard/performance-habits.md): a ratchet that fails a new spinner-for-loading, uncancelled search, offset order list, unused package or unshared stale refresh.
+- os: `ebda-builder-push.sh` (now in the repo, with its test) refuses to publish from a folder without its git hooks, and runs the repo's format, secret scan, lint and commit message checks over the whole branch before anything reaches GitHub (PUSH-CHECKS-1222). It reaches a machine with the next install.
+- Studio pages can opt in to the foundation Plex faces on `/fonts/` and the Arabic tracking reset when the host already serves the font files.
+- A worktree added by a command of several lines, or with `;` glued to a word, now gets its git hooks and dependencies too.
+- ZONE-PROBE-VENDOR-1222 (lib/foundation.mjs, test/cli.test.ts): `sync --ops` vendors `zone-probe.mjs`. The Store had added it to its copy by hand, so the next sync deleted it.
+
 ## v0.4.26
 - TAP-GUARD-COMMENTS-1222 (packages/foundation/src/design-guards.ts): the 44 px guard no longer reads a comment above a CSS rule as part of its selector (a plain box under a comment saying "a wide table" was judged as a link).
 - HOOK-FAST-STOP (os/ops/always-loaded-cap.sh, os/ops/hooks/action-table.sh): PROPOSAL, waits for Ahmad. The always-loaded check no longer walks ignored folders (37 s to under 0.1 s); the action table denies before its own timeout; a corpus of dangerous commands that must stay denied

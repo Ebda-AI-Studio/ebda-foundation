@@ -1,1 +1,0 @@
-- G65 (os/ops/host-lock.sh, ops/host-lock.sh): the heavy-test lock is served in order of arrival; a killed waiter is skipped and never runs; a waiter says how many are ahead; the two copies are now one file.

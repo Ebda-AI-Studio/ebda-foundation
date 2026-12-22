@@ -1,1 +1,0 @@
-- CHAT-OPENS-SOON-1222 (packages/foundation/src/facts.ts): the Ebda Chat line says one shared inbox that opens soon; `status` is unchanged.

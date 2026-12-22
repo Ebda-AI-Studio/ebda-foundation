@@ -1,1 +1,0 @@
-- os: `ebda-builder-push.sh` (now in the repo, with its test) refuses to publish from a folder without its git hooks, and runs the repo's format, secret scan, lint and commit message checks over the whole branch before anything reaches GitHub (PUSH-CHECKS-1222). It reaches a machine with the next install.

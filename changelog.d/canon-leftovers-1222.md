@@ -1,1 +1,0 @@
-- D07-014 + D02-013 (ops/dependabot-patch-merge.mjs, .github/dependabot.yml, os/ops/token-scope-audit.sh): patch-only Dependabot PRs can be taken through the merge gate (dry run unless --apply); the token audit also reads the agent env files.

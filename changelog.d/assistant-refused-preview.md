@@ -1,1 +1,0 @@
-- 4036 (smart-layer/loop.ts, docs/smart-layer.md): a change the product refuses for permission at preview time is now said plainly and ends the turn with status `refused`, with no further model call. `tool.preview` must throw `ToolForbidden` for that.
