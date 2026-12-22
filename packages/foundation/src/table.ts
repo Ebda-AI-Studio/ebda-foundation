@@ -14,7 +14,8 @@ export function watchPinnedTable(box: HTMLElement): () => void {
   };
   const reveal = (e: Event) => {
     const el = e.target as HTMLElement;
-    if (!el.closest('.ebda-pin-end')) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    // Keyboard focus only: scrolling on a mouse or touch press moves the control from under the pointer and the click misses.
+    if (el.matches(':focus-visible') && !el.closest('.ebda-pin-end')) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   };
   box.addEventListener('scroll', update, { passive: true });
   box.addEventListener('focusin', reveal);

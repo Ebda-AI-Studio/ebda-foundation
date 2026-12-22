@@ -65,12 +65,24 @@ describe('pinned actions column (TABLE-PINNED-ACTIONS-1222)', () => {
     const f = fakeBox(1000, 0);
     watchPinnedTable(f.box);
     const seen: string[] = [];
-    const target = (name: string, pinned: boolean) => ({
+    const target = (name: string, pinned: boolean, keyboard = true) => ({
+      matches: (s: string) => s === ':focus-visible' && keyboard,
       closest: () => (pinned ? {} : null),
       scrollIntoView: () => seen.push(name),
     });
     f.listeners.get('focusin')!({ target: target('cell link', false) });
     f.listeners.get('focusin')!({ target: target('row action', true) });
+    f.listeners.get('focusin')!({ target: target('clicked link', false, false) });
     expect(seen).toEqual(['cell link']);
+  });
+  it('the 44 px guard reads the selector, not the comment above it (TAP-GUARD-COMMENTS-1222)', () => {
+    expect(targetSizeIssues('/* a wide table, a box */\n.box { min-inline-size: 0; }')).toEqual([]);
+    expect(targetSizeIssues('/* a box */\n.box a { min-inline-size: 0; }')).toHaveLength(1);
+  });
+  it('on phones the pinned column content is limited in width', () => {
+    expect(css).toMatch(/@media \(max-width: 40rem\) \{\s*\.ebda-pin-end > \* \{ max-inline-size: 40vw;/);
+  });
+  it('says that the table header cannot stick below the page header', () => {
+    expect(css).toContain('the table header cannot stay below the page header');
   });
 });
