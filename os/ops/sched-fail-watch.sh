@@ -12,10 +12,11 @@
 #   (b) GitHub scheduled workflows (event=schedule) on the OS org's repos: the newest finished scheduled run per workflow. Red
 #       (failure/timed_out/startup_failure) and younger than SFW_MAX_AGE_H opens a fixer; deduped per workflow + day AND per run id
 #       (a red run that stays the latest is one issue, not one per day). A green run clears it. cancelled/skipped change nothing.
-# NOT covered: (c) Cloudflare cron triggers. A cron-trigger failure is only readable with a Workers Observability API token plus a
+#   (c) Copies that must be fresh (status file ok within N hours), for jobs that can stop without any exit code.
+# NOT covered: Cloudflare cron triggers. A cron-trigger failure is only readable with a Workers Observability API token plus a
 #       per-worker query (not a cheap poll); cf-workers-watch covers deploys + live health. Document-only until a token is provisioned.
 # Env (test seams): SFW_STATE, SFW_NOTIFY, SFW_LAUNCHD_DIR, SFW_REPOS ("owner/repo ..."), SFW_MAX_PER_TICK, SFW_MAX_AGE_H, SFW_NOW,
-#   SFW_GH (gh binary), JF_FAILURE_GH, JF_FAILURE_STATE. Exit 0 always except usage (a watcher must not look like a failing job).
+#   SFW_GH (gh binary), SFW_FRESH ("label:status:hours ..."), JF_FAILURE_GH, JF_FAILURE_STATE. Exit 0 always except usage (a watcher must not look like a failing job).
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/os-config.sh" 2>/dev/null || . "$HOME/.claude/scripts/lib/os-config.sh" 2>/dev/null || true
 command -v os_config_load >/dev/null 2>&1 && os_config_load
 set -uo pipefail
@@ -117,6 +118,31 @@ Opened automatically by sched-fail-watch (\`ops/sched-fail-watch.sh\`), one issu
     esac
   done
 done
+# ---------------- (c) copies that must be fresh ----------------
+# A job that stops running (Mac asleep, job broken or not loaded) exits with nothing to read, so (a) cannot see it. Each entry is
+# "plist label:status name:max hours": once the job's plist is installed, its status file must have said ok within that time,
+# else one Telegram line a day. A first sight starts the clock, so a new install gets one night before it can alarm.
+mkdir -p "$ST/fresh" 2>/dev/null
+for entry in ${SFW_FRESH:-app.ebda.cf-backup-pull:cf-backup-pull:26}; do
+  IFS=: read -r label name max <<<"$entry"
+  [ -f "$LDIR/$label.plist" ] || continue
+  sj="${WHISKY_OS_STATE:-$HOME/.whisky-os-state}/$name-status.json"
+  okf="$ST/fresh/$name.ok"; told="$ST/fresh/$name.told"
+  state="$(jq -r '"\(.ok) \(.checked_at)"' "$sj" 2>/dev/null)"
+  if [ "${state%% *}" = "true" ]; then
+    at="${state#* }"; at="${at%%.*}"; at="${at%Z}Z"   # the job writes milliseconds, which BSD date refuses
+    ts="$(TZ=UTC /bin/date -j -f '%Y-%m-%dT%H:%M:%SZ' "$at" +%s 2>/dev/null || date -d "$at" +%s 2>/dev/null)"
+    [ -z "$ts" ] || printf '%s\n' "$ts" > "$okf"
+  fi
+  last="$(cat "$okf" 2>/dev/null)"
+  if [ -z "$last" ]; then last="$NOW"; printf '%s\n' "$last" > "$okf"; fi
+  if [ $((NOW - last)) -le $((max * 3600)) ]; then rm -f "$told"; continue; fi
+  [ $((NOW - $(cat "$told" 2>/dev/null || echo 0))) -ge 84600 ] || continue
+  why="$(jq -r '.summary' "$sj" 2>/dev/null)"
+  alert "copy not fresh: $label" "no good copy for $(((NOW - last) / 3600)) h (limit $max). ${why:-no status file}"
+  printf '%s\n' "$NOW" > "$told"
+done
+
 filed="$(cat "$CNT")"; rm -f "$CNT"
 command -v write_status >/dev/null 2>&1 && write_status sched-fail-watch true "checked $checked launchd jobs, filed $filed" '{}'
 exit 0
