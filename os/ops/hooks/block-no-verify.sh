@@ -24,7 +24,7 @@
 set -uo pipefail
 payload="$(cat 2>/dev/null || true)"
 printf '%s' "$payload" | python3 -I -c '
-import json, shlex, sys
+import json, re, shlex, sys
 
 try:
     d = json.load(sys.stdin)
@@ -39,7 +39,172 @@ try:
 except ValueError:
     sys.exit(0)  # unbalanced quotes: the shell will reject it anyway
 
-SEPS = {";", "&&", "||", "|", "&"}
+# --- WHOSE -n IS IT? ---------------------------------------------------------------
+# shlex.split does not end a command at a glued `;` or at a new line, so in
+# `git commit -m x; grep -n foo file` the -n of grep looked like an option of git commit.
+# read() splits the line the way a shell does. It returns None for anything it is not sure
+# about (substitutions, comments, continuations, subshells ...); the older check then decides alone.
+WORD = re.compile(r"(?:\\[^\n]|[^\s;&|<>()`\\#\x22\x27]|(?<=[^\s;&|<>()])#|\x22(?:\\.|[^\x22\\])*\x22|\x27[^\x27]*\x27)+", re.S)
+HERE = re.compile(r"<<(-?)[ \t]*(?:\x27([\w.-]+)\x27|\x22([\w.-]+)\x22|([\w.-]+))(?=[\s;&|<>])")
+REDIR = re.compile(r"\d*(?:&>>?|>>|>\||>|<)(&(?:\d+|-))?")
+SEP = re.compile(r"&&|\|\||\|&|[;|&\n]")
+PIECE = re.compile(r"\x27([^\x27]*)\x27|\x22((?:\\.|[^\x22\\])*)\x22|\\(.)|([^\\\x22\x27]+)", re.S)
+
+class Word(str):
+    bare = ""    # the part outside all quotes
+    quoted = ""  # the part inside double quotes, where $ is still live
+
+def word(raw):
+    out, bare, quoted = "", "", ""
+    for m in PIECE.finditer(raw):
+        single, double, escaped, plain = m.groups()
+        if single is not None:
+            out += single
+        elif double is not None:
+            quoted += re.sub(r"\\.", "", double, flags=re.S)
+            out += re.sub(r"\\([\\\x22$`])", r"\1", double)
+        elif escaped is not None:
+            out += escaped
+        else:
+            out += plain
+            bare += plain
+    if "`" in quoted or "$(" in quoted or "$" in bare and re.search(r"\$[\x22\x27]", raw):
+        return None
+    w = Word(out)
+    w.bare, w.quoted = bare, quoted
+    return w
+
+def read(cmd):
+    """[(words, here-document body or None)] for each simple command, or None"""
+    segs, words, here, target, i = [], [], None, False, 0
+    while i < len(cmd):
+        if cmd[i] in " \t":
+            i += 1
+            continue
+        if cmd.startswith("<<", i):
+            m = HERE.match(cmd, i)
+            if not m or here or target:
+                return None
+            here = (m.group(1), m.group(2) or m.group(3) or m.group(4), m.group(4) is None, len(segs))
+            i = m.end()
+            continue
+        m = REDIR.match(cmd, i)
+        if m:
+            if target or not m.group(1) and cmd[m.end():m.end() + 1] in ("&", ">", "<", "!"):
+                return None
+            target, i = not m.group(1), m.end()
+            continue
+        m = SEP.match(cmd, i)
+        if m:
+            if target or cmd.startswith(";;", i):
+                return None
+            segs.append([words, None])
+            words, i = [], m.end()
+            if m.group(0) == "\n" and here:
+                dash, name, literal, owner = here
+                e = re.compile(r"^%s%s$" % ("\t*" if dash else "", re.escape(name)), re.M).search(cmd, i)
+                if not e or not literal and re.search(r"[$`\\]", cmd[i:e.start()]):
+                    return None
+                segs[owner][1], here, i = cmd[i:e.start()], None, e.end()
+            continue
+        m = WORD.match(cmd, i)
+        w = word(m.group(0)) if m else None
+        if w is None or "\\\n" in m.group(0) or here and "\n" in w:
+            return None
+        i = m.end()
+        if target:
+            target = False
+        else:
+            words.append(w)
+    if here or target:
+        return None
+    segs.append([words, None])
+    return [(w, b) for w, b in segs if w]
+
+LEAD = {"then", "do", "else", "if", "elif", "while", "until", "!", "{", "time"}
+REDEFINES = {"alias", "function", "eval", "hash", "enable"}
+REDIRECTS_GIT = re.compile(r"(PATH|path|ENV|BASH_ENV|GIT_\w+)\+?=")
+UNKNOWN = re.compile(r"[$*?\[{]")  # the shell fills this in, so the text here is not what runs
+# programs and git commands with a harmless -n of their own; git merge, rebase, cherry-pick and revert -n skip no hook
+N_PROGS = {"grep", "egrep", "fgrep", "rg", "sed", "head", "tail", "cat", "nl", "sort", "echo", "printf", "ls", "wc", "cut", "uniq", "jq", "test", "[", "[["}
+N_GIT = {"grep", "log", "show", "diff", "ls-files", "rev-list", "shortlog", "tag", "branch", "add", "clean", "fetch", "merge", "rebase", "cherry-pick", "revert"}
+MENTIONS = re.compile(r"\bcommit\b|\bgit\b[^\n]*\bam\b")
+WITH_N = re.compile(r"\b(?:commit|am)\b[^\n]*(?:\s-[a-zA-Z]*n|--no-v)")
+VALUED = {"commit": "mFCct", "am": "pC"}   # options that take a value
+ATTACHED = {"commit": "Su", "am": "S"}     # options whose value, if any, is glued on
+LONG_VALUED = {"--message", "--file", "--reuse-message", "--reedit-message", "--template", "--author", "--date", "--trailer", "--fixup", "--squash", "--cleanup", "--pathspec-from-file"}
+
+def has_n(t, sub):
+    if t.startswith("--"):
+        return t.startswith("--no-ve") and not t.startswith("--no-verb")
+    m = re.match(r"-([a-zA-Z]*)", t)
+    return bool(m) and "n" in re.split("[%s]" % (VALUED[sub] + ATTACHED[sub]), m.group(1))[0]
+
+def takes_value(t, sub):
+    if t.startswith("--"):
+        return t in LONG_VALUED
+    # -m "x" or -qm "x"; in -mx the x is the value already
+    return re.fullmatch(r"-[^-%s%s]*[%s]" % (VALUED[sub], ATTACHED[sub], VALUED[sub]), t) is not None
+
+def whose_n(cmd):
+    """(git commit or git am surely has -n, every -n in the line surely belongs to something harmless)"""
+    segs = read(cmd)
+    if segs is None:
+        return False, False
+    mine, clear = False, True
+    for words, body in segs:
+        if any(REDIRECTS_GIT.match(w) or "alias." in w for w in words):
+            clear = False
+        while words and (words[0] in LEAD or re.match(r"\w+\+?=", words[0])):
+            if MENTIONS.search(words[0]):
+                clear = False
+            words = words[1:]
+        if not words:
+            continue
+        prog = words[0].rsplit("/", 1)[-1]
+        n_like = any(re.match(r"-[a-zA-Z]*n", w) for w in words[1:])
+        if prog in REDEFINES or prog[:1] == "-" or "$" in words[0].quoted or words[0] not in ("[", "[[") and UNKNOWN.search(words[0].bare):
+            clear = False
+        if body is not None and (WITH_N if prog in ("git", "cat", "tee") else MENTIONS).search(body):
+            clear = False
+        if prog != "git":
+            if n_like and words[0] not in N_PROGS:
+                clear = False
+            if any((WITH_N if prog in N_PROGS - {"sed"} else MENTIONS).search(w) or w.rsplit("/", 1)[-1] == "git" for w in words):
+                clear = False
+            continue
+        k = 1
+        while k < len(words) and words[k].startswith("-"):
+            k += 2 if words[k] in ("-c", "-C", "--git-dir", "--work-tree", "--namespace", "--config-env") else 1
+        if k >= len(words):
+            continue
+        sub, rest = words[k], words[k + 1:]
+        if any(WITH_N.search(w) for w in words[1:k]) or UNKNOWN.search(sub.bare) or "$" in sub.quoted:
+            clear = False
+        if sub not in ("commit", "am"):
+            if n_like and sub not in N_GIT or any(MENTIONS.search(w) for w in rest):
+                clear = False
+            continue
+        value = False
+        for t in rest:
+            if t == "--" and not value:
+                break
+            if has_n(t, sub):
+                clear = False
+                mine = mine or not value
+            if UNKNOWN.search(t.bare) or "$" in t.quoted and t[:1] in ("$", "-") and not value:
+                clear = False
+            value = not value and takes_value(t, sub)
+    return mine, clear
+
+COMMIT_N, N_IS_ELSEWHERE = whose_n(cmd)
+if COMMIT_N:
+    print(f"[block-no-verify] Denied: `{cmd.strip()[:160]}`\n"
+          "  -n is --no-verify for `git commit` and `git am`: it skips the hooks.\n"
+          "  Fix what the hook is reporting, or ask Ahmad.", file=sys.stderr)
+    sys.exit(2)
+
+SEPS ={";", "&&", "||", "|", "&"}
 # Subcommands where -n means --no-verify. `git log -n 5` must stay legal.
 NO_VERIFY_SUBCMDS = {"commit", "push", "merge", "rebase", "am", "cherry-pick", "revert"}
 
@@ -76,7 +241,7 @@ for seg in segments(tokens):
                   "  reporting. If the bypass is genuinely necessary, ask Ahmad — do not route\n"
                   "  around it silently. (standard/agent-containment.md)", file=sys.stderr)
             sys.exit(2)
-        if a == "-n" and subcmd in NO_VERIFY_SUBCMDS:
+        if a == "-n" and subcmd in NO_VERIFY_SUBCMDS and not N_IS_ELSEWHERE:
             print(f"[block-no-verify] Denied: `{cmd.strip()[:160]}`\n"
                   f"  -n is --no-verify for `git {subcmd}`. Same rule as above.", file=sys.stderr)
             sys.exit(2)
