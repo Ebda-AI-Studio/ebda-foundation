@@ -13,9 +13,15 @@ SHA=aaaaaaa1bbbbbbb2
 cat > "$T/view.json" <<J
 {"state":"OPEN","headRefOid":"$SHA","mergeable":"MERGEABLE","statusCheckRollup":[{"__typename":"CheckRun","name":"Gate","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-11-30T08:00:00Z","completedAt":"2026-11-30T08:01:00Z"}]}
 J
+mkdir -p "$HOME/.claude"; echo 'review.trusted=voidengineer-911   # comment' > "$HOME/.claude/CLAUDE.md"
+st() { # st <file> [state|description|login ...]: a commit-status list, newest first
+  local f="$1" row s d l; shift
+  for row in "$@"; do IFS='|' read -r s d l <<<"$row"; jq -n --arg s "$s" --arg d "$d" --arg l "${l:-voidengineer-911}" '{context:"controller/review",state:$s,description:$d,creator:{login:$l}}'; done | jq -s . > "$f"
+}
+st "$T/st-ok" 'success|session=REVIEWER'
 run_label() { # run_label <script> <labels-file> <main-runs-json|-> [extra env...]
   local script="$1" labels="$2" runs="$3"; shift 3
-  env "$@" MERGE_GATE_VIEW_CMD="cat $T/view.json" MERGE_GATE_REQUIRED_JSON='["Gate"]' MERGE_GATE_LABELS_CMD="cat $labels" \
+  env MERGE_GATE_REVIEW_SESSION_CMD="cat $T/st-ok" "$@" MERGE_GATE_VIEW_CMD="cat $T/view.json" MERGE_GATE_REQUIRED_JSON='["Gate"]' MERGE_GATE_LABELS_CMD="cat $labels" \
     ${runs:+MERGE_GATE_MAIN_RUNS_CMD="$runs"} MERGE_GATE_MAX_TICKS=2 \
     bash "$script" 7 "$SHA" --repo Acme/widget --workflows "$T" --polls 1 --interval 0 --dry-run 2>&1
 }
@@ -140,10 +146,11 @@ echo '[{"login":"voidengineer-911","body":"Approval-Entry: RULING-OPSDIR-2 quote
 echo '[{"login":"voidengineer-911","body":"Approval-Entry: default quote: \"agent default no ruling\" head=aaaaaaa"}]' > "$T/cm-default"
 echo '[{"login":"voidengineer-911","body":"Approval-Entry: AGENT-DEFAULT-1 quote: \"agent default allowed\" head=aaaaaaa"}]' > "$T/cm-agent-id"
 echo '[]' > "$T/cm-none"
-sg() { # sg <script> <labels> <files> <author-msg> <review-description|-> [comments-file] [diff-file] [extra env...]
+sg() { # sg <script> <labels> <files> <author-msg> <review-description|''|-> [comments-file] [diff-file] [extra env...]; '' = an approval by another session, - = no artifact
   local script="$1" labels="$2" files="$3" amsg="$4" rev="$5" cm="${6:-$T/cm-none}" df="${7:-/dev/null}"; shift 7 2>/dev/null || shift $#
+  case "$rev" in -) echo '[]' > "$T/st-sg" ;; "") cp "$T/st-ok" "$T/st-sg" ;; *) st "$T/st-sg" "success|$rev" ;; esac
   run_label "$script" "$labels" "" MERGE_GATE_MAIN_WORKFLOW=none MERGE_GATE_FILES_CMD="cat $files" MERGE_GATE_AUTHOR_SESSION_CMD="cat $amsg" \
-    MERGE_GATE_REVIEW_SESSION_CMD="echo '$rev'" MERGE_GATE_COMMENTS_CMD="cat $cm" MERGE_GATE_DIFF_CMD="cat $df" "$@"
+    MERGE_GATE_REVIEW_SESSION_CMD="cat $T/st-sg" MERGE_GATE_COMMENTS_CMD="cat $cm" MERGE_GATE_DIFF_CMD="cat $df" "$@"
 }
 for script in "$ROOT/ops/merge-gate.sh" "$ROOT/os/ops/merge-gate.sh"; do
   n="${script#"$ROOT"/}"
@@ -154,8 +161,27 @@ for script in "$ROOT/ops/merge-gate.sh" "$ROOT/os/ops/merge-gate.sh"; do
   [ "$rc" = 0 ] && ok "$n: a different reviewer session passes" || no "$n: independent review refused (rc=$rc): $out"
   out="$(sg "$script" "$T/labels-none" "$T/files-ui" "$T/msg-none" 'session=session_AUTHOR1')"; rc=$?
   [ "$rc" = 0 ] && ok "$n: no trailer on the head commit: no session to compare, passes" || no "$n: missing trailer refused (rc=$rc)"
-  out="$(sg "$script" "$T/labels-none" "$T/files-ui" "$T/msg-author" '')"; rc=$?
-  [ "$rc" = 0 ] && ok "$n: non-sensitive PR with no review artifact passes (other gates demand a review)" || no "$n: missing artifact refused on a non-sensitive PR (rc=$rc)"
+  out="$(sg "$script" "$T/labels-none" "$T/files-ui" "$T/msg-author" -)"; rc=$?
+  [ "$rc" = 2 ] && grep -q "no controller/review status" <<<"$out" && ok "$n: non-sensitive PR with no review artifact does NOT merge (an unposted BLOCK leaves none)" || no "$n: PR with no review artifact passed (rc=$rc): $out"
+  rv() { run_label "$script" "$T/labels-none" "" MERGE_GATE_MAIN_WORKFLOW=none MERGE_GATE_FILES_CMD="cat $T/files-ui" MERGE_GATE_AUTHOR_SESSION_CMD="cat $T/msg-author" MERGE_GATE_REVIEW_SESSION_CMD="cat $T/st-rv"; }
+  st "$T/st-rv" 'failure|session=R1 BLOCK'; out="$(rv)"; rc=$?
+  [ "$rc" = 1 ] && grep -q "not an approval (state=failure)" <<<"$out" && ok "$n: a posted BLOCK (failure status) refuses" || no "$n: a failure review status passed (rc=$rc): $out"
+  st "$T/st-rv" 'pending|session=R1'; out="$(rv)"; rc=$?
+  [ "$rc" = 2 ] && grep -q "still pending" <<<"$out" && ok "$n: a pending review waits" || no "$n: a pending review passed (rc=$rc): $out"
+  # --- WHO posted it: only review.trusted counts
+  st "$T/st-rv" 'success|session=R1|someone-else'; out="$(rv)"; rc=$?
+  [ "$rc" = 2 ] && grep -q "no controller/review status" <<<"$out" && ok "$n: a success posted by another login does not approve" || no "$n: untrusted success passed (rc=$rc): $out"
+  st "$T/st-rv" 'success|session=R1|ebda-builder[bot]'; out="$(rv)"; rc=$?
+  [ "$rc" = 2 ] && ok "$n: a success posted by the builder bot does not approve" || no "$n: bot success passed (rc=$rc): $out"
+  st "$T/st-rv" 'success|session=R1|voidengineer-911'; out="$(rv)"; rc=$?
+  [ "$rc" = 0 ] && ok "$n: a success by the trusted login passes" || no "$n: trusted success refused (rc=$rc): $out"
+  st "$T/st-rv" 'success|session=R2|someone-else' 'failure|session=R1'; out="$(rv)"; rc=$?
+  [ "$rc" = 1 ] && grep -q "not an approval (state=failure)" <<<"$out" && ok "$n: an untrusted success newer than a trusted failure does not hide it" || no "$n: untrusted success hid a BLOCK (rc=$rc): $out"
+  st "$T/st-rv" 'success|session=R1'; : > "$HOME/.claude/CLAUDE.md"; out="$(rv)"; rc=$?
+  [ "$rc" = 1 ] && grep -q "no review.trusted value" <<<"$out" && ok "$n: no review.trusted value: nothing is approved (fails closed)" || no "$n: missing policy passed (rc=$rc): $out"
+  echo 'review.trusted=voidengineer-911   # comment' > "$HOME/.claude/CLAUDE.md"
+  echo '{"message":"Not Found"}' > "$T/st-rv"; out="$(rv)"; rc=$?
+  [ "$rc" = 2 ] && grep -q "could not parse the review statuses" <<<"$out" && ok "$n: an error body instead of a status list fails closed" || no "$n: error body passed (rc=$rc): $out"
   out="$(sg "$script" "$T/labels-none" "$T/files-ui" "$T/msg-author" 'verdict=pass reviewer=x')"; rc=$?
   [ "$rc" = 1 ] && grep -q "has no session=" <<<"$out" && ok "$n: a review status WITHOUT session= refuses (fails closed, was a vacuous pass)" || no "$n: sessionless review passed (rc=$rc): $out"
   # --- needs-ahmad: label + Approval-Entry comment from an allowlisted login
@@ -189,9 +215,9 @@ for script in "$ROOT/ops/merge-gate.sh" "$ROOT/os/ops/merge-gate.sh"; do
   [ "$rc" = 1 ] && ok "$n: fixes-main-red/hotfix do NOT waive needs-ahmad" || no "$n: bypass label waived needs-ahmad (rc=$rc)"
   out="$(sg "$script" "$T/labels-na" "$T/files-money" "$T/msg-author" 'session=session_AUTHOR1' "$T/cm-ok")"; rc=$?
   [ "$rc" = 1 ] && ok "$n: needs-ahmad does not waive the author==reviewer refusal" || no "$n: self-review passed with needs-ahmad (rc=$rc)"
-  out="$(sg "$script" "$T/labels-na" "$T/files-money" "$T/msg-none" '' "$T/cm-ok")"; rc=$?
+  out="$(sg "$script" "$T/labels-na" "$T/files-money" "$T/msg-none" - "$T/cm-ok")"; rc=$?
   [ "$rc" = 2 ] && grep -q "no controller/review status" <<<"$out" && ok "$n: sensitive PR with NO review status waits, then gives up (exit 2)" || no "$n: sensitive PR without a review passed (rc=$rc): $out"
-  out="$(run_label "$script" "$T/labels-na" "" MERGE_GATE_MAIN_WORKFLOW=none MERGE_GATE_FILES_CMD="cat $T/files-money" MERGE_GATE_AUTHOR_SESSION_CMD="cat $T/msg-none" MERGE_GATE_REVIEW_SESSION_CMD="echo session=R1" MERGE_GATE_COMMENTS_CMD="false")"; rc=$?
+  out="$(run_label "$script" "$T/labels-na" "" MERGE_GATE_MAIN_WORKFLOW=none MERGE_GATE_FILES_CMD="cat $T/files-money" MERGE_GATE_AUTHOR_SESSION_CMD="cat $T/msg-none" MERGE_GATE_REVIEW_SESSION_CMD="cat $T/st-ok" MERGE_GATE_COMMENTS_CMD="false")"; rc=$?
   [ "$rc" = 2 ] && grep -q "approval check fails closed" <<<"$out" && ok "$n: unreadable PR comments fail closed" || no "$n: unreadable comments did not fail closed (rc=$rc): $out"
   # --- narrowed sensitive paths
   out="$(sg "$script" "$T/labels-none" "$T/files-benign" "$T/msg-none" '')"; rc=$?
@@ -262,7 +288,7 @@ for script in "$ROOT/ops/merge-gate.sh" "$ROOT/os/ops/merge-gate.sh"; do
   out="$(sg "$script" "$T/labels-none" "$T/files-mig" "$T/msg-none" '' "$T/cm-none" /dev/null)"; rc=$?
   [ "$rc" = 1 ] && ok "$n: a migration whose diff cannot be read is sensitive (fails closed)" || no "$n: unreadable migration diff passed (rc=$rc): $out"
   # --- fail closed: a failing gh must never read as "no session" = pass
-  out="$(run_label "$script" "$T/labels-none" "" MERGE_GATE_MAIN_WORKFLOW=none MERGE_GATE_FILES_CMD="cat $T/files-ui" MERGE_GATE_AUTHOR_SESSION_CMD="false" MERGE_GATE_REVIEW_SESSION_CMD="echo 'session=x'")"; rc=$?
+  out="$(run_label "$script" "$T/labels-none" "" MERGE_GATE_MAIN_WORKFLOW=none MERGE_GATE_FILES_CMD="cat $T/files-ui" MERGE_GATE_AUTHOR_SESSION_CMD="false" MERGE_GATE_REVIEW_SESSION_CMD="cat $T/st-ok")"; rc=$?
   [ "$rc" = 2 ] && grep -q "author session check fails closed" <<<"$out" && ok "$n: failing gh on the head commit read fails closed (exit 2)" || no "$n: failing author lookup did not fail closed (rc=$rc): $out"
   out="$(run_label "$script" "$T/labels-none" "" MERGE_GATE_MAIN_WORKFLOW=none MERGE_GATE_FILES_CMD="cat $T/files-ui" MERGE_GATE_AUTHOR_SESSION_CMD="cat $T/msg-author" MERGE_GATE_REVIEW_SESSION_CMD="false")"; rc=$?
   [ "$rc" = 2 ] && grep -q "reviewer separation check fails closed" <<<"$out" && ok "$n: failing gh on the review artifact read fails closed (exit 2)" || no "$n: failing reviewer lookup did not fail closed (rc=$rc): $out"
@@ -316,6 +342,30 @@ for script in "$ROOT/ops/merge-gate.sh" "$ROOT/os/ops/merge-gate.sh"; do
   [ "$rc" = 1 ] && grep -q 'protected review is no longer valid' <<<"$out" && ok "$n: revoked native review refuses enqueue" || no "$n: revoked review accepted: $out"
   out="$(run_protected "$script" approved "$T/cm-none")"; rc=$?
   [ "$rc" = 1 ] && grep -q 'THIS head' <<<"$out" && ok "$n: native review preserves the exact owner approval check" || no "$n: missing owner approval accepted: $out"
+done
+
+# ---- the REAL status read (no seam): every page is read. A fake gh serves page 2 only when --paginate is passed, as gh does.
+mkdir -p "$T/page-bin"
+st "$T/page1" 'success|session=R2|ebda-builder[bot]'
+cat > "$T/page-bin/gh" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+  *statuses*) cat "$PAGE1"; case " $* " in *" --paginate "*) cat "$PAGE2" ;; esac ;;
+  *headRefOid*) cat "$VIEW" ;;
+esac
+SH
+chmod +x "$T/page-bin/gh"
+paged() { # paged <script>
+  env -u MERGE_GATE_VIEW_CMD PATH="$T/page-bin:$PATH" PAGE1="$T/page1" PAGE2="$T/page2" VIEW="$T/view.json" MERGE_GATE_REQUIRED_JSON='["Gate"]' \
+    MERGE_GATE_LABELS_CMD="true" MERGE_GATE_MAIN_WORKFLOW=none MERGE_GATE_FILES_CMD="echo src/ui/Button.tsx" MERGE_GATE_AUTHOR_SESSION_CMD="true" \
+    MERGE_GATE_MAX_TICKS=2 bash "$1" 7 "$SHA" --repo Acme/widget --workflows "$T" --polls 1 --interval 0 --dry-run 2>&1
+}
+for script in "$ROOT/ops/merge-gate.sh" "$ROOT/os/ops/merge-gate.sh"; do
+  n="${script#"$ROOT"/}"
+  st "$T/page2" 'success|session=R1'; out="$(paged "$script")"; rc=$?
+  [ "$rc" = 0 ] && ok "$n: a trusted approval on page 2 of the statuses is found" || no "$n: page 2 approval missed (rc=$rc): $out"
+  st "$T/page2" 'failure|session=R1'; out="$(paged "$script")"; rc=$?
+  [ "$rc" = 1 ] && grep -q "not an approval (state=failure)" <<<"$out" && ok "$n: a trusted failure on page 2 beats a newer bot success on page 1" || no "$n: page 2 failure lost (rc=$rc): $out"
 done
 echo "merge-gate-canon: $p passed, $f failed"
 [ "$f" -eq 0 ]

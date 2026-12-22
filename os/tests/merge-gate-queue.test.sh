@@ -20,7 +20,17 @@ cat > "$T/view-short.json" <<J
 {"state":"OPEN","headRefOid":"$SHORT","mergeable":"MERGEABLE","statusCheckRollup":[{"__typename":"CheckRun","name":"Gate","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-11-30T08:00:00Z","completedAt":"2026-11-30T08:01:00Z"}]}
 J
 echo '[{"workflowName":"CI","conclusion":"success","headSha":"greengreen00","createdAt":"2026-11-30T07:00:00Z"}]' > "$T/main-green.json"
+echo "{\"state\":\"OPEN\",\"headRefOid\":\"$FULL\",\"mergeable\":\"MERGEABLE\",\"statusCheckRollup\":[]}" > "$T/view-nochecks.json"
+echo "{\"state\":\"OPEN\",\"headRefOid\":\"$FULL\",\"mergeable\":\"MERGEABLE\",\"statusCheckRollup\":[{\"__typename\":\"CheckRun\",\"name\":\"Gate\",\"status\":\"IN_PROGRESS\",\"conclusion\":\"\"}]}" > "$T/view-running.json"
 : > "$T/labels-none"
+# A required "AI review" status appears only when the review job gets a runner; its request job reports first.
+gate_run='{"__typename":"CheckRun","name":"Gate","status":"COMPLETED","conclusion":"SUCCESS"}'
+ask_run='{"__typename":"CheckRun","name":"AI review request","status":"COMPLETED","conclusion":"SUCCESS"}'
+echo "{\"state\":\"OPEN\",\"headRefOid\":\"$FULL\",\"mergeable\":\"MERGEABLE\",\"statusCheckRollup\":[$gate_run,$ask_run]}" > "$T/view-review-queued.json"
+echo "{\"state\":\"OPEN\",\"headRefOid\":\"$FULL\",\"mergeable\":\"MERGEABLE\",\"statusCheckRollup\":[$gate_run]}" > "$T/view-review-unasked.json"
+AI_REQ='["Gate","AI review","AI review request"]'
+echo 'review.trusted=voidengineer-911' > "$HOME/.claude/CLAUDE.md"
+echo '[{"context":"controller/review","state":"success","description":"session=REVIEWER","creator":{"login":"voidengineer-911"}}]' > "$T/st-ok"
 cat > "$T/bin/gh" <<'G'
 #!/usr/bin/env bash
 # fake gh: logs every call; FAKE_GQL = the isInMergeQueue answer ("true OPEN", "false OPEN", "false MERGED"); FAKE_FULL = what `pr view` resolves
@@ -37,8 +47,8 @@ run() { # run <script> <mq true|false> [extra env...]
   local script="$1" mq="$2"; shift 2
   : > "$T/gh.log"
   env "$@" PATH="$T/bin:$PATH" FAKE_LOG="$T/gh.log" MERGE_GATE_MQ_ON="$mq" MERGE_GATE_MQ_SLEEP=0 \
-    MERGE_GATE_VIEW_CMD="cat ${VIEW:-$T/view.json}" MERGE_GATE_REQUIRED_JSON='["Gate"]' MERGE_GATE_LABELS_CMD="cat $T/labels-none" \
-    MERGE_GATE_MAIN_RUNS_CMD="cat $T/main-green.json" MERGE_GATE_MAX_TICKS=2 \
+    MERGE_GATE_VIEW_CMD="cat ${VIEW:-$T/view.json}" MERGE_GATE_REQUIRED_JSON="${REQ:-[\"Gate\"]}" MERGE_GATE_LABELS_CMD="cat $T/labels-none" \
+    MERGE_GATE_MAIN_RUNS_CMD="cat $T/main-green.json" MERGE_GATE_MAX_TICKS=2 MERGE_GATE_REVIEW_SESSION_CMD="cat $T/st-ok" \
     bash "$script" 7 "$SHORT" --repo Acme/widget --workflows "$T" --polls 1 --interval 0 2>&1
 }
 for script in "$ROOT/ops/merge-gate.sh" "$ROOT/os/ops/merge-gate.sh"; do
@@ -64,6 +74,18 @@ for script in "$ROOT/ops/merge-gate.sh" "$ROOT/os/ops/merge-gate.sh"; do
 
   out="$(run "$script" true FAKE_FULL=$FULL FAKE_GQL="true OPEN" FAKE_MERGE_RC=1)"; rc=$?
   [ "$rc" = 1 ] && ok "$n: queue repo, gh pr merge failing propagates" || no "$n: merge failure swallowed (rc=$rc)"
+
+  # G56: a head with no CI run at all is closed and reopened ONCE (never merged); not before the limit, never for a running check.
+  out="$(VIEW="$T/view-nochecks.json" run "$script" false MERGE_GATE_NOCI_MIN=0 MERGE_GATE_MAX_TICKS=3)"; rc=$?; log="$(cat "$T/gh.log")"
+  [ "$rc" = 2 ] && [ "$(grep -c -- "pr close 7 " <<<"$log")" = 1 ] && [ "$(grep -c -- "pr reopen 7 " <<<"$log")" = 1 ] && ! grep -q "pr merge" <<<"$log" && ok "$n: no CI run for the head: closed and reopened once, nothing merged" || no "$n: no-CI head not retriggered once (rc=$rc): $log $out"
+  out="$(VIEW="$T/view-nochecks.json" run "$script" false MERGE_GATE_MAX_TICKS=3)"; log="$(cat "$T/gh.log")"
+  ! grep -q "pr close" <<<"$log" && ok "$n: no retrigger before the time limit" || no "$n: retriggered too early: $log"
+  out="$(VIEW="$T/view-running.json" run "$script" false MERGE_GATE_NOCI_MIN=0 MERGE_GATE_MAX_TICKS=3)"; log="$(cat "$T/gh.log")"
+  ! grep -q "pr close" <<<"$log" && ok "$n: a running check is not a missing CI run" || no "$n: closed a PR whose checks are running: $log"
+  out="$(REQ="$AI_REQ" VIEW="$T/view-review-queued.json" run "$script" false MERGE_GATE_NOCI_MIN=0 MERGE_GATE_MAX_TICKS=3)"; log="$(cat "$T/gh.log")"
+  grep -q "explicit SUCCESS: AI review" <<<"$out" && ! grep -q "pr close\|pr merge" <<<"$log" && ok "$n: a review waiting for its runner (request reported) is waited for, not restarted" || no "$n: restarted or not waiting on a queued review: $log $out"
+  out="$(REQ="$AI_REQ" VIEW="$T/view-review-unasked.json" run "$script" false MERGE_GATE_NOCI_MIN=0 MERGE_GATE_MAX_TICKS=3)"; log="$(cat "$T/gh.log")"
+  [ "$(grep -c -- "pr close 7 " <<<"$log")" = 1 ] && [ "$(grep -c -- "pr reopen 7 " <<<"$log")" = 1 ] && ok "$n: no review request either: closed and reopened once" || no "$n: a missing review request was not retriggered: $log $out"
 done
 echo "merge-gate-queue: $p passed, $f failed"
 [ "$f" = 0 ]
