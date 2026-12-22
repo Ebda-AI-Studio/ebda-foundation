@@ -1,0 +1,1 @@
+- SCALE-31-H (ops/perf-habits-guard.mjs, docs/standard/performance-habits.md): a ratchet that fails a new spinner-for-loading, uncancelled search, offset order list, unused package or unshared stale refresh.
