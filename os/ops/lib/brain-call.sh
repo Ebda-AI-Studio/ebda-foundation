@@ -16,7 +16,8 @@ brain_call() {
   local cfg; cfg="$(mktemp)"; chmod 600 "$cfg"
   printf 'header = "Authorization: Bearer %s"\n' "$INGEST_TOKEN" > "$cfg"
   local resolve=(); [ -n "$ip" ] && resolve=(--resolve "$host:443:$ip")
-  curl -fsS -m "${BRAIN_CALL_TIMEOUT:-30}" -K "$cfg" "${resolve[@]}" -X "$method" "$@" "$base$path"
+  # guarded: under `set -u`, bash 3.2 (the Mac's) calls an empty array unbound, so `dig` returning nothing would break the call
+  curl -fsS -m "${BRAIN_CALL_TIMEOUT:-30}" -K "$cfg" ${resolve[@]+"${resolve[@]}"} -X "$method" "$@" "$base$path"
   local rc=$?
   rm -f "$cfg"
   return "$rc"

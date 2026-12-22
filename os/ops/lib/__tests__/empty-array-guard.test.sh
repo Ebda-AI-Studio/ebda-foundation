@@ -89,7 +89,8 @@ for root, dirs, files in os.walk(ops):
             s = io.open(p, encoding='utf-8').read()
         except Exception:
             continue
-        if not re.search(r'set -[a-z]*u', s):
+        # a lib file is sourced, so it runs under its CALLER's `set -u` (lib/brain-call.sh: an empty `dig` answer, 2026-12-22)
+        if os.path.basename(root) != 'lib' and not re.search(r'set -[a-z]*u', s):
             continue          # no `set -u`, no hazard
         # Scan CODE, not prose. A full-line comment that DOCUMENTS the correct
         # form necessarily contains the bare form it warns against, so without

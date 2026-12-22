@@ -39,6 +39,10 @@ new; { pr 1622 CONFLICTING $OLD CI; pr 1647 CONFLICTING $OLD CodeQL; pr 3 MERGEA
 has "starts no CI): store #1622 #1647" "conflicts are listed"
 has "no CI run after 10 min: store #1647" "CodeQL alone is not a CI run"
 
+# ebda-whatsapp names the same workflow "ci" (its real list on 2026-12-22)
+new; { pr 258 MERGEABLE $OLD "CodeQL,AI review,capability ratchet,ci,Deploy change label,gitleaks"; pr 300 MERGEABLE $OLD "CodeQL,AI review,capability ratchet,gitleaks"; } | answer 1
+run o/ebda-whatsapp; has "after 10 min: whatsapp #300" "a workflow named ci is a CI run"; hasnt "#258" "a workflow named ci is a CI run"
+
 # the real CI workflow is named exactly CI
 new; pr 5 MERGEABLE $OLD "CI full tier (pre-merge),PR quality" | answer 1; run o/ebda-store
 has "after 10 min: store #5" "another workflow whose name starts with CI does not count"

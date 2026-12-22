@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # os/install.sh - install the Mac-local part of the AI OS. The always-on part is the brain Worker (os/cloud/brain), never installed here.
 #
-#   os/install.sh [--dry-run] [--home DIR]
+#   os/install.sh [--dry-run] [--home DIR] [--remove-unknown]
+#   A job with our label prefix that the foundation has no plist template for is named and KEPT; --remove-unknown removes it.
+#   "local" lines name installed files the repo never committed (hand edits?) before they are overwritten; plists and settings.json are not checked.
 #
 # Copies os/ops/** -> $HOME/.claude/scripts, os/config/os.env -> $HOME/.claude/os.env, renders ONLY the Mac-local plists listed in
 # os/launchd/mac-local.list (__HOME__ / __PATH__ / __OS_HOME__ / __USER__ tokens) into $HOME/Library/LaunchAgents, symlinks os/agents/*.md and
@@ -11,12 +13,13 @@
 set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OSD="$REPO/os"
-DRY=0; HOME_ARG=""
+DRY=0; HOME_ARG=""; REMOVE_UNKNOWN=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY=1 ;;
+    --remove-unknown) REMOVE_UNKNOWN=1 ;;
     --home) shift; HOME_ARG="${1:?--home needs a directory}" ;;
-    -h|--help) sed -n 2,11p "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n 2,12p "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "install: unknown argument $1" >&2; exit 2 ;;
   esac
   shift
@@ -56,10 +59,20 @@ fi
 
 # copy_if_changed <src> <dst> [mode]: copies only when content differs; prints one plan line either way.
 n_copy=0; n_same=0
+# An installed file that was never a committed version of its source may hold lines edited by hand on this machine: name it before it is
+# overwritten. No git or no match = named too.
+committed_version() { # committed_version <installed-file> <source-path-in-repo>
+  local blob
+  blob="$(git -C "$REPO" hash-object "$1" 2>/dev/null)" || return 1
+  git -C "$REPO" log --no-renames --format= --raw --no-abbrev HEAD -- "$2" 2>/dev/null | awk -v b="$blob" '$3==b || $4==b {f=1} END {exit !f}'
+}
 copy_if_changed() {
   local s="$1" d="$2"
   if [ -f "$d" ] && cmp -s "$s" "$d"; then n_same=$((n_same+1)); return 0; fi
   say "copy   $s -> $d"; n_copy=$((n_copy+1))
+  if [ -f "$d" ] && ! committed_version "$d" "${s#"$REPO"/}"; then
+    say "local  $d is not a version this repo ever committed (hand edits?): overwritten by an install"
+  fi
   [ "$DRY" = 1 ] && return 0
   mkdir -p "$(dirname "$d")"; cp "$s" "$d"; [ -x "$s" ] && chmod +x "$d"; return 0
 }
@@ -170,11 +183,20 @@ while IFS=$'\t' read -r name tmpl flag; do
   fi
   rm -f "$tmp"
 done < "$OSD/launchd/mac-local.list"
-# a plist of ours that is no longer in the Mac-local set (an earlier all-jobs install) is unloaded and removed
+# a plist of ours that is no longer in the Mac-local set (an earlier all-jobs install, a dropped opt-in) is unloaded and removed. "Ours" means
+# the foundation has a template for it. Anything else under our prefix was put there by hand: removing it would stop a working job (2026-12-22)
+known_job() { # known_job <label-suffix>
+  local t
+  for t in "$OSD"/ops/launchd/*.os."$1".plist "$OSD"/cloud/hands/providers/launchd/*.os."$1".plist; do [ -f "$t" ] && return 0; done
+  return 1
+}
 for p in "$LA/$PREFIX".*.plist; do
   [ -f "$p" ] || continue
   label="$(basename "$p" .plist)"
   case "$wanted" in *" $label "*) continue ;; esac
+  if [ "$REMOVE_UNKNOWN" != 1 ] && ! known_job "${label#"$PREFIX".}"; then
+    say "keep   $p (unknown job: the foundation has no template for $label; add it to the foundation, or re-run with --remove-unknown)"; continue
+  fi
   say "remove $p (not a Mac-local job)"
   if [ "$DRY" != 1 ]; then
     # a failed bootout other than "not loaded" must NOT be ignored: removing the plist of a job that is still running leaves it

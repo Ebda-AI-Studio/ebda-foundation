@@ -96,7 +96,7 @@ Layering and cost-if-wrong: `docs/rulings/FDN-OS-1.md`.
 
 ## Installer and the launchd set (Task 5, Amendment A)
 
-`os/install.sh [--dry-run] [--home DIR]` installs the Mac-local part only; the job list is `launchd/mac-local.list` (37 jobs, counted from the file; hands-mac-local is opt-in via the third column `optin=OS_HANDS_LOCAL` and skipped unless `OS_HANDS_LOCAL=1`, ruling INSTALL-1; pr-shepherd (`EBDA_OS_PR_SHEPHERD`) and drain-ebda-store/-foundation (`EBDA_OS_DRAINS`) are opt-in too because the controller agent owns merges, ruling INSTALL-2; table below). It copies `ops/**` to `~/.claude/scripts`, `config/os.env` to `~/.claude/os.env`, renders the plists, links `agents/*.md` and `skills/*` from a main-branch checkout, sets `core.hooksPath` and the `OS_GIT_CHAIN_KEY` flag on trusted husky repos, and registers the hooks (`ops/install-hooks.sh`). It refuses while any previous-prefix label is loaded (`run os/cutover.sh`) and removes its own plists that are no longer in the set. `ops/install.sh` is now a one-line shim to it.
+`os/install.sh [--dry-run] [--home DIR]` installs the Mac-local part only; the job list is `launchd/mac-local.list` (43 jobs, counted from the file; hands-mac-local is opt-in via the third column `optin=OS_HANDS_LOCAL` and skipped unless `OS_HANDS_LOCAL=1`, ruling INSTALL-1; pr-shepherd (`EBDA_OS_PR_SHEPHERD`) and drain-ebda-store/-foundation (`EBDA_OS_DRAINS`) are opt-in too because the controller agent owns merges, ruling INSTALL-2; table below). It copies `ops/**` to `~/.claude/scripts`, `config/os.env` to `~/.claude/os.env`, renders the plists, links `agents/*.md` and `skills/*` from a main-branch checkout, sets `core.hooksPath` and the `OS_GIT_CHAIN_KEY` flag on trusted husky repos, and registers the hooks (`ops/install-hooks.sh`). It refuses while any previous-prefix label is loaded (`run os/cutover.sh`) and removes its own plists that are no longer in the set; a plist under its label prefix that it has no template for is named and kept unless `--remove-unknown` is given. `ops/install.sh` is now a one-line shim to it.
 
 
 ## Old-job dispositions (Task 5 fix round 1)
@@ -150,6 +150,8 @@ Every job the previous OS ran (the 34 plist templates plus `launchd/unported-job
 | session-mining | KEEP-MAC | session-mining | claude CLI over local session files |
 | lesson-digest | KEEP-MAC | lesson-digest | weekly (Sunday morning, under `caffeinate -i`): deterministic lesson proposals from local session files, the private decisions log (`OS_DECISIONS_FILE`), reviewer verdict files, memory and the instinct store; no LLM, no network; output stays local (ONE-WAY-ALL-AGENTS-1222) |
 | token-scope-audit | KEEP-MAC | token-scope-audit | weekly: reads local launchd plists, settings.json env, shell profiles and the wrangler login for agent-reachable production write credentials (canon D02-013); opt-in via `OS_TOKEN_SCOPE_AUDIT=1` |
+| brain-webhook-watch | KEEP-MAC | brain-webhook-watch | every 5 min: sets the Telegram bot's webhook again when it is empty (`docs/ops/brain-webhook-watch.md`) |
+| reap-orphan-sdk-claude | KEEP-MAC | reap-orphan-sdk-claude | hourly: kills orphaned Agent SDK review processes on this host |
 | usage-sentinel | DROP | - | usage guard removed for good (Ahmad 2026-12-01), job launchctl-disabled; not installed |
 | workspace-hygiene | KEEP-MAC | workspace-hygiene | local worktrees and disk |
 | world-watch | PORT-BRAIN | world-watch | HTTP poll of external sources |

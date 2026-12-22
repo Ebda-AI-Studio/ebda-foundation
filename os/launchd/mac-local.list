@@ -41,3 +41,5 @@ fleet-doctor	ops/launchd/com.ebda.os.fleet-doctor.plist
 admin-bypass-watch	ops/launchd/com.ebda.os.admin-bypass-watch.plist
 key-age-alarm	ops/launchd/com.ebda.os.key-age-alarm.plist
 fallback-poll	ops/launchd/com.ebda.os.fallback-poll.plist
+brain-webhook-watch	ops/launchd/com.ebda.os.brain-webhook-watch.plist
+reap-orphan-sdk-claude	ops/launchd/com.ebda.os.reap-orphan-sdk-claude.plist

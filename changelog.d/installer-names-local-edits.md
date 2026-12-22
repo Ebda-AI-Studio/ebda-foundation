@@ -1,0 +1,1 @@
+- INSTALL-3 (os/install.sh): an installed file that was never a committed version of its source is named ("local …") before an install overwrites it.
