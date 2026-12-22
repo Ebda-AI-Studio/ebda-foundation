@@ -71,7 +71,7 @@ git branch --show-current
 - [ ] Checked for console errors
 
 ### Automated Testing
-- [ ] All existing tests pass (`npm test`)
+- [ ] All existing tests pass (GitHub CI on the head)
 - [ ] Added tests for new functionality
 - [ ] Coverage maintained/improved
 

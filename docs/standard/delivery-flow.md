@@ -7,8 +7,8 @@
 ## Team shape
 
 - **Controller** (one, the main session): owns the queue, relays findings, drives every merge, records decisions; never the author of what it reviews.
-- **Builders** (3): each owns a lane (storefront/visual, admin/backend/money, grouped partial rows); one grouped PR at a time.
-- **Verifiers** (2), split by tool: one **browser** verifier (the browser is shared: one agent at a time) and one **evidence** verifier (no browser: live commit contains the merge, a named test fails if the behaviour breaks, public HTTP proved with curl).
+- **Builders** (as many as there are independent pieces of work, no fixed cap: NO-CAPS-1222): each owns a lane or theme, one grouped PR per theme, never two builders on the same files.
+- **Verifiers** (as many as there are rows to prove), split by tool: the signed-in **browser** is shared, so one agent uses it at a time; **evidence** verifiers work without it (live commit contains the merge, a named test fails if the behaviour breaks, public HTTP proved with curl).
 - **Independent reviewer** (fresh agent per review, strongest model) for every PR; money and auth designs get a design review before code.
 - **The owner** (Ahmad) decides money, auth, destructive changes, visual direction; asked at once (part 13).
 
@@ -38,7 +38,7 @@ A chain refuses to start while another runs on the same PR. Chains run per PR in
 
 ## 5. Land before launching more, but never hold urgent work
 
-Open-PR cap = 20 non-draft PRs (drafts hold no review or CI slot). Near the cap: merge first, then open. A P1 finding, money, security or red-main fix never waits on the cap (priority pass, logged). Build in groups (one PR per group of rows); split a group when one part needs a stricter review (money, auth) so the rest is not held by it.
+There is no cap on open PRs (NO-CAPS-1222, which supersedes CAP-P1-1216); the real limits are CI runner slots and host load. `new-task-worktree.sh` has no limit by default (`OS_OPEN_PR_CAP=1000`); a repo that needs one for a while sets a lower value. Merging what is ready still comes before opening more. Build in groups (one PR per group of rows); split a group when one part needs a stricter review (money, auth) so the rest is not held by it.
 
 ## 6. The controller fixes paper failures itself
 
@@ -102,7 +102,7 @@ Every feature that stores or computes per store has a per-plan cap applied to al
 
 ## 21. When code runs out, verify; stamps come from verdicts (OPTIMIZE-1221)
 
-(a) When most open rows lack a live check rather than code, run two verifiers: one browser verifier (the only agent that drives the browser) and one evidence-only verifier. More builders add nothing then.
+(a) When most open rows lack a live check rather than code, put agents on verification: one at a time in the signed-in browser, the rest evidence-only. More builders add nothing then.
 (b) The reviewer appends one line, `repo pr fullsha verdict section money`, to a verdicts file. A controller script stamps an APPROVE whose `money` field is no; a money verdict waits for the owner's native approval and is never stamped by a script.
 (c) CI proves that the test files a PR changed actually ran, so a test that is skipped, filtered out or never collected cannot count as evidence.
 (d) A Worker's gzipped bundle that reaches 95% of its budget produces a warning annotation and a job-summary line on every PR that shows the size and the headroom; the blocking check at the budget is unchanged.
@@ -144,7 +144,7 @@ Proposals for the owner, not done here: run `cycle-status.sh` from a launchd job
 - Run no suites on the shared host; CI runs them, and the builder fixes its own reds.
 - Edit with file tools; a blocked command is stopped and reported, never reshaped.
 - Spare builders fix other PRs' reviewer blocks.
-- Width is set by host load (stay under about half the load where the host stalled).
+- No fixed number (NO-CAPS-1222): one builder per independent piece of work, never two on the same files. The real limits are CI runner slots and host load (stay under about half the load where the host stalled).
 
 (c) **Reviewer.**
 - Never the author.
@@ -154,7 +154,8 @@ Proposals for the owner, not done here: run `cycle-status.sh` from a launchd job
 - A moved head is a new review.
 
 (d) **Verifiers.**
-- Exactly one drives the browser, because browser selection is shared.
+- As many as there are items to prove (NO-CAPS-1222).
+- The signed-in browser is used by one agent at a time, because browser selection is shared; the others use HTTP, API or database reads, or a headless browser.
 - Evidence verifiers prove merged items on the live system with commands anyone can re-run, read-only, and check every deploy.
 
 (e) **Visual changes.**
@@ -169,16 +170,46 @@ Proposals for the owner, not done here: run `cycle-status.sh` from a launchd job
 
 (g) **Done.** The register count script reports zero open rows other than deferred, papers-blocked or calendar-waiting ones.
 
+## 24. One rule source for every agent; lessons become proposals (ONE-WAY-ALL-AGENTS-1222)
+
+(a) Every agent works from ONE rule source: the owner's global instruction file. It is never forked by hand. Each agent gets it in one of three ways:
+   - **Byte-exact render:** the AGENTS.md copies, via `os/ops/sync-agents-md.sh`.
+   - **Pointer plus a generated block:** Hermes/Ember's persona file, between `ONE-WAY:BEGIN/END` markers, via `os/ops/render-rules-block.sh`.
+   - **Rules file put into the prompt:** the cloud hands read `HANDS_RULES_FILE`, made with `render-rules-block.sh --body`. They place it after the finding fence and before their own rules, which win on conflict. The file is operator config: rule text never enters this repo.
+(b) `os/ops/agents-sync-check.sh` reports drift across every copy. It is a dry run by default; `--apply` re-renders. It exits 1 on:
+   - a stale render or block;
+   - a missing pointer;
+   - a dispatcher that drops user settings;
+   - a source over the always-loaded byte cap;
+   - a lower file or a script default that sets another value for a rule of the source (`os/ops/rules-contradiction-check.py`: agent, verifier and PR caps, merge route, runners, who is asked, stamp carrying);
+   - a source that changed since its last record (`--record <DECISION-ID>` stores its hash with the id behind the change; `--apply` never does).
+
+   It exits 3 when a part could not be checked (a renderer, the scanner or the record failed). "The tool failed" is never reported as a match or as drift. The scripts under it follow the same rule: exit 1 is a difference that was found, exit 2 is a failure.
+
+   A report-only Stop hook runs it at the end of every session (the scan is reused for up to 30 minutes); the weekly `drift-watch.sh` runs it fresh. A true repo-specific override carries `<!-- rules-allow <rule>: reason -->`. The scan prefers silence to false alarms, so a clean run does not prove that no conflict exists.
+
+   `os/ops/hooks/protect-global-rules.sh` is opt-in: it denies hand edits of the generated copies, and an edit of the source without a recorded decision id. It covers the edit tools only; the hash record finds a change made any other way. The owner switches it on with `os/ops/install-hooks.sh --with protect-global-rules`.
+(c) Lessons are mined from signals that carry them, not only from tool traces. `os/ops/lesson-digest.sh` writes them weekly as proposals, each with an evidence pointer, a target layer and an enforcer (or "stated-only"). It has no LLM and no network, and its output stays local. Sources:
+   - what the owner typed in sessions (headless briefs excluded);
+   - the private decisions log;
+   - reviewer BLOCK verdicts;
+   - unindexed memory lessons;
+   - instincts seen in 2+ projects.
+
+   Only an approved proposal is written into the rule source, with its decision id; the renders then carry it to every agent.
+(d) Nightly learning jobs run under `caffeinate -i`. A job fired in a short maintenance wake no longer sleeps with the Mac halfway through: 2026-12-21's extractor ran from 06:00 to 14:47 for that reason. The extractor's model call is bounded and kills its whole process group. Its digest samples evenly across each session instead of reading only the first 200 lines.
+
 ## Ebda wiring (enforcers, constitution rule 2)
 
 | Part | Enforcer | State |
 |---|---|---|
 | 2. Cheap preflight + repo-wide guards | ebda-store `scripts/ci/preflight.sh` + PR body check requiring `## Preflight` (warn-only first) | being added (2026-12-16) |
 | 3, 4. CI-first chain, same-head stamp, one chain per PR | `os/ops/pr-chain.sh` | added with this change (controller script, not yet in CI) |
-| 5. Open-PR cap 20 non-draft + `WT_PRIORITY=p1` | `os/ops/new-task-worktree.sh`, `os/tests/open-pr-cap.test.sh` (M05, CAP-P1-1216) | enforced |
+| 5. No open-PR cap (NO-CAPS-1222) | `os/ops/new-task-worktree.sh`, `os/config/os.env`, `os/tests/open-pr-cap.test.sh`; `os/ops/rules-contradiction-check.py` reports a default that brings a cap back | default 1000 = off (2026-12-22) |
 | 21 (a-d) | controller script `ebda-auto-stamp.sh` (+ test); the CI check that changed test files ran; the bundle-budget warning at 95% in `scripts/ci/worker-startup-budget.mjs` (with a threshold test) | being added (2026-12-21) |
 | 22 (a) | ebda-store repo ruleset `ebda-store-merge-queue` (merge_queue: min 3, max 5 merge, build 5, wait 5 min), set 2026-12-21 | enforced by GitHub |
 | 22 (b, c, e) | ebda-store `ci.yml` merge_group-only lanes, `.github/ai-review/target.mjs` + `tests/unit/pr-target-retired.test.ts`, `ops/pipeline-measure.mjs` (store#1641, #1647) | being added (2026-12-21) |
+| 24 | `os/ops/agents-sync-check.sh` + `os/ops/lib/__tests__/agents-sync-check.test.sh` (Stop hook, report-only); `os/cloud/hands/test/rules-section.test.mjs`; launchd `lesson-digest` | added with this change (2026-12-22) |
 | 1, 6-15, 22 (d) | controller procedure (`loop/LOOP.md`), agent memory `feedback-delivery-flow-optimized-flow-opt-1` | stated-only |
 
-Decisions: FLOW-OPT-1-1216, CAP-P1-1216, HEAVY-ON-CI-1216, VERIFIER-2-1216, ASK-AHMAD-AT-ONCE-1216, OPTIMIZE-1221, MERGE-BATCH-1221, CANON-NOW-1221, ASAP-1221, MORE-HANDS-1221 (DECISIONS.md).
+Decisions: FLOW-OPT-1-1216, CAP-P1-1216, HEAVY-ON-CI-1216, VERIFIER-2-1216, ASK-AHMAD-AT-ONCE-1216, OPTIMIZE-1221, MERGE-BATCH-1221, CANON-NOW-1221, ASAP-1221, MORE-HANDS-1221, NO-CAPS-1222 (supersedes the numbers in CAP-P1-1216, VERIFIER-2-1216 and MORE-HANDS-1221), ONE-TRUTH-1222 (DECISIONS.md).

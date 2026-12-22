@@ -64,6 +64,14 @@ export async function buildContainerEnv(env: Partial<Env>, runId: string, ghToke
   }
   if (ghTokens) out.HANDS_GH_TOKENS = JSON.stringify(ghTokens);
   else out.GH_TOKEN = env.HANDS_GH_TOKEN!;
+  // HANDS-RULES-SECRET-1222: the owner's shared rules (render-rules-block.sh --hands, <= 4.8 KB). Optional: unset = no rules section.
+  // entrypoint.sh writes it to a private file and exports HANDS_RULES_FILE.
+  if (env.HANDS_RULES && !isPlaceholder(env.HANDS_RULES)) out.HANDS_RULES = env.HANDS_RULES;
+  // set but blank = a refused render was piped into the secret: the job still runs, but not silently without its rules
+  if (env.HANDS_RULES !== undefined && !env.HANDS_RULES.trim()) {
+    delete out.HANDS_RULES;
+    console.warn('HANDS_RULES is set but empty; this job runs WITHOUT the shared rules (render to a file first, then set the secret)');
+  }
   return out;
 }
 

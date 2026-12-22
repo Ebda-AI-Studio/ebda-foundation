@@ -3,7 +3,7 @@
 #
 #   drain.sh --repo OWNER/NAME --dir CHECKOUT [--gate PATH] [--hold-risky] [--name N] [--interval S]
 #            [--stall-min 60] [--held-min 120] [--max-wait-min 20] [--main-workflow CI|none] [--review-workflow "AI review"] [--max-ahead 3] [--starve-min 20] [--freeze] [--thaw-top 10] [--max-builders 2] [--once]
-#            --max-builders N (default OS_MAX_BUILDERS=2, constitution M05): at most N PRs are healed (cancelled runs re-run) per cycle.
+#            --max-builders N (default OS_MAX_BUILDERS=2; a limit on CI re-runs, not on builder agents): at most N PRs are healed (cancelled runs re-run) per cycle.
 #
 # Every cycle: list open PRs into main that are green and mergeable, and merge each through the merge gate (head pinned, three
 # consecutive polls, explicit required checks: never `gh pr merge` directly). With --hold-risky a PR labelled `risky-path` (set by

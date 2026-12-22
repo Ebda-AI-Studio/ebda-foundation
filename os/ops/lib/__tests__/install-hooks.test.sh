@@ -76,7 +76,22 @@ rm -rf "$H2"
 H3="$(new_home)"
 HOME="$H3" bash "$SCRIPT" >/dev/null 2>&1 && ok "creates settings.json when absent" || no "creates settings.json when absent"
 [ -f "$H3/.claude/settings.json" ] && ok "settings.json exists after run" || no "settings.json exists after run"
+grep -q 'protect-global-rules' "$H3/.claude/settings.json" && no "the opt-in hook was switched on by a routine install" || ok "a routine install leaves the opt-in hook off"
 rm -rf "$H3"
+
+# --with <name>: the owner's one command. Registers only that hook, executable, on the edit tools, once, and it really denies
+H4="$(mktemp -d)"; mkdir -p "$H4/.claude"
+echo '{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"/pre/existing.sh"}]}]}}' > "$H4/.claude/settings.json"
+HOME="$H4" bash "$SCRIPT" --with protect-global-rules >/dev/null 2>&1; HOME="$H4" bash "$SCRIPT" --with protect-global-rules >/dev/null 2>&1
+got="$(jq -c '[.hooks.PreToolUse[] | [.matcher, (.hooks[0].command | split("/") | last), .hooks[0].timeout]]' "$H4/.claude/settings.json")"
+[ "$got" = '[[null,"existing.sh",null],["Edit|Write|MultiEdit","protect-global-rules.sh",10]]' ] && ok "--with adds only that hook, once, and keeps the rest" || no "--with registration: $got"
+hook="$(jq -r '.hooks.PreToolUse[1].hooks[0].command' "$H4/.claude/settings.json")"
+jq -cn --arg p "$H4/AGENTS.md" '{tool_name:"Write",tool_input:{file_path:$p,content:"x"}}' | HOME="$H4" EBDA_OS_LOCAL_ENV=/dev/null "$hook" >/dev/null 2>&1; rc=$?
+[ "$rc" = 2 ] && ok "the registered command runs as installed and denies" || no "registered command exit $rc, expected 2"
+before="$(cat "$H4/.claude/settings.json")"
+HOME="$H4" bash "$SCRIPT" --with nonsense >/dev/null 2>&1 && no "unknown opt-in name accepted" || ok "an unknown opt-in name is refused"
+[ "$(cat "$H4/.claude/settings.json")" = "$before" ] && ok "a refused name changes nothing" || no "a refused name changed settings"
+rm -rf "$H4"
 
 echo; echo "install-hooks: $_pass passed, $_fail failed"
 [ "$_fail" -eq 0 ]

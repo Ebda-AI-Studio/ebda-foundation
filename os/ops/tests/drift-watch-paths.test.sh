@@ -25,5 +25,22 @@ grep -q 'com.ebda.os.optjob' "$T/out2" && fail "opt-in job reported although not
 grep -q 'TEMPLATE-MISSING' "$T/out2" && fail "flag column read as part of the template path" || pass "flag column is not part of the template path"
 run_dw OS_OPT_TEST=1
 grep -q 'PLIST-MISSING: com.ebda.os.optjob' "$T/out2" && pass "opted-in job that is not installed is reported (must fire)" || { fail "opted-in job not reported"; cat "$T/out2"; }
+# ONE-TRUTH-1222: the weekly job runs the rule-source check. Must fire: a lower file with another value. Must not fire once it is fixed.
+S="$T/home/.claude"; mkdir -p "$T/home/Desktop/projects/app"
+printf '%s\n' '- CI runs on GitHub-hosted runners; merge ONLY via the gate; stamp carrying is OFF.' '<!-- POLICY:BEGIN -->' 'ask.other=default' 'team.builders=nocap' \
+  'team.verifiers=nocap' 'pr.softcap=nocap' '<!-- POLICY:END -->' '## 1. a' '## 2. b' '## 3. c' '## 4. d' > "$S/CLAUDE.md"
+export RULES_SOURCE_MIN=60; mkdir -p "$S/scripts/lib"; cp "$OPS/sync-agents-md.sh" "$S/scripts/"; cp "$OPS/lib/rules-source.py" "$S/scripts/lib/"
+echo 'Soft cap: 25 open PRs per repo.' > "$T/home/Desktop/projects/app/CLAUDE.md"
+run_dw
+grep -q 'RULES: CONFLICT \[pr-cap\].*app/CLAUDE.md:1' "$T/out2" && pass "a rule conflict is reported by the weekly job (must fire)" || { fail "rule conflict not reported"; cat "$T/out2"; }
+echo '# app' > "$T/home/Desktop/projects/app/CLAUDE.md"; run_dw
+grep -q 'RULES: CONFLICT' "$T/out2" && fail "conflict still reported after the fix" || pass "no conflict once the file is fixed (must not fire)"
+# a rule check that fails without a DRIFT/FAIL row, or ends 0 without its result line, is reported (must fire)
+W="$T/dw"; mkdir -p "$W"; cp -R "$OPS/lib" "$W/"; cp "$OPS/drift-watch.sh" "$W/"
+for body in 'exit 1' 'exit 0' 'echo boom; exit 3'; do
+  echo "$body" > "$W/agents-sync-check.sh"
+  env HOME="$T/home" OS_STATE_DIR="$T/state" OS_PROJECTS_DIR="$T/home/Desktop/projects" OS_ORGS=Ebda-AI-Studio OS_HOME="$F" OS_LAUNCHD_PREFIX=com.ebda.os EBDA_OS_LOCAL_ENV="$T/none.env" bash "$W/drift-watch.sh" >"$T/out3" 2>&1
+  grep -q 'RULES: agents-sync-check.sh gave no usable answer' "$T/out3" && pass "rule check '$body' is reported (must fire)" || { fail "rule check '$body' counted as clean"; cat "$T/out3"; }
+done
 echo "drift-watch-paths: $_pass passed, $_fail failed"
 [ "$_fail" = 0 ]

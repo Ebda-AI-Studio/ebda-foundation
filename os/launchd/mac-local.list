@@ -7,6 +7,7 @@ workspace-hygiene	ops/launchd/com.ebda.os.workspace-hygiene.plist
 graph-backfill	ops/launchd/com.ebda.os.graph-backfill.plist
 instinct-extract	ops/launchd/com.ebda.os.instinct-extract.plist
 session-mining	ops/launchd/com.ebda.os.session-mining.plist
+lesson-digest	ops/launchd/com.ebda.os.lesson-digest.plist
 token-scope-audit	ops/launchd/com.ebda.os.token-scope-audit.plist	optin=OS_TOKEN_SCOPE_AUDIT
 os-selftest	ops/launchd/com.ebda.os.os-selftest.plist
 hands-mac-local	cloud/hands/providers/launchd/com.ebda.os.hands-mac-local.plist	optin=OS_HANDS_LOCAL

@@ -40,7 +40,7 @@ The AI OS layer of ebda-foundation: the operating tooling that every business (E
 | `ops/*.sh` + docs/assets | 111 |
 | `ops/lib/` | 59 (+ 50 in `lib/__tests__/`) |
 | `ops/tests/` | 33 (+ 2 fixtures) |
-| `ops/hooks/` | 10 |
+| `ops/hooks/` | 14 |
 | `ops/git-hooks/` | 1 |
 | `ops/remediation/` | 8 |
 | `ops/launchd/` | 37 |
@@ -148,6 +148,7 @@ Every job the previous OS ran (the 34 plist templates plus `launchd/unported-job
 | sentry-stale-watch | KEEP-MAC | sentry-stale-watch | stays on the Mac until the brain's `sentry-stale` is configured for the same Sentry org; then a later PR may drop it (ruling INSTALL-1) |
 | services-watch | PORT-BRAIN | services | HTTP probes; brain health.ts covers only 2 URLs |
 | session-mining | KEEP-MAC | session-mining | claude CLI over local session files |
+| lesson-digest | KEEP-MAC | lesson-digest | weekly (Sunday morning, under `caffeinate -i`): deterministic lesson proposals from local session files, the private decisions log (`OS_DECISIONS_FILE`), reviewer verdict files, memory and the instinct store; no LLM, no network; output stays local (ONE-WAY-ALL-AGENTS-1222) |
 | token-scope-audit | KEEP-MAC | token-scope-audit | weekly: reads local launchd plists, settings.json env, shell profiles and the wrangler login for agent-reachable production write credentials (canon D02-013); opt-in via `OS_TOKEN_SCOPE_AUDIT=1` |
 | usage-sentinel | DROP | - | usage guard removed for good (Ahmad 2026-12-01), job launchctl-disabled; not installed |
 | workspace-hygiene | KEEP-MAC | workspace-hygiene | local worktrees and disk |

@@ -11,7 +11,8 @@ fail() { echo "FAIL: $1"; _fail=$((_fail+1)); }
 run() { HOME="$T" bash "$OPS/sync-agents-md.sh" "$@"; }
 
 mkdir -p "$T/.claude"
-printf '# rules\nmemory: `~/.claude/projects/x/memory/`\n' > "$T/.claude/CLAUDE.md"
+src() { printf '# rules\nmemory: `~/.claude/projects/x/memory/`\n## 1. who\n## 2. how\n## 3. constitution\n## 4. pointers\n' > "$T/.claude/CLAUDE.md"; }
+src; export RULES_SOURCE_MIN=60   # small fixture; the real minimum is proven in case 6
 
 # 1. drift on a fresh HOME: --check exits 1 and writes nothing
 run --check >/dev/null; rc=$?
@@ -38,6 +39,43 @@ grep -q -- '- new rule' "$T/.codex/AGENTS.md" && pass "edit propagated" || fail 
 rm "$T/.claude/CLAUDE.md"
 run >/dev/null 2>&1; rc=$?
 [ "$rc" -eq 2 ] && pass "missing source exits 2" || fail "missing source rc=$rc, want 2"
+
+# 6. an empty or cut-off source never replaces the good copies: exit 2, both files as they were; --check does not call it a match
+sums() { cat "$T/AGENTS.md" "$T/.codex/AGENTS.md" | cksum; }
+src; run >/dev/null; before="$(sums)"
+refused() {
+  run >/dev/null 2>&1; rc=$?; run --check >/dev/null 2>&1; crc=$?
+  { [ "$rc" -eq 2 ] && [ "$crc" -eq 2 ] && [ "$(sums)" = "$before" ]; } && pass "$1: refused, both copies kept" || fail "$1: rc=$rc check=$crc"
+}
+: > "$T/.claude/CLAUDE.md"; refused "empty source"
+printf '# rules\n## 1. who\n## 2. how\n- a rule that is long enough to pass the size check of this fixture\n' > "$T/.claude/CLAUDE.md"; refused "source cut off after section 2"
+src; printf '%s' 'half a li' >> "$T/.claude/CLAUDE.md"; refused "source cut off in the middle of a line"
+src; unset RULES_SOURCE_MIN; refused "source under the real minimum size"; export RULES_SOURCE_MIN=60
+# 7. a copy that cannot be written fails loud and stays whole
+echo '- newer rule' >> "$T/.claude/CLAUDE.md"
+if [ "$(id -u)" != 0 ]; then
+  chmod 555 "$T/.codex"; run >/dev/null 2>&1; rc=$?; chmod 755 "$T/.codex"
+  { [ "$rc" -eq 2 ] && ! grep -q 'newer rule' "$T/.codex/AGENTS.md" && grep -q '## 4. pointers' "$T/.codex/AGENTS.md"; } && pass "unwritable target: exit 2, old copy kept" || fail "unwritable target rc=$rc"
+fi
+
+# 8. "could not compare" is exit 2, never exit 1 (= drift) and never 0
+mkdir -p "$T/bin"; printf '#!/bin/sh\nexit 1\n' > "$T/bin/mktemp"; chmod +x "$T/bin/mktemp"
+src; run >/dev/null; before="$(sums)"
+out=$(PATH="$T/bin:$PATH" run --check 2>&1); crc=$?; PATH="$T/bin:$PATH" run >/dev/null 2>&1; rc=$?
+{ [ "$crc" -eq 2 ] && [ "$rc" -eq 2 ] && ! grep -q '^drift:' <<<"$out" && [ "$(sums)" = "$before" ]; } && pass "no temp file: exit 2, copies kept" || fail "no temp file: check=$crc write=$rc"
+mv "$T/AGENTS.md" "$T/kept"; mkdir "$T/AGENTS.md"; run --check >/dev/null 2>&1; rc=$?; rmdir "$T/AGENTS.md"; mv "$T/kept" "$T/AGENTS.md"
+[ "$rc" -eq 2 ] && pass "a copy that cannot be compared: exit 2" || fail "uncomparable copy rc=$rc, want 2"
+
+# 9. a copy that is the source itself (link): refused before anything is written, the other copy included
+for kind in symlink hardlink; do
+  src; run >/dev/null; echo '- newest rule' >> "$T/.claude/CLAUDE.md"; before="$(cksum < "$T/.claude/CLAUDE.md")"; other="$(cksum < "$T/AGENTS.md")"
+  rm "$T/.codex/AGENTS.md"
+  if [ $kind = symlink ]; then ln -s ../.claude/CLAUDE.md "$T/.codex/AGENTS.md"; else ln "$T/.claude/CLAUDE.md" "$T/.codex/AGENTS.md"; fi
+  out=$(run 2>&1); rc=$?; run --check >/dev/null 2>&1; crc=$?
+  { [ "$rc" -eq 2 ] && [ "$crc" -eq 2 ] && grep -q 'is the source itself' <<<"$out" && [ "$(cksum < "$T/.claude/CLAUDE.md")" = "$before" ] && [ "$(cksum < "$T/AGENTS.md")" = "$other" ]; } \
+    && pass "copy is a $kind to the source: refused, nothing written" || fail "$kind to the source: rc=$rc check=$crc $out"
+  rm "$T/.codex/AGENTS.md"
+done
 
 echo "── $_pass passed, $_fail failed ──"
 [ "$_fail" -eq 0 ]

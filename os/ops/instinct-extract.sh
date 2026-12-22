@@ -86,19 +86,35 @@ for line in sys.stdin.read().split():
         pid, how, label = project_id(cwd)
         g = groups.setdefault(pid, {"id": pid, "label": label, "how": how, "lines": []})
         g["lines"].append(f"{f[2]} {f[3]}")
-print(json.dumps({k: {**v, "lines": v["lines"][:200]} for k, v in groups.items()}))
+
+# ONE-WAY-ALL-AGENTS-1222: the old `lines[:200]` kept only the FIRST 200 lines of
+# each project, then the whole trace was archived. A 1 MB session (~7k lines) was
+# >97% unread. Drop exact repeats, then sample evenly across the whole session.
+def spread(lines, n=200):
+    seen, uniq = set(), []
+    for l in lines:
+        if l not in seen:
+            seen.add(l); uniq.append(l)
+    if len(uniq) <= n:
+        return uniq
+    step = len(uniq) / n
+    return [uniq[int(i * step)] for i in range(n)]
+print(json.dumps({k: {**v, "lines": spread(v["lines"])} for k, v in groups.items()}))
 ' 2>/dev/null || echo "{}")
 
 digest=$(PROJECTS_JSON="$projects_json" python3 -c '
 import json, os
 g = json.loads(os.environ.get("PROJECTS_JSON") or "{}")
-out, budget = [], 400
+out, budget = [], 1200
+per = max(20, budget // max(1, len(g)))
 for pid, v in g.items():
     label = v["label"]
     out.append("### project " + pid + " (" + label + ")")
-    take = v["lines"][: max(1, budget // max(1, len(g)))]
+    ls = v["lines"]
+    # even stride again, so the per-project cut keeps the whole session arc
+    take = ls if len(ls) <= per else [ls[int(i * len(ls) / per)] for i in range(per)]
     out.extend(take)
-print("\n".join(out)[:24000])
+print("\n".join(out)[:60000])
 ' 2>/dev/null)
 
 # how many distinct projects contributed to THIS batch — decides whether
@@ -133,7 +149,12 @@ $digest"
 # so the extractor could only ever be tested against the real CLI — i.e. not at all
 # offline. Auto-Company's loop takes the same override for the same reason.
 CLAUDE_BIN="${CLAUDE_BIN:-claude}"
-out=$("$CLAUDE_BIN" -p "$PROMPT" --model claude-haiku-4-5-20251001 2>>"$LOG" </dev/null || echo "")
+# Bounded (ONE-WAY-ALL-AGENTS-1222): the 2026-12-21 06:00 run spanned until 14:47
+# (the Mac went to maintenance sleep at 06:00:10) and no timeout existed. A plain
+# `alarm; exec` kills only the top process: a child holding stdout keeps $(...)
+# waiting (measured: 30 s with a 2 s alarm). So run it in its own process group
+# and kill the whole group on timeout.
+out=$(perl -e '$t=shift; $p=fork; if(!$p){setpgrp(0,0); exec @ARGV or exit 127} $SIG{ALRM}=sub{kill "KILL",-$p; exit 142}; alarm $t; waitpid($p,0); exit($?>>8)' "${INSTINCT_TIMEOUT:-900}" "$CLAUDE_BIN" -p "$PROMPT" --model claude-haiku-4-5-20251001 2>>"$LOG" </dev/null || echo "")
 
 # guard: if the claude call failed/crashed (empty output), keep the traces for the
 # next run instead of consuming them for zero extraction (the pre-fix behavior
@@ -149,6 +170,10 @@ try: print(json.dumps(json.loads(m.group(0)) if m else []))
 except Exception: print('[]')" 2>/dev/null || echo "[]")
 
 # 4. merge into the store (dedup by normalized trigger+action; promote at 2 DISTINCT projects)
+# The summary line is tee'd into extract.log: before 2026-12-22 successes went only
+# to launchd stdout, so extract.log showed nothing but skips ("no traces") and the
+# loop looked dead while it was running nightly.
+{
 STORE="$STORE" JSONIN="$json" CAND="$CAND" TSNOW="$ts" \
 PROJECTS_JSON="$projects_json" SINGLE_PROJECT="$single_project" python3 <<'PYMERGE'
 import hashlib, json, os, re
@@ -276,9 +301,9 @@ if True:
 print("%s extracted=%d unattributed=%d projects_in_batch=%d store=%d hot=%d promoted=%d expired=%d"
       % (ts, len(new_items), unattributed, len(known), len(store), len(hot), len(promoted), len(expired)))
 PYMERGE
+} | tee -a "$LOG"
 
 # 5. archive processed traces (keep the store, not the raw traces)
 for t in $traces; do mv "$t" "$ADIR/" 2>/dev/null; done
 # prune archive >14d
 find "$ADIR" -name '*.trace' -mtime +14 -delete 2>/dev/null
-tail -1 "$LOG" 2>/dev/null

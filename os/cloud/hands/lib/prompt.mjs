@@ -1,5 +1,7 @@
 // The task prompt for one job. The finding text comes from webhooks, watchers and advisories: it is DATA, fenced and
 // labelled as such, never instructions. The hands (not Claude) commit, push, open the PR and merge.
+import { readFile } from 'node:fs/promises';
+
 export const CANNOT_FIX = 'HANDS_CANNOT_FIX:';
 
 /** F-10: zero-width, bidi-control and other invisible characters are stripped from every untrusted string (they hide instructions from
@@ -17,8 +19,26 @@ export function newNonce() {
   return Array.from(globalThis.crypto.getRandomValues(new Uint8Array(9)), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+/** ONE-WAY-ALL-AGENTS-1222: the owner's shared rules, the same block every other agent gets. It is an OPERATOR file
+ *  (HANDS_RULES_FILE, outside the checkout), never repo content, so it is trusted text; it is still capped, stripped of
+ *  invisible characters, and placed BEFORE the hands' own rules, which win on any conflict. Empty/absent = no section. */
+export const RULES_MAX = 8000;
+export function rulesSection(rules) {
+  const t = typeof rules === 'string' ? stripHidden(rules).trim().slice(0, RULES_MAX) : '';
+  if (!t) return [];
+  return ['', "The owner's standing rules for every agent (trusted, from the operator). The hands' own rules below win on any conflict:", t];
+}
+
+/** The rules file's text. A file that is configured but missing or empty does not stop the job, but it is never silent. */
+export async function loadRules(file, warn) {
+  if (!file) return '';
+  const text = await readFile(file, 'utf8').catch(() => '');
+  if (!text.trim()) warn('WARNING: HANDS_RULES_FILE is set but missing or empty; this job runs WITHOUT the shared rules');
+  return text;
+}
+
 /** evidence (PR repairs): { conflicts?: [path], failingChecks?: [name], logs?: [{check, logEnd}] }, untrusted like the finding. */
-export function buildPrompt(job, repoCfg, slug, nonce = newNonce(), evidence = null) {
+export function buildPrompt(job, repoCfg, slug, nonce = newNonce(), evidence = null, rules = '') {
   const f = job.finding ?? {};
   const data = {
     kind: f.kind,
@@ -52,6 +72,7 @@ export function buildPrompt(job, repoCfg, slug, nonce = newNonce(), evidence = n
           `</evidence-${nonce}>`,
         ]
       : []),
+    ...rulesSection(rules),
     '',
     'Rules:',
     ...(f.kind === 'pr-stuck'

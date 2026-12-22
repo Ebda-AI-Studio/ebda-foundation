@@ -40,8 +40,8 @@ os_config_load() {
   : "${OS_PERSONAL_OWNER:=voidengineer-911}"
   OS_MONEY_STATUS_CREATORS="${OS_MONEY_STATUS_CREATORS-$OS_PERSONAL_OWNER}"   # unset -> the personal owner; EMPTY stays empty (the drain then refuses every risky PR)
   : "${OS_NONFORCE_BUSINESS_DIRS:=Ebda-AI-Studio Whisky-11 Personal}"
-  : "${OS_OPEN_PR_CAP:=20}"      # constitution M05 + CAP-P1-1216: NON-DRAFT open PRs per repo before new-task-worktree.sh refuses
-  : "${OS_MAX_BUILDERS:=2}"      # constitution M05: builders (heal reruns) the drain runs per cycle
+  : "${OS_OPEN_PR_CAP:=1000}"    # constitution M05: no cap on open PRs (PR-CAP-OFF-1221, NO-CAPS-1222); a lower value makes new-task-worktree.sh refuse above it
+  : "${OS_MAX_BUILDERS:=2}"      # PRs the drain heals (CI re-runs) per cycle; not a limit on builder agents
   OS_ORG="${OS_ORGS%% *}"
   OS_BILLED_ORGS=""   # the orgs only (OS_ORGS minus the personal account): what billing and GHAS checks iterate
   for _o in $OS_ORGS; do [ "$_o" = "$OS_PERSONAL_OWNER" ] || OS_BILLED_ORGS="${OS_BILLED_ORGS:+$OS_BILLED_ORGS }$_o"; done

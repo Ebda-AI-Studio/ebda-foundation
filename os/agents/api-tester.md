@@ -311,8 +311,7 @@ GET /api/users/invalid-id
 # Start dev server first
 npm run dev
 
-# Run all API tests
-npm run test:api
+# The API test suite runs in GitHub CI on the pushed head, not on the Mac
 
 # Test specific endpoint
 curl -v http://localhost:3000/api/[endpoint]

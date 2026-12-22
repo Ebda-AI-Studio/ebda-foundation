@@ -275,7 +275,7 @@ const onSubmit = useCallback(() => handleSubmit(data), [data]);
 
 ## Recommended Tools
 
-- **Bundle analysis:** `npm run build && npx @next/bundle-analyzer`
+- **Bundle analysis:** `@next/bundle-analyzer` output from a CI build (no builds on the Mac)
 - **Lighthouse:** `npx lighthouse https://your-site.com`
 - **Query profiling:** Enable slow query log in database
 ```

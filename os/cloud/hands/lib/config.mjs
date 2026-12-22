@@ -76,6 +76,8 @@ export async function loadConfig(env = process.env) {
   cfg.testHome = env.HANDS_TEST_HOME ?? (cfg.testUser ? `/home/${cfg.testUser}` : '');
   cfg.sandboxHome = env.HANDS_SANDBOX_HOME ?? (cfg.sandboxUser ? `/home/${cfg.sandboxUser}` : env.HOME);
   cfg.gitleaks = env.HANDS_GITLEAKS ?? '';
+  // ONE-WAY-ALL-AGENTS-1222: rendered shared rules (render-rules-block.sh --body); an operator path, never from the config JSON
+  cfg.rulesFile = env.HANDS_RULES_FILE ?? '';
   cfg.osRepoSlug = env.OS_REPO_SLUG ?? '';
   cfg.usageState = env.USAGE_STATE ?? (env.OS_STATE_DIR ? join(env.OS_STATE_DIR, 'usage') : '');
   cfg.usageSnapshot = env.USAGE_SNAPSHOT ?? (cfg.sandboxed ? '' : join(homedir(), '.claude', 'usage-snapshot.json'));

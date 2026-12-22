@@ -28,9 +28,9 @@ Run `bash os/ops/loop-status.sh`; check main CI (`gh run list -R <repo> --branch
 ## Each cycle
 
 1. **Re-triage.** Sources: newest `business/ebda/audits/*still-open*.md` (under `~/Desktop/projects/Ebda-AI-Studio/`) + the FOUND list in `loop/REGISTER.md` + open `review-finding` issues. Check every item against `origin/main` (grep/`git log -S`) and open PRs (`gh pr list`); drop what is done, mark what an open PR covers, keep the rest. Bucket by theme, order **money > auth > data > ops > UX**. Record the result in REGISTER.md (append; do not rewrite other sections).
-2. **Dispatch.** One builder per theme, `model: "sonnet"` (Opus only for money/security design), max 2 tracks at once. Every brief carries these rules:
+2. **Dispatch.** One builder per theme, `model: "sonnet"` (Opus only for money/security design). Every brief carries these rules:
    - worktree via `~/.claude/scripts/new-task-worktree.sh <repo> <feat|fix>/<task>`; deps via `wt-deps.sh`, never `npm ci`
-   - one themed PR into `main`, never stacked; a test that fails on the old code
+   - add to the theme's open group PR into `main` (a new PR only for a money/auth change or a new theme), never stacked; a test that fails on the old code
    - foundation first: add the rule/token/guard/standard to ebda-foundation, then consume it (LOOP.md step 4)
    - the anti-slop standard (LOOP.md); docs in the same PR (documentation parity)
    - no `--no-verify`, no `git stash pop`, `git add` specific paths, kill only PIDs you started

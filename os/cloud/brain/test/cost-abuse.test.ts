@@ -2,7 +2,7 @@
 // F-11, F-12, F-13, F-14. Each test is the audit's proving test.
 import { env } from 'cloudflare:workers';
 import { runInDurableObject, SELF } from 'cloudflare:test';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { BrainDO } from '../src/brain-do';
 import { HAIKU_KINDS, modelFor } from '../src/brain-do';
 import type { Env } from '../src/env';
@@ -177,6 +177,25 @@ describe('F-06 / F-06b: the container env and the per-run credentials', () => {
     expect(Object.keys(api)).not.toContain('HANDS_USAGE_THRESHOLD_PCT');
     const max = await buildContainerEnv({ ...base, HANDS_CLAUDE_AUTH: 'max', CLAUDE_CODE_OAUTH_TOKEN: 'o' }, 'run_1', null);
     expect(max.HANDS_USAGE_THRESHOLD_PCT).toBe('80');
+  });
+  it('HANDS-RULES-SECRET-1222: the HANDS_RULES secret reaches the container only when set (optional, never required)', async () => {
+    const off = await buildContainerEnv({ ...base, HANDS_ANTHROPIC_API_KEY: 'sk-test', HANDS_API_SPEND_LIMIT_USD: '150' }, 'run_1', null);
+    expect(Object.keys(off)).not.toContain('HANDS_RULES');
+    const on = await buildContainerEnv({ ...base, HANDS_ANTHROPIC_API_KEY: 'sk-test', HANDS_API_SPEND_LIMIT_USD: '150', HANDS_RULES: 'RULE-1' }, 'run_1', null);
+    expect(on.HANDS_RULES).toBe('RULE-1');
+  });
+  it('an EMPTY HANDS_RULES secret (a refused render piped into the secret) is logged, not silent; an unset one is not', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const api = { ...base, HANDS_ANTHROPIC_API_KEY: 'sk-test', HANDS_API_SPEND_LIMIT_USD: '150' };
+      await buildContainerEnv(api, 'run_1', null);
+      expect(warn).not.toHaveBeenCalled();
+      const e = await buildContainerEnv({ ...api, HANDS_RULES: '\n' }, 'run_1', null);
+      expect(Object.keys(e)).not.toContain('HANDS_RULES');
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('HANDS_RULES is set but empty'));
+    } finally {
+      warn.mockRestore();
+    }
   });
   it('max mode: the OAuth token and no API key', async () => {
     const e = await buildContainerEnv({ ...base, HANDS_CLAUDE_AUTH: 'max', CLAUDE_CODE_OAUTH_TOKEN: 'o' }, 'run_1', null);

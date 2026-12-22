@@ -74,16 +74,18 @@ Creates/updates:
 
 ## Server Management
 
-If the dev server needs restart after code changes:
-```bash
-# Kill existing server on port
-lsof -ti:{PORT} | xargs kill -9 2>/dev/null || true
+Stop only a server you started yourself, by the PID you recorded when you started it. If the port is held by a process you did not start, do not kill it: use another port or report it.
 
-# Restart
-{DEV_SERVER_CMD} &
+```bash
+# Start, and record the PID
+{DEV_SERVER_CMD} > .claude/audits/dev-server.log 2>&1 &
+echo $! > .claude/audits/dev-server.pid
 
 # Wait for ready
 sleep 3
+
+# Restart or finish: read the PID from dev-server.pid, then stop that PID only
+kill <that PID>
 ```
 
 ## Success Criteria

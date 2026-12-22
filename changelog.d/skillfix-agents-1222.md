@@ -1,0 +1,1 @@
+- SKILLFIX-1222 (os/agents, os/skills/ebda-loop): agent and skill text now agrees with the global rules: no two-track limit in the loop, group PRs, types/tests/builds read from GitHub CI on the pushed head, the QA orchestrator stops only the server PID it started, and the three browser agents list the Claude in Chrome tools they use.

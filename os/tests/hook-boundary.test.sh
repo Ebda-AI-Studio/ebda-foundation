@@ -91,6 +91,10 @@ deny  action-table "stripe refunds create" "$(bash_p 'stripe refunds create --ch
 deny  action-table "a piped shell (code from a pipe)" "$(bash_p 'echo x | sh')"
 allow action-table "git status" "$(bash_p 'git status')"
 
+# protect-global-rules (opt-in): generated rule copies are never edited by hand (full cases: os/ops/tests/protect-global-rules.test.sh)
+deny  protect-global-rules "an edit to the generated home AGENTS.md" "$(payload Write file_path "$HOME/AGENTS.md")"
+allow protect-global-rules "an edit to a repo's own AGENTS.md" "$(payload Write file_path "$T/repo/AGENTS.md")"
+
 # warn-agent-no-model is advisory by design: it must WARN (stdout message) and still exit 0
 out="$(payload Agent prompt x | bash "$H/warn-agent-no-model.sh" 2>&1)"; rc=$?
 { [ "$rc" = 0 ] && grep -q "subagent without model" <<<"$out"; } && ok "warn-agent-no-model warns on an Agent call with no model (exit 0)" || no "warn-agent-no-model did not warn (rc=$rc)"

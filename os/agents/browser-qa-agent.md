@@ -1,7 +1,7 @@
 ---
 name: browser-qa-agent
-description: Navigates running web applications via Chrome integration to find UI bugs, console errors, and UX issues. Uses /chrome tools to interact with localhost or deployed apps.
-tools: Read, Bash, Glob, Grep
+description: Navigates running web applications via Chrome integration to find UI bugs, console errors, and UX issues. Uses the Claude in Chrome tools to interact with localhost or deployed apps.
+tools: Read, Write, Bash, Glob, Grep, mcp__claude-in-chrome__tabs_context_mcp, mcp__claude-in-chrome__tabs_create_mcp, mcp__claude-in-chrome__tabs_close_mcp, mcp__claude-in-chrome__navigate, mcp__claude-in-chrome__computer, mcp__claude-in-chrome__read_page, mcp__claude-in-chrome__find, mcp__claude-in-chrome__form_input, mcp__claude-in-chrome__get_page_text, mcp__claude-in-chrome__read_console_messages, mcp__claude-in-chrome__read_network_requests, mcp__claude-in-chrome__resize_window, mcp__claude-in-chrome__gif_creator
 model: sonnet
 ---
 
@@ -62,20 +62,22 @@ Create `.claude/audits/AUDIT_BROWSER_QA.md` with:
 [Prioritized list of fixes]
 ```
 
-## Chrome Commands Reference
+## Chrome Tools
 
-Use these in your testing:
-- Navigate: "go to [URL]"
-- Click: "click the [element description]"
-- Type: "type [text] into [field]"
-- Scroll: "scroll down/up"
-- Console: "check console for errors"
-- Screenshot: "take a screenshot"
+All names start with `mcp__claude-in-chrome__`:
+- Open a tab: `tabs_context_mcp`, then `tabs_create_mcp`
+- Navigate: `navigate`
+- Click, type, scroll, wait, screenshot: `computer`
+- Find and read elements: `find`, `read_page`, `get_page_text`
+- Fill forms: `form_input`
+- Console and network: `read_console_messages`, `read_network_requests` (call each once before the flow so capture is armed)
+- Viewport: `resize_window`
+- Recording: `gif_creator`
 
 ## Pre-Flight Checklist
 
 Before testing, verify:
-1. Chrome integration is active (`/chrome` shows connected)
+1. Chrome is connected (`tabs_context_mcp` answers; if it does not, stop and report it)
 2. Dev server is running (if testing localhost)
 3. You have the correct URL/port
 
@@ -89,5 +91,5 @@ Before testing, verify:
 
 ## Communication Protocol
 
-Report findings in real-time to architect-reviewer if critical issues found.
+Put critical issues at the top of your final report.
 Write all findings to AUDIT_BROWSER_QA.md before completing.

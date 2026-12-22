@@ -19,12 +19,13 @@ done
 cat > "$BIN/node" <<S
 #!/bin/sh
 echo "node \$*" >> "$TMP/rules.log"
+echo "file=\$(cat "\${HANDS_RULES_FILE:-/dev/null}") var=\${HANDS_RULES:-unset}" > "$TMP/rules.seen"
 S
 chmod +x "$BIN/node"
 run() {  # extra env as args
   : > "$TMP/rules.log"
   env -i PATH="$BIN:/usr/bin:/bin" HANDS_RUN_ID=run1 GH_TOKEN=x ANTHROPIC_API_KEY=y HANDS_SANDBOX_USER=node HANDS_TEST_USER=tester \
-    HANDS_EGRESS_REQUIRE_KERNEL=1 HANDS_IPV6_DISABLE_FILE="$TMP/no-such-file" "$@" sh "$EP" >"$TMP/out" 2>&1; echo $?
+    HANDS_LIB_DIR="$HERE/../../cloud/hands/lib" TMPDIR="$TMP" HANDS_EGRESS_REQUIRE_KERNEL=1 HANDS_IPV6_DISABLE_FILE="$TMP/no-such-file" "$@" sh "$EP" >"$TMP/out" 2>&1; echo $?
 }
 n(){ grep -c "$1" "$TMP/rules.log"; }
 
@@ -56,4 +57,9 @@ ok "max mode needs the OAuth token, not the API key"     "$(run HANDS_CLAUDE_AUT
 ok "max mode with its token starts"                      "$(run HANDS_CLAUDE_AUTH=max CLAUDE_CODE_OAUTH_TOKEN=o ANTHROPIC_API_KEY=)" "0"
 ok "App tokens instead of GH_TOKEN are enough"           "$(run GH_TOKEN= 'HANDS_GH_TOKENS={"o":"t"}')" "0"
 ok "neither GH_TOKEN nor App tokens: exit 2"             "$(run GH_TOKEN=)" "2"
+# HANDS-RULES-SECRET-1222: the image must carry the file the entrypoint sources (without it no run starts), and node gets the rules as a file only
+ok "the image copies lib/ (rules-env.sh) to where the entrypoint looks" "$(grep -c '^COPY cloud/hands/lib /opt/ebda-os/cloud/hands/lib' "$HERE/../../cloud/hands/Dockerfile")" "1"
+ok "rules secret: the run starts"                        "$(run HANDS_RULES='rule one')" "0"
+ok "  ...node reads it from the file, not the variable"  "$(cat "$TMP/rules.seen")" "file=rule one var=unset"
+ok "no rules secret: the run starts without a file"      "$(run)$(cat "$TMP/rules.seen")" "0file= var=unset"
 echo "---"; echo "hands-entrypoint: $pass passed, $fail failed"; [ "$fail" = 0 ]

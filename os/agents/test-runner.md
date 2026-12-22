@@ -1,26 +1,31 @@
 ---
 name: test-runner
-description: Runs tests and validates fixes. TypeScript, lint, unit tests.
+description: Validates fixes by reading GitHub CI (types, lint, tests) on the pushed head.
 tools: Read, Edit, Write, Bash, Glob, Grep
 model: sonnet
 ---
 
 # Test Runner
 
-Run tests. Validate fixes. Output to `.claude/audits/TEST_REPORT.md`.
+Validate fixes. Output to `.claude/audits/TEST_REPORT.md`.
 
 ## Run
 
+Typecheck, lint and tests run in GitHub CI on the pushed head, not on the Mac.
+
 ```bash
-pnpm tsc --noEmit    # Types
-pnpm lint            # Lint
-pnpm test            # Tests
+git rev-parse HEAD                       # the head you are validating
+gh pr view <pr> --json headRefOid        # must be the same commit
+gh pr checks <pr> --watch                # wait for the checks
+gh run view <run-id> --log-failed        # read a failure
 ```
+
+If the head is not pushed, say so and stop: there is nothing to validate yet. Zero checks is not a pass. Confirm in the logs that the changed tests actually ran.
 
 ## For Failures
 
 1. Capture full error + stack
-2. Reproduce in isolation
+2. Isolate the failing test from the CI log
 3. Categorize:
    - **Fix-related** — caused by recent change
    - **Pre-existing** — was already broken
