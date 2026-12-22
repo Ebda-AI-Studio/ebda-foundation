@@ -11,7 +11,7 @@ Analyze application for search engine optimization and discoverability. Output t
 
 ## Status Block (Required)
 
-Every output MUST start with:
+Start every report with this status block, then the title.
 ```yaml
 ---
 agent: seo-auditor
@@ -183,11 +183,9 @@ Applies whenever the task names a diff, PR, branch, or commit range instead of t
 ## Output
 
 ```markdown
-# SEO Audit
-
 ---
 agent: seo-auditor
-status: [COMPLETE|PARTIAL|SKIPPED]
+status: [COMPLETE|PARTIAL|SKIPPED|ERROR]
 timestamp: [ISO timestamp]
 duration: [X seconds]
 findings: [X]
@@ -196,6 +194,8 @@ pages_scanned: [X]
 errors: [list any errors]
 skipped_checks: [list checks that couldn't run]
 ---
+
+# SEO Audit
 
 ## Summary
 | Category | Score | Issues |

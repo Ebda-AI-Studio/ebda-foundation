@@ -1,0 +1,1 @@
+- components.css: native tick boxes and radios take the gold accent colour, not the browser blue (zero specificity, a product colour wins).

@@ -7,6 +7,9 @@ describe('brand', () => {
     expect(brandName('en')).toBe('Ebda AI Studio');
     expect(brandName(null)).toBe('Ebda AI Studio');
   });
+  it('the Arabic company name is «ابدأ AI Studio» (NAME-AR-AI-STUDIO-1223)', () => {
+    expect([EBDA.nameAr, EBDA.company.shortNameAr, brandName('ar')]).toEqual(['ابدأ AI Studio', 'ابدأ AI Studio', 'ابدأ AI Studio']);
+  });
   it('every product is "Ebda <Product>" and never bare', () => {
     for (const p of Object.values(EBDA.products)) {
       expect(p.nameEn).toMatch(/^Ebda \S/);

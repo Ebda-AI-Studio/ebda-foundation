@@ -1,0 +1,1 @@
+- LEAN-RULES-1223 (os/skills/ebda-loop): the loop skill now agrees with the global rules: it stops at zero open register rows, reports one line per cycle, and sends reviews through the verdicts TSV and stamp scripts

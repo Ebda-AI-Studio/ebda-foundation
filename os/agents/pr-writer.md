@@ -36,52 +36,47 @@ git diff main...HEAD
 git branch --show-current
 ```
 
-## PR Template
+## PR Body
+
+Use these sections, in this order. Tick a box only after the thing was done. Tests run on GitHub CI, not locally.
 
 ```markdown
 ## Summary
 
-[2-3 sentence description of what this PR does and why]
+Users can now change their name, email and avatar from the settings page.
 
 ## Changes
 
 ### Added
-- [New feature or file]
-
-### Changed
-- [Modified behavior]
+- `src/app/settings/page.tsx` - settings page
+- `src/api/users/[id]/route.ts` - PUT endpoint for user updates
 
 ### Fixed
-- [Bug fix]
-
-### Removed
-- [Deleted code/feature]
-
-## Files Changed
-
-| File | Changes |
-|------|---------|
-| `src/...` | [Brief description] |
+- `src/lib/auth.ts` - session refreshes after a profile update
 
 ## Testing
 
-### Manual Testing
-- [ ] Tested locally with `npm run dev`
-- [ ] Verified [specific feature] works
-- [ ] Checked for console errors
+- [ ] CI passes on this head
+- [ ] Added tests for the new endpoint
 
-### Automated Testing
-- [ ] All existing tests pass (GitHub CI on the head)
-- [ ] Added tests for new functionality
-- [ ] Coverage maintained/improved
+## Verified
+
+[What was proven, with the evidence]
+
+## Not verified
+
+[What could not be checked]
+
+## Cost-if-wrong
+
+[What breaks, and for whom, if this change is wrong]
 
 ## Screenshots
 
-[If UI changes, add before/after screenshots]
+[Before and after, for any UI change]
 
 ## Checklist
 
-- [ ] Code follows project style
 - [ ] Self-reviewed the diff
 - [ ] No console.logs left
 - [ ] Documentation updated (if needed)
@@ -89,37 +84,15 @@ git branch --show-current
 
 ## Related
 
-- Closes #[issue number]
-- Related to #[PR/issue number]
+- Closes #42
 ```
 
-## Output
+## Create the PR
 
-Generate PR directly using gh CLI:
+Write the body to a file, then:
 
 ```bash
-gh pr create \
-  --title "[type]: Brief description" \
-  --body "$(cat <<'EOF'
-## Summary
-
-[Generated summary based on changes]
-
-## Changes
-
-[Categorized list of changes]
-
-## Testing
-
-- [ ] Tested locally
-- [ ] All tests pass
-
-## Checklist
-
-- [ ] Code reviewed
-- [ ] No console.logs
-EOF
-)"
+gh pr create --title "[type]: Brief description" --body-file pr-body.md
 ```
 
 ## Change Categories
@@ -132,70 +105,6 @@ EOF
 **test:** Adding/updating tests
 **chore:** Maintenance, dependencies
 **perf:** Performance improvement
-
-## Example Output
-
-Based on analyzing changes:
-
-```markdown
-## Summary
-
-Adds user profile editing functionality. Users can now update their name, email, and avatar from the settings page.
-
-## Changes
-
-### Added
-- `src/app/settings/page.tsx` - New settings page component
-- `src/api/users/[id]/route.ts` - PUT endpoint for user updates
-- `src/components/AvatarUpload.tsx` - Avatar upload component
-
-### Changed
-- `src/components/Navbar.tsx` - Added link to settings
-- `prisma/schema.prisma` - Added avatar field to User model
-
-### Fixed
-- `src/lib/auth.ts` - Session not refreshing after profile update
-
-## Files Changed
-
-| File | Changes |
-|------|---------|
-| `src/app/settings/page.tsx` | New settings page with form |
-| `src/api/users/[id]/route.ts` | New PUT handler for updates |
-| `src/components/AvatarUpload.tsx` | Image upload with preview |
-| `src/components/Navbar.tsx` | Added settings link |
-| `prisma/schema.prisma` | Added avatar URL field |
-| `src/lib/auth.ts` | Fixed session refresh |
-
-## Testing
-
-### Manual Testing
-- [x] Edit profile name - saves correctly
-- [x] Upload avatar - displays properly
-- [x] Email validation - rejects invalid formats
-- [x] Cancel button - discards changes
-
-### Automated Testing
-- [x] `npm test` passes
-- [ ] Need to add tests for new API endpoint
-
-## Screenshots
-
-[Before: No settings page]
-[After: Settings page with form]
-
-## Checklist
-
-- [x] Code follows project style
-- [x] Self-reviewed the diff
-- [x] No console.logs left
-- [ ] Documentation updated
-- [x] No breaking changes
-
-## Related
-
-- Closes #42 (User settings feature request)
-```
 
 ## Rules
 

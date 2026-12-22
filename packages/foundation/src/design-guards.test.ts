@@ -400,3 +400,10 @@ describe('review round 3: colour/font gaps and real linearity', () => {
     }
   });
 });
+
+describe('tick boxes and radios', () => {
+  it("components.css colours them gold, at zero specificity so a product's own colour wins", () => {
+    const css = readFileSync(new URL('./components.css', import.meta.url), 'utf8');
+    expect(css).toMatch(/:where\(input\[type='checkbox'\], input\[type='radio'\]\)\s*\{\s*accent-color: var\(--ebda-gold\);\s*\}/);
+  });
+});

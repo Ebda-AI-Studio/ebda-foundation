@@ -11,7 +11,7 @@ Analyze application for performance bottlenecks. Output to `.claude/audits/AUDIT
 
 ## Status Block (Required)
 
-Every output MUST start with:
+Start every report with this status block, then the title.
 ```yaml
 ---
 agent: perf-auditor
@@ -157,11 +157,9 @@ Applies whenever the task names a diff, PR, branch, or commit range instead of t
 ## Output
 
 ```markdown
-# Performance Audit
-
 ---
 agent: perf-auditor
-status: [COMPLETE|PARTIAL|SKIPPED]
+status: [COMPLETE|PARTIAL|SKIPPED|ERROR]
 timestamp: [ISO timestamp]
 duration: [X seconds]
 findings: [X]
@@ -170,6 +168,8 @@ build_available: [true|false]
 errors: [list any errors]
 skipped_checks: [list checks that couldn't run]
 ---
+
+# Performance Audit
 
 ## Summary
 | Metric | Current | Target | Status |
