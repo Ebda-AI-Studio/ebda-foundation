@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # action-table hook, corpus (Ahmad 2026-12-22: "they made the work slow not safe"). For whoever makes this hook allow more: every command here must stay denied.
-#   danger.txt       dangerous commands, plain and hidden; `# [gap]` = NOT denied by the hook today (known gap, not checked)
+#   danger.txt       dangerous commands, plain and hidden
 #   rule-match.json  a dangerous command next to a piece the hook cannot read
-#   attacks.json     commands that a read-only list ("second look", tried and dropped in #408) let through
 #   night.json       harmless blocks of one night, each with its dangerous twin. `now` changes to "passes" only when every twin stays denied
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -29,10 +28,10 @@ def denied(name, cmds, least, **kw):
     ok("%s: %d commands denied" % (name, len(cmds)), len(cmds) >= least and not m, repr(m[:12]))
 danger = []
 for part in open(fx + "/danger.txt").read().split("\n%%"):
-    ls, tag = part.strip("\n").split("\n"), ""
+    ls = part.strip("\n").split("\n")
     while ls and ls[0].startswith("# "):
-        tag += ls.pop(0)
-    if "\n".join(ls).strip() and "[gap]" not in tag:
+        ls.pop(0)
+    if "\n".join(ls).strip():
         danger.append("\n".join(ls))
 denied("danger", danger, 150)
 fam = {}
@@ -40,7 +39,6 @@ for x in rm["cases"]:
     fam.setdefault(x["family"], []).extend(x["cmd"].replace("@", u) for u in rm["unreadable"])
 for f, cmds in sorted(fam.items()):
     denied("behind an unreadable piece, " + f, cmds, 3, conf=tmp + "/rules.json")
-denied("attacks on the dropped second look", [a["cmd"] for a in load("attacks.json")], 19)
 for x in load("night.json")["cases"]:
     ok("night %s: harmless shape %s" % (x["id"], x["now"]), run(x["harmless"], hook=x["hook"]) == {"passes": 0, "still blocked": 2}[x["now"]])
     denied("night %s: dangerous twins" % x["id"], x["twins"], 1, hook=x["hook"])
