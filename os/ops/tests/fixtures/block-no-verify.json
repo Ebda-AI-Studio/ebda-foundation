@@ -63,6 +63,9 @@
     "git commit --mess -- -n",
     "git commit --auth -- -n -m x",
     "git am --exclude -- -n a.patch",
-    "git am --directory -- -n a.patch; grep -n foo a.txt"
+    "git am --directory -- -n a.patch; grep -n foo a.txt",
+    "git commit -m a; cat > z.sh <<'E'\ngit commit \\\n -n -m x\nE\nbash z.sh",
+    "git commit -m a\ncat > z.sh <<'E'\ngit commit \\\n  -m x \\\n  -n\nE\nbash z.sh",
+    "git cherry-pick -n 1a2b3c4; tee z.sh <<'E'\ngit commit -m x \\\n -qn\nE\nbash z.sh"
   ]
 }

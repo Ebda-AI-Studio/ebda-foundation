@@ -176,7 +176,7 @@ def whose_n(cmd):
         n_like = any(re.match(r"-\w*n", w) for w in words[1:])
         if prog in REDEFINES or prog[:1] == "-" or "$" in words[0].quoted or words[0] not in ("[", "[[") and UNKNOWN.search(words[0].bare):
             clear = False
-        if body is not None and (WITH_N if prog in ("git", "cat", "tee") else MENTIONS).search(body):
+        if body is not None and (WITH_N if prog in ("git", "cat", "tee") else MENTIONS).search(body.replace("\\\n", "")):
             clear = False
         if prog != "git":
             if n_like and words[0] not in N_PROGS or prog in SHELLS and not any(w[:1] not in ("-", "+") for w in words[1:]):
