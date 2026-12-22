@@ -180,3 +180,23 @@
 .ebda-fluid-title { font-size: var(--ebda-fluid-text-title); }
 .ebda-fluid-display { font-size: var(--ebda-fluid-text-display); }
 @container (min-width: 40rem) { .ebda-cq-split { display: grid; grid-template-columns: 1fr 1fr; gap: var(--ebda-fluid-gap); } }
+
+/* TABLE-PINNED-ACTIONS-1222: a wide table scrolls inside its own box, never the page, and the actions column stays at the end edge (right in English, left in Arabic).
+   `.ebda-table-scroll` on the box, `.ebda-pin-end` on the last `th` and every last `td`; `watchPinnedTable` (table.ts) draws the hairline and measures the column.
+   The product sets `--ebda-table-ground` to the table's own opaque surface colour. */
+.ebda-table-scroll {
+  max-inline-size: 100%; min-inline-size: 0; overflow-x: auto;
+  scroll-padding-inline-end: var(--ebda-pin-width, 0px);
+}
+.ebda-pin-end {
+  position: sticky; inset-inline-end: 0; z-index: var(--ebda-layer-sticky);
+  background: var(--ebda-table-ground, var(--ebda-cream-app));
+}
+.ebda-pin-end:focus-within { z-index: calc(var(--ebda-layer-sticky) + 1); }
+.ebda-pin-end::before {
+  content: ''; position: absolute; inset-block: 0; inset-inline-start: 0; inline-size: 1px;
+  background: transparent;
+}
+.ebda-table-scroll[data-more] .ebda-pin-end::before { background: var(--ebda-table-line, var(--ebda-cream-line-strong)); }
+.ebda-pin-end :is(a, button) { min-block-size: 44px; min-inline-size: 44px; }
+.ebda-pin-end a:not([role="menuitem"]) { display: inline-flex; align-items: center; justify-content: center; }

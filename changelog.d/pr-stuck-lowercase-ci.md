@@ -1,1 +1,0 @@
-- G56 (os/ops/pr-stuck.sh): the CI workflow name matches in any case ("ci" in ebda-whatsapp), so its PRs are no longer listed as having no CI run.

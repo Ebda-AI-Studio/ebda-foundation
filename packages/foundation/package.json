@@ -1,6 +1,6 @@
 {
   "name": "@ebda/foundation",
-  "version": "0.4.25",
+  "version": "0.4.26",
   "foundationCommit": "0000000000000000000000000000000000000000",
   "private": true,
   "license": "UNLICENSED",
@@ -45,6 +45,7 @@
     "./snowfall": "./src/snowfall.ts",
     "./social-icons": "./src/social-icons.ts",
     "./studio-pages": "./src/studio-pages.ts",
+    "./table": "./src/table.ts",
     "./tech": "./src/tech.ts",
     "./tech.css": "./src/tech.css",
     "./text": "./src/text.ts",
