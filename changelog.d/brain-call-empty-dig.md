@@ -1,0 +1,1 @@
+- G56 (os/ops/lib/brain-call.sh): when `dig` returns nothing the call still runs under the Mac's bash 3.2; the empty-array gate now covers every file in os/ops/lib.

@@ -55,10 +55,22 @@ bad=0; for l in "$H2"/.claude/agents/*.md "$H2"/.claude/skills/*; do [ -L "$l" ]
 snap() { (cd "$H2" && find . -type f -exec cksum {} + | sort; find . -type l -exec sh -c 'echo "$1 $(readlink "$1")"' _ {} \; | sort; cat .gitconfig 2>/dev/null); }
 a="$(snap)"; OS_LINK_ANY_CHECKOUT=1 bash "$INSTALL" --home "$H2" >/dev/null 2>&1; b="$(snap)"
 [ "$a" = "$b" ] && ok "second run changes nothing (idempotent)" || no "second run changed the tree"
-# a stale plist from an older all-jobs install is removed
-touch "$H2/Library/LaunchAgents/com.ebda.os.cost-guard.plist"
+# a stale plist from an older all-jobs install (the foundation has its template, the Mac list does not) is removed
+touch "$H2/Library/LaunchAgents/com.ebda.os.ci-alert.plist"
 OS_LINK_ANY_CHECKOUT=1 bash "$INSTALL" --home "$H2" >/dev/null 2>&1
-[ ! -e "$H2/Library/LaunchAgents/com.ebda.os.cost-guard.plist" ] && ok "stale non-Mac-local plist removed" || no "stale plist kept"
+[ ! -e "$H2/Library/LaunchAgents/com.ebda.os.ci-alert.plist" ] && ok "stale non-Mac-local plist removed" || no "stale plist kept"
+# 2026-12-22: a job the foundation does not know is named and kept (the installer would have removed two working jobs), unless told otherwise
+U="$H2/Library/LaunchAgents/com.ebda.os.added-by-hand.plist"; echo "<plist/>" > "$U"; printf '%s' "$U" > "$T/loaded/com.ebda.os.added-by-hand"
+outu="$(OS_LINK_ANY_CHECKOUT=1 bash "$INSTALL" --dry-run --home "$H2" 2>&1)"
+grep -q "^keep .*com.ebda.os.added-by-hand.plist (unknown job" <<<"$outu" && ! grep -q "^remove .*added-by-hand" <<<"$outu" && ok "dry-run names an unknown job and does not plan to remove it" || no "dry-run plans to remove (or does not name) the unknown job"
+outu="$(OS_LINK_ANY_CHECKOUT=1 bash "$INSTALL" --home "$H2" 2>&1)"; rc=$?
+[ "$rc" = 0 ] && [ -e "$U" ] && [ -f "$T/loaded/com.ebda.os.added-by-hand" ] && grep -q "^keep .*added-by-hand" <<<"$outu" && ok "unknown job: plist kept, still loaded, named" || no "unknown job removed or not named (rc=$rc)"
+OS_LINK_ANY_CHECKOUT=1 bash "$INSTALL" --home "$H2" --remove-unknown >/dev/null 2>&1; rc=$?
+[ "$rc" = 0 ] && [ ! -e "$U" ] && [ ! -f "$T/loaded/com.ebda.os.added-by-hand" ] && ok "--remove-unknown unloads and removes it" || no "--remove-unknown left it (rc=$rc)"
+# the two jobs added on the Mac on 2026-12-21 are now the foundation's own
+for j in brain-webhook-watch reap-orphan-sdk-claude; do
+  [ -f "$H2/Library/LaunchAgents/com.ebda.os.$j.plist" ] && ok "$j is installed" || no "$j is not installed"
+done
 
 H3="$T/h3"; mkdir -p "$H3"
 msg="$(FAKE_LOADED="com.for""ceai.os-watch" bash "$INSTALL" --home "$H3" 2>&1)"; rc=$?
@@ -91,12 +103,12 @@ LOADED_DIR="$T/loaded7" FAKE_PRINT_WRONG=1 OS_LINK_ANY_CHECKOUT=1 bash "$INSTALL
 # M-10: a stale plist whose job FAILS to unload is kept and fails the install; "not loaded" is fine and the plist goes
 H6="$T/h6"; mkdir -p "$H6"
 OS_LINK_ANY_CHECKOUT=1 bash "$INSTALL" --home "$H6" >/dev/null 2>&1
-touch "$H6/Library/LaunchAgents/com.ebda.os.stale-job.plist"
+touch "$H6/Library/LaunchAgents/com.ebda.os.ci-alert.plist"
 FAKE_BOOTOUT_ERR="Boot-out failed: 5: Input/output error" OS_LINK_ANY_CHECKOUT=1 bash "$INSTALL" --home "$H6" >"$T/h6.out" 2>&1; rc=$?
-[ -e "$H6/Library/LaunchAgents/com.ebda.os.stale-job.plist" ] && ok "stale plist KEPT when its job could not be unloaded" || no "plist removed although bootout failed"
-[ "$rc" != 0 ] && grep -q "could not unload com.ebda.os.stale-job" "$T/h6.out" && ok "  ...and the install fails loudly (rc=$rc)" || no "bootout failure not reported (rc=$rc)"
+[ -e "$H6/Library/LaunchAgents/com.ebda.os.ci-alert.plist" ] && ok "stale plist KEPT when its job could not be unloaded" || no "plist removed although bootout failed"
+[ "$rc" != 0 ] && grep -q "could not unload com.ebda.os.ci-alert" "$T/h6.out" && ok "  ...and the install fails loudly (rc=$rc)" || no "bootout failure not reported (rc=$rc)"
 FAKE_BOOTOUT_ERR="Boot-out failed: 3: No such process" OS_LINK_ANY_CHECKOUT=1 bash "$INSTALL" --home "$H6" >/dev/null 2>&1; rc=$?
-[ ! -e "$H6/Library/LaunchAgents/com.ebda.os.stale-job.plist" ] && [ "$rc" = 0 ] && ok "a job that was not loaded: plist removed, install clean" || no "not-loaded stale plist mishandled (rc=$rc)"
+[ ! -e "$H6/Library/LaunchAgents/com.ebda.os.ci-alert.plist" ] && [ "$rc" = 0 ] && ok "a job that was not loaded: plist removed, install clean" || no "not-loaded stale plist mishandled (rc=$rc)"
 # INSTALL-1: an opt-in job (hands-mac-local) is skipped by default, installed with its flag, and removed again when the flag goes
 grep -q $'^hands-mac-local\t.*\toptin=OS_HANDS_LOCAL$' "$ROOT/os/launchd/mac-local.list" && ok "hands-mac-local is opt-in (optin=OS_HANDS_LOCAL)" || no "hands-mac-local is not opt-in"
 for j in claude-bundle-sync pr-shepherd sentry-stale-watch; do
@@ -134,6 +146,22 @@ if [ -x /bin/launchctl ] || [ -x /usr/bin/launchctl ]; then
 fi
 # usage guard removed for good (Ahmad 2026-12-01): the install list never carries usage-sentinel, so installs cannot bootstrap a launchctl-disabled job
 ! grep -qi 'usage-sentinel' <(cut -f1,2 "$ROOT/os/launchd/mac-local.list") && ok "mac-local.list never contains usage-sentinel" || no "usage-sentinel is back in mac-local.list"
-[ "$fail" = 0 ] && echo "install-dryrun: PASS" || 
+# 2026-12-22: a dry run names what an install would destroy: an installed file holding hand edits, and every job it would remove
+R="$T/repo10"; mkdir -p "$R" "$T/h11/.claude/scripts" "$T/h11/Library/LaunchAgents"; cp -R "$ROOT/os" "$R/os"; H11="$T/h11"
+gitr() { git -C "$R" -c user.email=a@b -c user.name=n -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@"; }
+I11="$H11/.claude/scripts/pr-stuck.sh"
+echo '# an older committed version' >> "$R/os/ops/pr-stuck.sh"
+gitr init -q && gitr add os && gitr commit -qm old && cp "$R/os/ops/pr-stuck.sh" "$I11" && cp "$ROOT/os/ops/pr-stuck.sh" "$R/os/ops/pr-stuck.sh" && gitr commit -qam new || no "could not build the history fixture"
+dry11() { bash "$R/os/install.sh" --dry-run --home "$H11" "$@" 2>&1; }
+o="$(dry11)"
+grep -q "^copy .*-> $I11\$" <<<"$o" && ! grep -q "^local .*pr-stuck.sh" <<<"$o" && ok "an older committed version is a plain copy" || no "older version flagged, or not planned"
+echo '# typed on this machine' >> "$I11"; o="$(dry11)"
+grep -q "^local  $I11 " <<<"$o" && ok "a hand-edited installed file is named before it is overwritten" || no "hand-edited file overwritten without being named"
+rm -rf "$R/.git"; o="$(dry11)"
+grep -q "^local  $I11 " <<<"$o" && ok "with no history to compare, a differing file is named" || no "no history: differing file not named"
+J="$H11/Library/LaunchAgents/com.ebda.os.added-by-hand.plist"; echo "<plist/>" > "$J"; o="$(dry11 --remove-unknown)"
+grep -q "^remove $J" <<<"$o" && [ -e "$J" ] && ok "a job that would be removed is named, and a dry run keeps it" || no "removal not named, or done by a dry run"
+
+[ "$fail" = 0 ] && echo "install-dryrun: PASS" ||
 echo "install-dryrun: FAIL"
 exit "$fail"

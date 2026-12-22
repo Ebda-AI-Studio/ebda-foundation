@@ -3,7 +3,7 @@
 #   conflicts with main (GitHub starts no CI): store #1622 #1647, not known #1640 · foundation none
 #   no CI run after 10 min: store #1647 · foundation none
 # GitHub starts no pull_request workflow on a PR that conflicts with main and says so nowhere (#1647, #1622, #1654 on 2026-12-21).
-# CodeQL still runs there, so only a run of the workflow named exactly "CI" counts as a CI run.
+# CodeQL still runs there, so only a run of the workflow named "CI" ("ci" in ebda-whatsapp) counts as a CI run.
 # One GraphQL call per repo. `mergeable` is UNKNOWN until GitHub has worked it out (every merge to main resets it), so an answer with
 # an UNKNOWN is asked once more after a few seconds. What stays UNKNOWN, unreadable or cut is printed as "not known", never as "none".
 # The 10 minutes count from the later of the head's commit time and the PR's opening (GitHub gives no push time).
@@ -34,7 +34,7 @@ for r in "$@"; do
     | .data.repository.pullRequests | (.totalCount - (.nodes | length)) as $more
     | [.nodes[] | .createdAt as $opened | .commits.nodes[0].commit as $c
        | {n: .number, m: .mergeable, late: (($t - ([$c.committedDate, $opened] | map(fromdateiso8601) | max)) >= 600),
-          ci: any($c.checkSuites.nodes[]; .workflowRun.workflow.name == "CI"), cut: ($c.checkSuites.totalCount > ($c.checkSuites.nodes | length))}] as $p
+          ci: any($c.checkSuites.nodes[]; (.workflowRun.workflow.name // "" | ascii_downcase) == "ci"), cut: ($c.checkSuites.totalCount > ($c.checkSuites.nodes | length))}] as $p
     | show([$p[] | select(.m == "CONFLICTING") | .n]; [$p[] | select(.m != "CONFLICTING" and .m != "MERGEABLE") | .n]; $more),
       show([$p[] | select(.late and (.ci | not) and (.cut | not)) | .n]; [$p[] | select(.late and (.ci | not) and .cut) | .n]; $more)' <<< "$a" 2>/dev/null)" || lines=""
   [ -n "$lines" ] || lines=$'not known (GitHub gave no usable answer)\nnot known (GitHub gave no usable answer)'
