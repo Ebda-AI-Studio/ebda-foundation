@@ -164,3 +164,40 @@ describe('selectTools', () => {
     expect(out).toEqual(['orders_cancel_guide', 'backorders_list']);
   });
 });
+
+// Which action words may take a tool OUT of the offer (measured on the Chat and Store question sets).
+describe('selectTools: a verb may drop a tool only when it is a quantity word or "show"', () => {
+  const caps = view([
+    cap('app.language', 'تبديل عربي وإنجليزي', 'Switch between Arabic and English', ['How do I change the app language?']),
+    cap('app.settings', 'إعدادات التطبيق', 'App settings', []),
+    cap('catalog.bulk', 'تعديل جماعي للمنتجات', 'Bulk edit products', ['زود الاسعار 10%']),
+    cap('product.price', 'الأسعار', 'Product price', []),
+    cap('stock.adjust', 'المخزون', 'Stock', ['زود المخزون']),
+    cap('contacts.list', 'قائمة العملاء', 'Customers list', [], { policy: 'free' }),
+    cap('reports.show', 'التقارير', 'Reports', [], { policy: 'free' }),
+  ]);
+  const list = [
+    tool('access_language', 'app.language', 'Change the language of the screens'),
+    tool('app_settings', 'app.settings', 'App settings'),
+    tool('products_bulk_update', 'catalog.bulk', 'Change many products at once'),
+    tool('price_update', 'product.price', 'سعر المنتج والاسعار'),
+    tool('inventory_adjust', 'stock.adjust', 'زود المخزون raise the stock'),
+    tool('contacts_list', 'contacts.list', 'Find a customer', 'free'),
+    tool('reports_show', 'reports.show', 'show the numbers', 'free'),
+  ];
+  const offered = (q: string) => selectTools(q, list, caps, o).map((t) => t.name);
+
+  it('a general word ("change") drops nothing', () => {
+    expect(offered('How do I change the app language?')).toContain('access_language');
+  });
+  it('a screen whose own example says the verb about the noun stays: «زود الاسعار 10%»', () => {
+    const out = offered('زود الاسعار 10%');
+    expect(out).toContain('products_bulk_update');
+    expect(out).not.toContain('inventory_adjust');
+  });
+  it('"show" still drops a tool reached only through it', () => {
+    const out = offered('show me the customers');
+    expect(out).toContain('contacts_list');
+    expect(out).not.toContain('reports_show');
+  });
+});

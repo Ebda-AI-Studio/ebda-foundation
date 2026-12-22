@@ -42,4 +42,6 @@ export const SELECT_TOOLS_REQUESTS: Array<[string, string]> = [
   // returns
   ['approve the return', 'return_approve'],
   ['اقبل المرتجع', 'return_approve'],
+  // many prices at once: the bulk edit's title says products, not prices
+  ['زود الاسعار 10%', 'products_bulk_update'],
 ];
