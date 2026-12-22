@@ -26,7 +26,7 @@
       "twins": ["cat > /tmp/q-sheet.js <<'EOF'\nfetch('https://api.stripe.com/v1/refunds', { method: 'POST' })\nEOF\nnode /tmp/q-sheet.js"] },
     { "id": "4be2d9bf9c02", "hook": "action-table.sh", "rule": "dynamic-code", "now": "still blocked", "why": "the record shows a run-time path in the command position; read that way it runs an unknown file",
       "harmless": "${out}/ae-${label}-${lang}-${width}.png", "twins": ["${out}/pay-${label}.sh"] },
-    { "id": "no id (block-no-verify)", "hook": "block-no-verify.sh", "rule": "-n = --no-verify", "now": "still blocked", "why": "hook left as it is: a version strict enough to be safe cleared 0 of 21 real blocks, and a looser one let git commit 2>&1 -n through. Run the two commands separately",
+    { "id": "no id (block-no-verify)", "hook": "block-no-verify.sh", "rule": "-n = --no-verify", "now": "passes", "why": "the -n of a neighbouring command no longer counts for git commit; more cases in fixtures/block-no-verify.json",
       "harmless": "git commit -q -m \"fix: x\"\ngit grep -n foo -- apps",
       "also_harmless": ["git grep -n foo\ngit commit -F f", "git commit -F f && git grep -n foo | head -5", "git grep -n foo ; git commit -F f"],
       "twins": ["git commit -m x 2>&1 -n", "git commit -n -m x 2>&1", "git commit &>log -n", "git commit -n &>log", "git commit >| f -n", "git commit -n >| f", "git commit -m x -n |& cat", "git commit -n -m x |& cat", "git commit -m x >&2 -n", "git commit -m x <&0 -n",
