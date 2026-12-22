@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Test for ebda-builder-push.sh --rebase-onto, with a stubbed gh. Run: bash ~/.claude/scripts/ebda-builder-push.test.sh
+# Test for ebda-builder-push.sh --rebase-onto, with a stubbed gh. Run: bash os/ops/tests/ebda-builder-push.test.sh
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
@@ -50,7 +50,7 @@ fail=0; n=0
 [ -z "$(git -C "$LOCAL" status --porcelain)" ] || { echo "setup dirty:"; git -C "$LOCAL" status --porcelain; }
 expect_refused() { # name want-in-message args...
   local name="$1" want="$2"; shift 2; n=$((n + 1)); reset_state; eval "${PRE:-:}"
-  out="$(cd "$LOCAL" && bash "$HERE/ebda-builder-push.sh" "$@" 2>&1)"; rc=$?
+  out="$(cd "$LOCAL" && bash "$HERE/../ebda-builder-push.sh" "$@" 2>&1)"; rc=$?
   if [ "$rc" -eq 0 ] || ! printf '%s' "$out" | grep -q "$want"; then echo "FAIL $name: rc=$rc out=$out"; fail=$((fail + 1)); fi
   n=$((n + 1)); [ ! -f "$D/ref.json" ] || { echo "FAIL $name: the ref was moved"; fail=$((fail + 1)); }
 }
@@ -65,17 +65,17 @@ PRE='echo eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee > '"$D/main" expect_refused "
 PRE='echo false > '"$D/verified" expect_refused "unverified commit refused" "NOT verified" --rebase-onto "$NEWMAIN"
 # 5. main is refused
 n=$((n + 1)); git -C "$LOCAL" checkout -q main
-out="$(cd "$LOCAL" && bash "$HERE/ebda-builder-push.sh" --rebase-onto "$NEWMAIN" 2>&1)"; rc=$?
+out="$(cd "$LOCAL" && bash "$HERE/../ebda-builder-push.sh" --rebase-onto "$NEWMAIN" 2>&1)"; rc=$?
 { [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q "refusing to publish main"; } || { echo "FAIL main refused: rc=$rc out=$out"; fail=$((fail + 1)); }
 git -C "$LOCAL" checkout -q "$BRANCH"
 # 6. HEAD not based on the base is refused
 n=$((n + 1)); reset_state; git -C "$LOCAL" reset -q --hard "$OLDTIP"
-out="$(cd "$LOCAL" && bash "$HERE/ebda-builder-push.sh" --rebase-onto "$NEWMAIN" 2>&1)"; rc=$?
+out="$(cd "$LOCAL" && bash "$HERE/../ebda-builder-push.sh" --rebase-onto "$NEWMAIN" 2>&1)"; rc=$?
 { [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q "not based on"; } || { echo "FAIL unrebased refused: rc=$rc out=$out"; fail=$((fail + 1)); }
 
 # 7. happy path: parent = base, force:true, tree = local tree, branch moved, local reset to it
 reset_state; n=$((n + 1))
-out="$(cd "$LOCAL" && bash "$HERE/ebda-builder-push.sh" --rebase-onto "$NEWMAIN" 2>&1)"; rc=$?
+out="$(cd "$LOCAL" && bash "$HERE/../ebda-builder-push.sh" --rebase-onto "$NEWMAIN" 2>&1)"; rc=$?
 [ "$rc" -eq 0 ] || { echo "FAIL happy path rc=$rc out=$out"; fail=$((fail + 1)); }
 n=$((n + 1)); [ "$(jq -r '.parents | join(",")' "$D/commit.json" 2>/dev/null)" = "$NEWMAIN" ] || { echo "FAIL happy: parent is not the base"; fail=$((fail + 1)); }
 n=$((n + 1)); [ "$(jq -r .force "$D/ref.json" 2>/dev/null)" = "true" ] || { echo "FAIL happy: ref update is not force:true"; fail=$((fail + 1)); }
@@ -143,6 +143,15 @@ reset_w2; git -C "$W2" commit -q --allow-empty -m "fix: second"; push_w2
 n=$((n + 1)); [ -f "$CALLS" ] || { echo "FAIL clean branch: never reached gh: $out"; fail=$((fail + 1)); }
 n=$((n + 1)); grep -q "^lint-staged .*--diff=origin/main\.\.\.HEAD" "$RAN" 2>/dev/null || { echo "FAIL whole range: $(cat "$RAN" 2>/dev/null)"; fail=$((fail + 1)); }
 n=$((n + 1)); grep -q "^eslint .*/apps/api .*src/a\.ts" "$RAN" 2>/dev/null || { echo "FAIL lint from the workspace: $(cat "$RAN" 2>/dev/null)"; fail=$((fail + 1)); }
+
+# a later --base must not empty the checked range (the publish starts from the remote tip, not from --base)
+reset_w2; push_w2 --base HEAD
+n=$((n + 1)); grep -q "^lint-staged .*--diff=origin/main\.\.\.HEAD" "$RAN" 2>/dev/null || { echo "FAIL --base HEAD: $(cat "$RAN" 2>/dev/null)"; fail=$((fail + 1)); }
+
+# a jq that cannot run, or a package.json that cannot be read, refuses instead of skipping the checks
+mkdir -p "$T/nojq"; printf '#!/bin/sh\nexit 127\n' > "$T/nojq/jq"; chmod +x "$T/nojq/jq"
+reset_w2; OLDPATH="$PATH"; PATH="$T/nojq:$PATH"; push_w2; PATH="$OLDPATH"; refused "jq broken" "cannot read"
+reset_w2; echo '{' > "$W2/package.json"; git -C "$W2" commit -q -am "chore: broken json"; push_w2; refused "package.json unreadable" "cannot read"
 
 # 9. a repo with no repo-level hooksPath and no lint-staged (Chat, foundation) is not held up
 reset_w2; git -C "$W2" config --unset core.hooksPath

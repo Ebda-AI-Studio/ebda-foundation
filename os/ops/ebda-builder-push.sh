@@ -17,7 +17,7 @@
 #   <main-tip-sha> and whose tree is local HEAD's tree; the branch ref is moved with force:true, so the PR stays open.
 # - Refuses (fails closed) when: branch is main; <sha> is not main's tip per the API; HEAD is not based on <sha>; the PR is
 #   in the merge queue or has auto-merge on (constitution 6); the remote tip moved since the fetch (compare-and-swap).
-# - Test: bash ~/.claude/scripts/ebda-builder-push.test.sh
+# - Test: bash os/ops/tests/ebda-builder-push.test.sh (in ebda-foundation)
 set -euo pipefail
 BASE=origin/main
 REBASE_ONTO=""
@@ -37,6 +37,53 @@ GH_WRAPPER="${EBDA_PUSH_GH:-$here/ebda-builder-gh.sh}" # test hook: a stub gh
 gh_bot() { bash "$GH_WRAPPER" "$@"; }
 
 git fetch -q origin
+
+# PUSH-CHECKS-1222: nothing is published before the commit checks have run over the WHOLE branch. A worktree made with
+# plain `git worktree add` has no .husky/_, so git ran no hook on its commits, and git keeps no record of that: so the
+# checks run here on every publish, on both routes. Fails closed; nothing has been sent to GitHub at this point.
+refuse() { echo "push refused: $*" >&2; exit 1; }
+top="$(git rev-parse --show-toplevel)"
+bash "$here/hooks-installed-check.sh" "$top" || refuse "git runs no commit checks in this folder"
+staged=false
+if [ -f "$top/package.json" ]; then
+  # an unreadable package.json or a missing jq must refuse, never skip
+  staged="$(jq -r 'has("lint-staged")' "$top/package.json")" || refuse "cannot read $top/package.json (is jq installed?)"
+fi
+if [ "$staged" = true ]; then
+  # always from main, never from --base: a later --base (HEAD, the branch itself) would leave nothing to check
+  range="${REBASE_ONTO:-origin/main}...HEAD"
+  bin="$top/node_modules/.bin"
+  need() { [ -x "$bin/$1" ] || refuse "$1 is not installed here. Run: bash \$HOME/.claude/scripts/wt-deps.sh $top"; }
+  # format + secret scan: the repo's own lint-staged config, over every file the branch changes
+  need lint-staged
+  (cd "$top" && "$bin/lint-staged" --diff="$range") || refuse "format or secret scan failed on $range"
+  # lint: each changed source file, from the workspace whose eslint config covers it
+  lint_list="$(mktemp)"
+  git -C "$top" -c core.quotepath=off diff --name-only --diff-filter=ACMR "$range" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' |
+    while IFS= read -r f; do
+      d="$(dirname "$f")"
+      while [ "$d" != . ]; do
+        if ls "$top/$d"/eslint.config.* >/dev/null 2>&1; then
+          case "$f" in "$d"/src/*) printf '%s\t%s\n' "$d" "${f#"$d"/}" ;; esac
+          break
+        fi
+        d="$(dirname "$d")"
+      done
+    done > "$lint_list"
+  for ws in $(cut -f1 "$lint_list" | sort -u); do
+    need eslint
+    files=()
+    while IFS= read -r f; do files[${#files[@]}]="$f"; done < <(awk -F'\t' -v w="$ws" '$1 == w { print $2 }' "$lint_list")
+    (cd "$top/$ws" && "$bin/eslint" --pass-on-unpruned-suppressions "${files[@]}") || refuse "lint failed in $ws"
+  done
+  rm -f "$lint_list"
+  # only HEAD's message is published
+  if ls "$top"/commitlint.config.* >/dev/null 2>&1; then
+    need commitlint
+    git log -1 --format=%B HEAD | (cd "$top" && "$bin/commitlint") || refuse "the commit message check failed"
+  fi
+  [ -z "$(git status --porcelain)" ] || refuse "the checks changed files; commit the fixes and push again"
+fi
 
 # --rebase-onto <base-sha> (REBASE-PUSH-1222): publish a REBASED branch without closing its PR. One flat signed commit
 # with parent = <base-sha> (must be main's tip per the API) and tree = local HEAD's tree; the ref moves with force:true.
@@ -58,7 +105,7 @@ if [ -n "$REBASE_ONTO" ]; then
   git diff --name-only -z --diff-filter=ACMR "$REBASE_ONTO" HEAD > "$rbt/add"
   git diff --name-only -z --diff-filter=D "$REBASE_ONTO" HEAD > "$rbt/del"
   git diff -z --name-status --diff-filter=R "$REBASE_ONTO" HEAD | tr '\0' '\n' | awk 'NR%3==2' | tr '\n' '\0' >> "$rbt/del"
-  if git diff --name-only --diff-filter=T "$REBASE_ONTO" HEAD | grep -q .; then rb_die "type changes (symlink/submodule) are not supported"; fi
+  [ -z "$(git diff --name-only --diff-filter=T "$REBASE_ONTO" HEAD)" ] || rb_die "type changes (symlink/submodule) are not supported"
   : > "$rbt/entries"
   while IFS= read -r -d '' p; do
     git show "HEAD:$p" | base64 | tr -d '\n' > "$rbt/b64"
@@ -100,7 +147,7 @@ fi
 
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 if git diff --quiet "$tip" HEAD; then echo "nothing to publish: remote tip has the same tree"; exit 0; fi
-if git diff --name-only --diff-filter=T "$tip" HEAD | grep -q .; then echo "type changes (symlink/submodule) are not supported" >&2; exit 1; fi
+[ -z "$(git diff --name-only --diff-filter=T "$tip" HEAD)" ] || { echo "type changes (symlink/submodule) are not supported" >&2; exit 1; }
 git diff --name-only -z --diff-filter=ACMR "$tip" HEAD > "$tmp/add"
 git diff --name-only -z --diff-filter=D "$tip" HEAD > "$tmp/del"
 git diff --name-only -z --diff-filter=R "$tip" HEAD >/dev/null
