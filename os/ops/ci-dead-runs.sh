@@ -27,12 +27,17 @@ done
   || fail "could not list open PRs"
 [ -s "$tmp/heads" ] || fail "the open-PR list is empty"
 
-jq -rs --rawfile heads "$tmp/heads" '
+# An AI review runs on main's commit (workflow_run), so the reviewed commit is only in its title, set by the default branch:
+# exactly "AI review <this repo> <sha>". Any other title is never dead.
+jq -rs --rawfile heads "$tmp/heads" --arg repo "$repo" '
   ($heads | split("\n") | map(select(length == 40))) as $open
+  | ($repo | ascii_downcase) as $repo
   | unique_by(.id)[]
   | . + {target: (if .event == "pull_request" then .sha
-                  elif .event == "workflow_run" and (.name | startswith("AI review"))
-                    then ([(.name + " " + .title) | scan("[0-9a-f]{40}")] | last)
+                  elif .event == "workflow_run"
+                    then (.title | split(" ")) as $w
+                      | if ($w | length) == 4 and $w[0] == "AI" and $w[1] == "review" and ($w[2] | ascii_downcase) == $repo
+                          and ($w[3] | test("^[0-9a-f]{40}$")) then $w[3] else null end
                   else null end)}
   | select(.target != null)
   | select(.target as $t | $open | index($t) | not)
