@@ -3,6 +3,7 @@
 ## Unreleased
 
 ## v0.4.26
+- TARGET-SIZE-COMMENTS (packages/foundation/src/design-guards.ts): the 44 px guard no longer reads a comment above a CSS rule as part of its selector (a plain box under a comment saying "a wide table" was judged as a link).
 - HOOK-FAST-STOP (os/ops/always-loaded-cap.sh, os/ops/hooks/action-table.sh): PROPOSAL, waits for Ahmad. The always-loaded check no longer walks ignored folders (37 s to under 0.1 s); the action table denies before its own timeout; a corpus of dangerous commands that must stay denied
 - G56 (os/ops/lib/brain-call.sh): when `dig` returns nothing the call still runs under the Mac's bash 3.2; the empty-array gate now covers every file in os/ops/lib.
 - CI-DEAD-RUNS-1222 (`os/ops/ci-dead-runs.sh`): now tracked and tested; after `--apply` it reports every dead run that is still open (exit 3), and never force-cancels. An AI review run is dead only when its title is exactly "AI review <this repo> <sha>" and that sha heads no open PR.
