@@ -93,8 +93,9 @@ export const FACTS = {
       status: 'live',
       nameEn: 'Ebda Chat',
       nameAr: 'ابدأ شات',
-      blurbEn: 'Sell and support your customers on WhatsApp from one place.',
-      blurbAr: 'بيع، ورُدّ على عملائك على واتساب من مكان واحد.',
+      // CHAT-OPENS-SOON-1222: no merchant can connect a number yet. `status` stays live (its page and prices are public); the words say it opens soon.
+      blurbEn: 'One shared inbox for your WhatsApp messages. Opens soon.',
+      blurbAr: 'صندوق واحد لرسايل عملائك على واتساب. هيفتح قريب.',
       host: 'chat',
       announce: true,
     },
