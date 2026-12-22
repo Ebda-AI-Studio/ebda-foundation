@@ -30,7 +30,7 @@ fi
 query='query($owner:String!,$name:String!,$endCursor:String){repository(owner:$owner,name:$name){pullRequests(states:OPEN,first:50,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{number headRefName headRefOid mergeQueueEntry{position} files(first:100){pageInfo{hasNextPage} nodes{path}}}}}}'
 # bounded: it runs inside the pre-push gate, and a hanging network must not hold a push
 pages="$(perl -e 'alarm shift; exec @ARGV' "${PR_OVERLAP_MAX_S:-30}" "$GH" api graphql --paginate -f query="$query" -f owner="${repo%%/*}" -f name="${repo#*/}" 2>/dev/null)" || unknown "GitHub did not answer"
-wanted="$(printf '%s\n' "${files[@]}" | jq -R . | jq -s .)"
+wanted="$(printf '%s\n' ${files[@]+"${files[@]}"} | jq -R . | jq -s .)"
 out="$(printf '%s' "$pages" | jq -rs --argjson want "$wanted" --arg self "$self" --arg head "$head" '
   [.[].data.repository.pullRequests.nodes[] | select(.headRefName != $self and ($head == "" or .headRefOid != $head))] as $prs
   | ($prs | map(. as $p | ([$p.files.nodes[].path] | map(select(. as $f | $want | index($f)))) as $hit | select(($hit | length) > 0)

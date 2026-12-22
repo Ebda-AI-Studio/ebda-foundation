@@ -53,7 +53,7 @@ if [ "$NET" = 1 ]; then
 else add "register: skipped (--no-net)"; fi
 
 # merged but not proven live: the verifier's queue (LEARN-1222). A local file, so it is read with --no-net too.
-regfile="${REGISTER_FILE:-${OS_PROJECTS_DIR:-$HOME/Desktop/projects}/Ebda-AI-Studio/business/ebda/EBDA-PROGRAM-REGISTER.md}"
+regfile="${REGISTER_FILE:-$OS_PROJECTS_DIR/$OS_ORG/business/ebda/EBDA-PROGRAM-REGISTER.md}"
 unproven="$(python3 -I "$HERE/unproven-rows.py" "$regfile" 2>/dev/null || true)"
 add "${unproven:-merged but unproven: not known (unproven-rows.py did not run)}"
 
