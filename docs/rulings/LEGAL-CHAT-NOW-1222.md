@@ -1,0 +1,3 @@
+# LEGAL-CHAT-NOW-1222
+
+Ruling LEGAL-CHAT-NOW-1222 (Ahmad 2026-12-22) - the two Ebda Chat clauses changed under LEGAL-FACTS-1222 (privacy section 5, message retention; terms clause 6.1, wallet top-up) are published as corrections of facts: no new counsel round and no 30 days' notice. This is an exception to FDN-LEGAL-1 for these two clauses only; every other change to `legal/` still needs counsel again. The published words follow the product: messages are kept 730 days by default and the owner can set 30 to 3,650 days; top-ups are by InstaPay, by card once available. Cost if wrong: a merchant disputes a clause that changed without the notice promised in the terms; the fix is a dated notice and a new version.
