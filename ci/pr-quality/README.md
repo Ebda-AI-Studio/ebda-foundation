@@ -4,7 +4,7 @@
 
 Adopt in a product repo:
 1. Copy both scripts to `.github/pr-quality/`; add `.github/PULL_REQUEST_TEMPLATE.md` with the three sections.
-2. `.pr-quality.json`: `{ "roots": ["apps","packages"], "locales": ["<dir of locale json>"], "baseline": ".pr-quality-baseline.json", "bodyCheckEnforceFrom": "<ISO date>" }` (the body check only warns before that date).
+2. `.pr-quality.json`: `{ "roots": ["apps","packages"], "locales": ["<dir of locale json>"], "baseline": ".pr-quality-baseline.json", "bodyCheckEnforceFrom": "<ISO date>" }` (the body check only warns before that date). After that date a body that lacks its sections is PENDING, not red (RETRO-1222): the job stays green and posts the commit status `PR body sections (status)` (pending, then success); the caller workflow must grant `statuses: write`, and a failed status write fails the job (a missing status never reads as green). An unreadable issue lookup still fails the job.
 3. `node .github/pr-quality/slop-guard.mjs --update --init` once, review the baseline, commit it.
 4. Add the ESLint rules named in the standard (warnings that are errors in CI).
 
