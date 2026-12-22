@@ -18,6 +18,9 @@
 # - Refuses (fails closed) when: branch is main; <sha> is not main's tip per the API; HEAD is not based on <sha>; the PR is
 #   in the merge queue or has auto-merge on (constitution 6); the remote tip moved since the fetch (compare-and-swap).
 # - Test: bash os/ops/tests/ebda-builder-push.test.sh (in ebda-foundation)
+# shellcheck source=lib/os-config.sh
+. "$(cd "$(dirname "$0")" && pwd)/lib/os-config.sh"
+os_config_load
 set -euo pipefail
 BASE=origin/main
 REBASE_ONTO=""
@@ -32,7 +35,8 @@ case "$branch" in main|master|HEAD) echo "refusing to publish $branch" >&2; exit
 remote_url="$(git remote get-url origin)"
 repo="$(printf '%s' "$remote_url" | sed -E 's#(git@github.com:|https://github.com/)##; s#\.git$##')"
 repo="${EBDA_PUSH_REPO:-$repo}" # test hook: the origin is a local bare repo there
-case "$repo" in Ebda-AI-Studio/*) ;; *) echo "only Ebda-AI-Studio repos ($repo)" >&2; exit 1;; esac
+owner_allowed="${OS_REPO_SLUG%%/*}" # the bot App is installed on the foundation's own org only
+case "$repo" in "$owner_allowed"/*) ;; *) echo "only $owner_allowed repos ($repo)" >&2; exit 1;; esac
 GH_WRAPPER="${EBDA_PUSH_GH:-$here/ebda-builder-gh.sh}" # test hook: a stub gh
 gh_bot() { bash "$GH_WRAPPER" "$@"; }
 
@@ -74,7 +78,7 @@ if [ "$staged" = true ]; then
     need eslint
     files=()
     while IFS= read -r f; do files[${#files[@]}]="$f"; done < <(awk -F'\t' -v w="$ws" '$1 == w { print $2 }' "$lint_list")
-    (cd "$top/$ws" && "$bin/eslint" --pass-on-unpruned-suppressions "${files[@]}") || refuse "lint failed in $ws"
+    (cd "$top/$ws" && "$bin/eslint" --pass-on-unpruned-suppressions ${files[@]+"${files[@]}"}) || refuse "lint failed in $ws"
   done
   rm -f "$lint_list"
   # only HEAD's message is published
