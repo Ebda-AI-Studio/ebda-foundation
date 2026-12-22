@@ -58,6 +58,9 @@ function ledger(s: Snapshot): { total: number; lost: string[] } {
   return { total: cases.length, lost: lost.sort() };
 }
 
+// hundreds of questions over the whole tool list, slower again under coverage: the 5 s default is not enough
+const SLOW_MS = 120_000;
+
 describe('selectTools ledger: which real questions do not get their tool', () => {
   it('Chat', () => {
     const out = ledger(chat as unknown as Snapshot);
@@ -67,10 +70,10 @@ describe('selectTools ledger: which real questions do not get their tool', () =>
       'conf-sendtext-franco',
       'ex:offboarding.request:6',
     ]);
-  });
+  }, SLOW_MS);
   it('Store', () => {
     const out = ledger(store as unknown as Snapshot);
     expect(out.total).toBeGreaterThan(100);
     expect(out.lost).toEqual([]);
-  });
+  }, SLOW_MS);
 });
