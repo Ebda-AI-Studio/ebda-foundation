@@ -32,6 +32,21 @@ esac
 STUB
 chmod +x "$T/gh"
 
+# stub gitleaks (the CI runner has none): finds the marker PLANTEDSECRET anywhere in the commits of the range it is given
+mkdir -p "$T/bin"
+cat > "$T/bin/gitleaks" <<'STUB'
+#!/usr/bin/env bash
+src=.; range=
+while [ $# -gt 0 ]; do case "$1" in --source) src="$2"; shift ;; --log-opts=*) range="${1#--log-opts=}" ;; esac; shift; done
+[ -n "$range" ] || exit 2
+# shellcheck disable=SC2086 # the log options are split into words, as gitleaks does
+echo "$(git -C "$src" rev-list --count $(printf '%s\n' $range | grep -v "^--")) commits scanned." >&2
+# shellcheck disable=SC2086
+git -C "$src" log -p $range | grep -q PLANTEDSECRET && { echo "leaks found: 1" >&2; exit 1; }
+exit 0
+STUB
+chmod +x "$T/bin/gitleaks"; export PATH="$T/bin:$PATH"
+
 export BRANCH=fix/x
 git init -q --bare "$BARE"
 git init -q -b main "$LOCAL"; cd "$LOCAL" || exit 1
@@ -158,5 +173,56 @@ reset_w2; git -C "$W2" config --unset core.hooksPath
 git -C "$W2" rm -q -r .husky package.json apps/api/eslint.config.mjs commitlint.config.js; git -C "$W2" commit -q -m "chore: plain"
 rm -rf "$W2/node_modules" "$W2/.husky"; push_w2
 n=$((n + 1)); [ -f "$CALLS" ] || { echo "FAIL plain repo refused: $out"; fail=$((fail + 1)); }
+
+# 10. PUSH-GATES-1222: the pre-push checks too (secret scan of the whole range, action pins), on both routes, before anything is sent
+W3="$T/gates"; B3="$T/gates.git"
+git init -q --bare "$B3"
+git init -q -b main "$W3"; cd "$W3" || exit 1
+git remote add origin "$B3"
+echo a > a.txt; git add a.txt; git commit -q -m base; git push -q origin main
+git checkout -q -b fix/z; echo b > b.txt; git add b.txt; git commit -q -m "fix: b"
+CLEAN="$(git rev-parse HEAD)"
+push_w3() { rm -f "$CALLS"; out="$(cd "$W3" && EBDA_PUSH_GH="$T/gh-log" bash "$HERE/../ebda-builder-push.sh" "$@" 2>&1)"; rc=$?; }
+reset_w3() { git -C "$W3" reset -q --hard "$CLEAN"; }
+commit_w3() { git -C "$W3" add -A; git -C "$W3" commit -q -m "$1"; }
+reached() { n=$((n + 1)); [ -f "$CALLS" ] || { echo "FAIL $1: never reached gh: $out"; fail=$((fail + 1)); }; }
+
+reset_w3; push_w3; reached "clean branch"
+# the secret sits in an earlier commit and is gone from the last one: the whole range is scanned
+reset_w3; echo PLANTEDSECRET > "$W3/s.txt"; commit_w3 "fix: s"; git -C "$W3" rm -q s.txt; commit_w3 "fix: drop s"
+push_w3; refused "planted secret" "secret scan"
+push_w3 --rebase-onto "$(git -C "$W3" rev-parse main)"; refused "planted secret, rebase route" "secret scan"
+
+# typed while resolving a merge: a plain `git log -p` shows no diff for a merge commit
+reset_w3; git -C "$W3" checkout -q main; echo m > "$W3/m.txt"; commit_w3 "chore: main moves"; git -C "$W3" push -q origin main
+git -C "$W3" checkout -q fix/z; git -C "$W3" merge -q --no-commit main >/dev/null 2>&1; echo PLANTEDSECRET > "$W3/m.txt"; commit_w3 "chore: merge main"
+push_w3; refused "secret in a merge commit" "secret scan"
+
+# a git that cannot do remerge (too old, or a broken object): gitleaks would report "no leaks"
+mkdir -p "$T/oldgit"
+printf '#!/bin/sh\nfor a in "$@"; do case "$a" in --diff-merges=remerge) echo "fatal: invalid value for --diff-merges" >&2; exit 128 ;; esac; done\nexec "%s" "$@"\n' "$(command -v git)" > "$T/oldgit/git"
+chmod +x "$T/oldgit/git"
+OLDPATH="$PATH"; export PATH="$T/oldgit:$PATH"; push_w3; export PATH="$OLDPATH"; refused "git fails on the merge pass" "secret scan"
+
+reset_w3; mkdir -p "$W3/.github/workflows"
+printf 'jobs:\n  a:\n    steps:\n      - uses: actions/checkout@v4\n' > "$W3/.github/workflows/ci.yml"; commit_w3 "ci: unpinned"
+push_w3; refused "unpinned action" "action pin"
+push_w3 --rebase-onto "$(git -C "$W3" rev-parse main)"; refused "unpinned action, rebase route" "action pin"
+
+# the repo's own check script wins: no second copy of the rules
+reset_w3; mkdir -p "$W3/scripts" "$W3/.github/workflows"; : > "$W3/.github/workflows/ci.yml"
+printf 'echo own-rule-says-no >&2; exit 1\n' > "$W3/scripts/check-action-pins.sh"; commit_w3 "ci: own rule"
+push_w3; refused "repo's own pin script" "own-rule-says-no"
+
+# no gitleaks on the machine: refuse, never skip
+mkdir -p "$T/minbin"; for c in bash git sed dirname uname rm; do ln -sf "$(command -v "$c")" "$T/minbin/$c"; done
+reset_w3
+OLDPATH="$PATH"
+# shellcheck disable=SC2123 # a PATH without gitleaks is the point of this case
+PATH="$T/minbin"
+push_w3; PATH="$OLDPATH"; refused "gitleaks missing" "gitleaks is not installed"
+
+# no origin/main to measure from: refuse (a scan of nothing is not a pass)
+reset_w3; git -C "$W3" update-ref -d refs/remotes/origin/main; git -C "$B3" update-ref -d refs/heads/main; push_w3; refused "no origin/main" "origin/main"
 
 if [ "$fail" -eq 0 ]; then echo "ebda-builder-push tests: $n checks OK"; else echo "$fail of $n FAILED"; exit 1; fi

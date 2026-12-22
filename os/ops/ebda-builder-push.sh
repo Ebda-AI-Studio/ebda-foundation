@@ -18,6 +18,7 @@
 # - Refuses (fails closed) when: branch is main; <sha> is not main's tip per the API; HEAD is not based on <sha>; the PR is
 #   in the merge queue or has auto-merge on (constitution 6); the remote tip moved since the fetch (compare-and-swap).
 # - Test: bash os/ops/tests/ebda-builder-push.test.sh (in ebda-foundation)
+# Needs gitleaks on the machine: with none it refuses (PUSH-GATES-1222).
 # shellcheck source=lib/os-config.sh
 . "$(cd "$(dirname "$0")" && pwd)/lib/os-config.sh"
 os_config_load
@@ -47,6 +48,25 @@ git fetch -q origin
 # checks run here on every publish, on both routes. Fails closed; nothing has been sent to GitHub at this point.
 refuse() { echo "push refused: $*" >&2; exit 1; }
 top="$(git rev-parse --show-toplevel)"
+# PUSH-GATES-1222: the two pre-push checks this publisher would otherwise skip (it never runs git push): the secret scan
+# and the action pins, over every commit since main. Every repo, both routes. The rules stay the repo's own files
+# (.gitleaks.toml, scripts/check-action-pins.sh); a repo with no pin script gets the OS one.
+git rev-parse -q --verify "${REBASE_ONTO:-origin/main}^{commit}" >/dev/null || refuse "no ${REBASE_ONTO:-origin/main} to measure the change from"
+command -v gitleaks >/dev/null 2>&1 || refuse "gitleaks is not installed (brew install gitleaks)"
+leak_config=()
+[ -f "$top/.gitleaks.toml" ] && leak_config=(--config "$top/.gitleaks.toml")
+# the one scan (merge resolutions included): installed beside this script, or ops/ in the foundation checkout
+leak_scan="$here/gitleaks-scan.sh"
+[ -f "$leak_scan" ] || leak_scan="$here/../../ops/gitleaks-scan.sh"
+(cd "$top" && bash "$leak_scan" "${REBASE_ONTO:-origin/main}..HEAD" ${leak_config[@]+"${leak_config[@]}"}) ||
+  refuse "the secret scan failed on ${REBASE_ONTO:-origin/main}..HEAD"
+if [ -d "$top/.github" ]; then
+  if [ -f "$top/scripts/check-action-pins.sh" ]; then
+    (cd "$top" && bash scripts/check-action-pins.sh) || refuse "the action pin check failed"
+  else
+    bash "$here/pin-actions.sh" --check --repo "$top" || refuse "the action pin check failed"
+  fi
+fi
 bash "$here/hooks-installed-check.sh" "$top" || refuse "git runs no commit checks in this folder"
 staged=false
 if [ -f "$top/package.json" ]; then
