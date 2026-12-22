@@ -2,7 +2,7 @@
 title: Ebda Chat Terms of Service
 slug: whatsapp-terms
 lang: en
-updated: 2026-12-22
+updated: 2026-12-23
 version: 1.4
 ---
 

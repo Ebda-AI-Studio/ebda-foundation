@@ -2,7 +2,7 @@
 title: شروط خدمة ابدأ شات
 slug: whatsapp-terms
 lang: ar
-updated: 2026-12-22
+updated: 2026-12-23
 version: 1.4
 ---
 

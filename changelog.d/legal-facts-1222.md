@@ -1,1 +1,0 @@
-- LEGAL-FACTS-1222 (legal/whatsapp, test/legal.test.ts): Chat privacy 1.4 states the default two-year message retention and the owner's choice (30 days to ten years); Chat terms 1.4 clause 6.1 names InstaPay as the way to top up, and card once available. The DPA stays 1.3. Set `updated` to the publish day before the release.

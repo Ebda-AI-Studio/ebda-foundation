@@ -1,1 +1,0 @@
-- M09 (packages/foundation/src/capability.ts, test/hardcoded-hosts-ratchet.test.ts): the help link reads its host from facts.ts; the other typed hosts are counted and the count only goes down.

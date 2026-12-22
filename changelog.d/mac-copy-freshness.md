@@ -1,1 +1,0 @@
-- BACKUP-FRESH-1222 (os/ops/sched-fail-watch.sh): alerts when the Mac backup copy has had no good run for 26 hours, including when the job did not run at all. INSTALL ORDER: first ebda-store `bash scripts/ops/install-cf-backup-pull.sh` (the new job writes the status file), then the OS scripts.

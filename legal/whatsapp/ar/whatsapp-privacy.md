@@ -2,7 +2,7 @@
 title: سياسة الخصوصية لابدأ شات
 slug: whatsapp-privacy
 lang: ar
-updated: 2026-12-22
+updated: 2026-12-23
 version: 1.4
 ---
 

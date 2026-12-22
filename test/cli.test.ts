@@ -128,6 +128,10 @@ describe('sync --ops and legal (F8/F10)', () => {
     expect(Object.keys(lock.files).some((k) => k.endsWith('workflow-lint.mjs') || k.endsWith('host-lock.sh'))).toBe(false);
     expect(check(target)).toEqual([]);
   });
+  // the Store vendored the zone probe by hand (store#1647), and the next sync deleted it
+  it('vendors the zone probe, so a sync cannot delete a consumer’s copy', () => {
+    expect(OPS_FILES).toContain('zone-probe.mjs');
+  });
   it('vendors the legal fragments byte for byte under <dir>/legal, and a 1-byte edit fails check naming the file', () => {
     const rel = 'vendor/foundation/legal/clauses/VAT-0-clause.md';
     expect(Object.keys(lock.files)).toContain(rel);

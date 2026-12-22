@@ -7,6 +7,8 @@ describe('facts', () => {
     expect(FACTS.company.legalNameAr).toBe(EBDA.company.legalNameAr);
     expect(FACTS.company.legalNameEn).toBe(EBDA.company.legalNameEn);
     expect(FACTS.company.foundedOn).toBe(EBDA.company.foundedOn);
+    for (const k of ['legalFullNameAr', 'legalFullNameEn', 'registerNumber', 'registerOfficeAr', 'registerOfficeEn', 'registeredOn', 'headOfficeAr', 'headOfficeEn'] as const)
+      expect(FACTS.company[k], k).toBe(EBDA.company[k]);
     expect(FACTS.hosts.marketing.host).toBe(EBDA.domains.marketing);
     expect(FACTS.hosts.storeApp.host).toBe(EBDA.domains.storeApp);
     expect(FACTS.hosts.chatApi.host).toBe(EBDA.domains.whatsappApp);
