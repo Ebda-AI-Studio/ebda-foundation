@@ -1,2 +1,1 @@
 - NAME-AR-AI-STUDIO-1223 (packages/foundation/src, design, os/cloud/brain dashboard): the Arabic company name shown on our sites is «ابدأ AI Studio»; the registered name is unchanged; a guard test stops the old name coming back.
-- LEGAL-NAME-AR-1223 (legal/whatsapp/ar, its pins): the Arabic Chat terms and privacy are 1.5 and the data agreement 1.4, with «ابدأ AI Studio» as the "known as" name; no obligation changes; the date in each front matter is the release day.
