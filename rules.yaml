@@ -104,7 +104,7 @@
   n: 16
   rule: Secrets only in Worker/GitHub secrets, never in code, logs, chat, bundles or agent context
   status: partial
-  enforcer: ops/pre-push-gate.sh, .gitleaks.toml, .github/workflows/gitleaks.yml
+  enforcer: ops/pre-push-gate.sh, ops/gitleaks-scan.sh, .gitleaks.toml, .github/workflows/gitleaks.yml
   test: test/pre-push-gate.test.ts
   note: secrets scanning covers code; agent context and chat are not covered
 - id: D09-033

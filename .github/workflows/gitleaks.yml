@@ -68,8 +68,8 @@ jobs:
           set -eu
           if [ "$EVENT_NAME" = "pull_request" ]; then
             echo "gitleaks: scanning the PR range ${BASE_SHA}..${HEAD_SHA}"
-            gitleaks detect --source . --log-opts="${BASE_SHA}..${HEAD_SHA}" --redact --verbose --exit-code 1
+            bash ops/gitleaks-scan.sh "${BASE_SHA}..${HEAD_SHA}" --verbose
           else
             echo "gitleaks: scanning the full history"
-            gitleaks detect --source . --redact --verbose --exit-code 1
+            bash ops/gitleaks-scan.sh --all --verbose
           fi

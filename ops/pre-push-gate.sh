@@ -31,7 +31,7 @@ fi
 
 # gitleaks on the push range only (same config as CI's gitleaks workflow)
 if command -v gitleaks >/dev/null 2>&1; then
-  gitleaks detect --source . --config .gitleaks.toml --log-opts="${BASE}..HEAD" --redact --exit-code 1
+  bash "$(dirname "${BASH_SOURCE[0]}")/gitleaks-scan.sh" "${BASE}..HEAD" --config .gitleaks.toml
 else
   echo "! gitleaks not installed; CI scans this range"
 fi

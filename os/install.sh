@@ -84,6 +84,7 @@ done < <(cd "$OSD/ops" && find . -type f \
   ! -path './tests/*' ! -path './launchd/*' ! -path '*/__tests__/*' ! -path './git-hooks/*' ! -path './cloud/*' \
   ! -name 'install.sh' ! -name 'tests-pending.list' ! -name '.DS_Store' | sed 's|^\./||' | sort)
 copy_if_changed "$OSD/config/os.env" "$HOME/.claude/os.env"
+copy_if_changed "$OSD/../ops/gitleaks-scan.sh" "$DEST/gitleaks-scan.sh"   # the one secret scan; vendored to products from ops/ too
 copy_if_changed "$OSD/config/prod-watch.json" "$HOME/.claude/prod-watch.json"   # probe list for outside-watch.sh (F-OBS-1)
 copy_if_changed "$OSD/config/prod-watch.json" "$HOME/.claude/config/prod-watch.json"   # loop-status.sh and loop-watchdog.sh read "$HERE/../config/prod-watch.json" (same class as fallback.repos.json)
 # fallback.sh reads its repo list from $HERE/../config (= ~/.claude/config): the installer never copied it, so `/fallback on` answered "repo list missing" (2026-12-01 rehearsal)
