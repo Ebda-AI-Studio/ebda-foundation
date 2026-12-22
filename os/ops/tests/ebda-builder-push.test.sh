@@ -83,4 +83,71 @@ n=$((n + 1)); [ "$(git -C "$BARE" rev-parse "refs/heads/$BRANCH^{tree}")" = "$RE
 n=$((n + 1)); [ "$(git -C "$BARE" rev-parse "refs/heads/$BRANCH^")" = "$NEWMAIN" ] || { echo "FAIL happy: remote parent is not main's tip"; fail=$((fail + 1)); }
 n=$((n + 1)); [ "$(git -C "$LOCAL" rev-parse HEAD)" = "$(git -C "$BARE" rev-parse "refs/heads/$BRANCH")" ] || { echo "FAIL happy: local not reset to remote"; fail=$((fail + 1)); }
 
-if [ "$fail" -eq 0 ]; then echo "ebda-builder-push rebase tests: $n checks OK"; else echo "$fail of $n FAILED"; exit 1; fi
+# 8. PUSH-CHECKS-1222: the commit checks run on the whole branch before anything is published. A worktree made with plain
+# `git worktree add` has no .husky/_, so git ran no hook on any of its commits.
+export CALLS="$D/calls" RAN="$D/ran"
+W2="$T/husky"; B2="$T/husky.git"
+git init -q --bare "$B2"
+git init -q -b main "$W2"; cd "$W2" || exit 1
+git remote add origin "$B2"
+mkdir -p .husky apps/api/src
+printf '{"lint-staged":{"*":["secretlint"]}}\n' > package.json
+printf 'node_modules\n.husky/_\n' > .gitignore
+printf '#!/bin/sh\n' > .husky/pre-push
+echo 'export default []' > apps/api/eslint.config.mjs
+echo 'export default {}' > commitlint.config.js
+git add package.json .gitignore .husky/pre-push apps/api/eslint.config.mjs commitlint.config.js; git commit -q -m "chore: base"
+git push -q origin main
+git config core.hooksPath .husky/_
+git checkout -q -b fix/y; echo 'export const a = 1' > apps/api/src/a.ts; git add apps/api/src/a.ts; git commit -q -m "fix: a"
+HEAD2="$(git rev-parse HEAD)"
+
+# logging stub: any call at all means the script went past its checks
+cat > "$T/gh-log" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >> "$CALLS"; exit 9
+STUB
+chmod +x "$T/gh-log"
+
+tool() { # name: a fake tool that records how it was called and fails or dirties the tree on request
+  cat > "$W2/node_modules/.bin/$1" <<'TOOL'
+#!/usr/bin/env bash
+name="$(basename "$0")"
+echo "$name $(pwd -P) $*" >> "$RAN"
+[ "${BREAK:-}" = "$name" ] && { echo "$name found a problem" >&2; exit 1; }
+[ "${DIRTY:-}" = "$name" ] && echo "// reformatted" >> "$(git rev-parse --show-toplevel)/apps/api/src/a.ts"
+exit 0
+TOOL
+  chmod +x "$W2/node_modules/.bin/$1"
+}
+install_hooks() { mkdir -p "$W2/.husky/_"; : > "$W2/.husky/_/h"; printf '#!/bin/sh\n' > "$W2/.husky/_/pre-push"; chmod +x "$W2/.husky/_/pre-push"; }
+install_tools() { mkdir -p "$W2/node_modules/.bin"; tool lint-staged; tool eslint; tool commitlint; }
+reset_w2() { rm -rf "$W2/node_modules" "$W2/.husky/_" "$CALLS" "$RAN"; git -C "$W2" reset -q --hard "$HEAD2"; install_hooks; install_tools; }
+push_w2() { out="$(cd "$W2" && EBDA_PUSH_GH="$T/gh-log" bash "$HERE/../ebda-builder-push.sh" "$@" 2>&1)"; rc=$?; }
+refused() { # name want-in-message
+  n=$((n + 1))
+  if [ "$rc" -eq 0 ] || ! printf '%s' "$out" | grep -q "$2"; then echo "FAIL $1: rc=$rc out=$out"; fail=$((fail + 1)); fi
+  n=$((n + 1)); [ ! -f "$CALLS" ] || { echo "FAIL $1: gh was called: $(cat "$CALLS")"; fail=$((fail + 1)); }
+}
+
+reset_w2; rm -rf "$W2/.husky/_"; push_w2; refused "no .husky/_" "HOOKS NOT INSTALLED"
+reset_w2; rm -rf "$W2/node_modules"; push_w2; refused "no node_modules" "wt-deps.sh"
+reset_w2; rm "$W2/node_modules/.bin/eslint"; push_w2; refused "linter missing" "wt-deps.sh"
+for t in lint-staged eslint commitlint; do reset_w2; export BREAK=$t; push_w2; refused "$t fails" "$t found a problem"; unset BREAK; done
+reset_w2; export DIRTY=lint-staged; push_w2; refused "formatter rewrote a file" "changed files"; unset DIRTY
+# the rebase route has its own exit: it must be checked too
+reset_w2; rm -rf "$W2/.husky/_"; push_w2 --rebase-onto "$(git -C "$W2" rev-parse main)"; refused "rebase route without hooks" "HOOKS NOT INSTALLED"
+
+# all checks pass: the script goes on to GitHub, after checking the whole branch (not only the last commit)
+reset_w2; git -C "$W2" commit -q --allow-empty -m "fix: second"; push_w2
+n=$((n + 1)); [ -f "$CALLS" ] || { echo "FAIL clean branch: never reached gh: $out"; fail=$((fail + 1)); }
+n=$((n + 1)); grep -q "^lint-staged .*--diff=origin/main\.\.\.HEAD" "$RAN" 2>/dev/null || { echo "FAIL whole range: $(cat "$RAN" 2>/dev/null)"; fail=$((fail + 1)); }
+n=$((n + 1)); grep -q "^eslint .*/apps/api .*src/a\.ts" "$RAN" 2>/dev/null || { echo "FAIL lint from the workspace: $(cat "$RAN" 2>/dev/null)"; fail=$((fail + 1)); }
+
+# 9. a repo with no repo-level hooksPath and no lint-staged (Chat, foundation) is not held up
+reset_w2; git -C "$W2" config --unset core.hooksPath
+git -C "$W2" rm -q -r .husky package.json apps/api/eslint.config.mjs commitlint.config.js; git -C "$W2" commit -q -m "chore: plain"
+rm -rf "$W2/node_modules" "$W2/.husky"; push_w2
+n=$((n + 1)); [ -f "$CALLS" ] || { echo "FAIL plain repo refused: $out"; fail=$((fail + 1)); }
+
+if [ "$fail" -eq 0 ]; then echo "ebda-builder-push tests: $n checks OK"; else echo "$fail of $n FAILED"; exit 1; fi
