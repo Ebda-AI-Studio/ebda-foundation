@@ -13,6 +13,15 @@ case "$1" in
   pr) cat "$CASE/prs.json" ;;
 esac
 STUB
+# the two hygiene readers, stubbed to a complete answer
+cat > "$T/dead" <<'STUB'
+#!/usr/bin/env bash
+echo "dry run: 0 dead of 0 waiting runs in $1"
+STUB
+cat > "$T/stuck" <<'STUB'
+#!/usr/bin/env bash
+echo "conflicts with main (GitHub starts no CI): none"; echo "no CI run after 10 min: none"
+STUB
 cat > "$T/notify" <<'STUB'
 #!/usr/bin/env bash
 cat > "$CASE/notified.txt"; echo "$*" > "$CASE/notified.args"
@@ -27,8 +36,17 @@ if os.environ.get("MERGED", "0") != "0":
     print("REGISTER PR DRIFT: fix the rows above (register-pr-truth.py --rows)")
     raise SystemExit(3)
 PY
-chmod +x "$T/gh" "$T/notify"
-export REGISTER_COUNT_BIN="$T/regcount.py"
+chmod +x "$T/gh" "$T/notify" "$T/dead" "$T/stuck"
+export REGISTER_COUNT_BIN="$T/regcount.py" DEAD_RUNS_BIN="$T/dead" PR_STUCK_BIN="$T/stuck" REGISTER_FILE="$T/register.md"
+cat > "$T/register.md" <<'R'
+**Status legend (this table):** x
+| Item | Product | Status | Note |
+|---|---|---|---|
+| a \| b | Store | MERGED-NOT-VERIFIED-LIVE · 2026-12-22 v: x · was: MERGED-NOT-VERIFIED-LIVE · 2026-12-10 y · was PARTIAL · 2026-12-01 | n |
+| c | Store | MERGED-NOT-VERIFIED-LIVE · 2026-12-20 y | n |
+| d | Chat | MERGED-NOT-VERIFIED-LIVE · 2026-11-01 y | n |
+| e | Store | LIVE-VERIFIED · 2026-12-21 · was: MERGED-NOT-VERIFIED-LIVE · 2026-11-01 | n |
+R
 cat > "$T/prs.json" <<'J'
 [{"number":1,"isDraft":false,"labels":[],"statusCheckRollup":[{"name":"unit","status":"COMPLETED","conclusion":"SUCCESS"}]},
  {"number":2,"isDraft":false,"labels":[],"statusCheckRollup":[{"name":"unit","status":"COMPLETED","conclusion":"FAILURE"}]},
@@ -36,7 +54,8 @@ cat > "$T/prs.json" <<'J'
  {"number":4,"isDraft":false,"labels":[],"statusCheckRollup":[{"name":"deploy-change label","status":"COMPLETED","conclusion":"FAILURE"},{"name":"unit","status":"COMPLETED","conclusion":"SUCCESS"}]},
  {"number":5,"isDraft":false,"labels":[],"statusCheckRollup":[]},
  {"number":6,"isDraft":false,"labels":[],"statusCheckRollup":[{"name":"deploy-change label","status":"COMPLETED","conclusion":"SUCCESS"}]},
- {"number":7,"isDraft":false,"labels":[],"statusCheckRollup":[{"name":"unit","status":"COMPLETED","conclusion":"CANCELLED"}]}]
+ {"number":7,"isDraft":false,"labels":[],"statusCheckRollup":[{"name":"unit","status":"COMPLETED","conclusion":"CANCELLED"}]},
+ {"number":8,"isDraft":false,"labels":[],"statusCheckRollup":[{"name":"CI","status":"COMPLETED","conclusion":"SKIPPED"}]}]
 J
 H="$T/h.md"
 printf '# h\n## In progress\n- B1: a FOUND group\n- B2: rebase #1612\n## Left to do\n- #1619 needs Ahmad native approval\n- delete throwaway qa\n' > "$H"
@@ -50,25 +69,15 @@ eq "$rc" 3 "no drift but idle lanes -> rc 3"
 chk '^register open \(store\+shared\): 4 · PARTIAL 2' "register counts line"
 chk '^drift: none' "no drift line"
 chk 'merge queue entries: store 2 · fdn 2' "queue entries"
-chk 'store: 7 open · red 1 · green 2 · pending 2 · no checks 2 · draft 1' "red/green/pending (label-only failure is not red; zero checks and a cancelled check are never green, M03)"
-chk '^dead CI runs: store: not known' "dead-runs line (the stub's answer is unusable, so not known)"
-chk '^conflicts with main \(GitHub starts no CI\): store not known .* fdn not known' "conflict line (details in pr-stuck.test.sh)"
-chk '^no CI run after 10 min: store not known' "no-CI-run line"
+chk 'store: 8 open · red 1 · green 2 · pending 2 · no checks 3 · draft 1' "red/green/pending (label-only failure is not red; zero checks, only skipped checks and a cancelled check are never green, M03)"
+chk '^dead CI runs: store: dry run: 0 dead' "dead-runs line"
+chk '^conflicts with main \(GitHub starts no CI\): none' "conflict line (details in pr-stuck.test.sh)"
+chk '^no CI run after 10 min: none' "no-CI-run line"
 chk 'running agents \(handoff h.md\): 2' "agents from the handoff"
 chk 'IDLE builder' "idle lane shown"
 chk 'waiting on Ahmad: 3 \(needs-ahmad PRs 2 · approvals via ap 0 · handoff items 1\)' "waiting on Ahmad"
 
 # merged but unproven: counted from the register file, age from the start of the unbroken run; Chat rows left out
-chk '^merged but unproven: not known' "no register file is not 0 rows"
-cat > "$T/register.md" <<'R'
-**Status legend (this table):** x
-| Item | Product | Status | Note |
-|---|---|---|---|
-| a \| b | Store | MERGED-NOT-VERIFIED-LIVE · 2026-12-22 v: x · was: MERGED-NOT-VERIFIED-LIVE · 2026-12-10 y · was PARTIAL · 2026-12-01 | n |
-| c | Store | MERGED-NOT-VERIFIED-LIVE · 2026-12-20 y | n |
-| d | Chat | MERGED-NOT-VERIFIED-LIVE · 2026-11-01 y | n |
-| e | Store | LIVE-VERIFIED · 2026-12-21 · was: MERGED-NOT-VERIFIED-LIVE · 2026-11-01 | n |
-R
 out="$(python3 -I "$HERE/unproven-rows.py" "$T/register.md" 2026-12-22)"
 chk '^merged but unproven: 2 rows, oldest 12 days \(since 2026-12-10\)$' "count and oldest age"
 out="$(REGISTER_FILE="$T/register.md" bash "$HERE/cycle-status.sh" --session S1 --handoff "$H" --no-net)"
@@ -110,6 +119,20 @@ n=$((n + 1)); grep -q 'register open' "$T/notified.txt" 2>/dev/null || { echo "F
 n=$((n + 1)); grep -q 'DRIFT' "$T/notified.args" 2>/dev/null || { echo "FAIL telegram drift title"; fail=$((fail + 1)); }
 # --no-net makes no gh calls and still works
 out="$(bash "$HERE/cycle-status.sh" --session S1 --handoff "$H" --no-net)"; rc=$?
-eq "$rc" 0 "no-net rc"; chk 'register: skipped' "no-net text"
+eq "$rc" 0 "no-net rc (a skipped probe is not a failed one)"; chk 'register: skipped' "no-net text"
+
+# anything that could not be read makes the run incomplete (exit 1), never clean
+incomplete() { # name, then the command's environment
+  local name="$1"; shift
+  out="$(env "$@" MERGED=0 bash "$HERE/cycle-status.sh" --session S1 --handoff "$H")"; rc=$?
+  eq "$rc" 1 "$name -> rc 1"; chk 'not known' "$name says not known"
+}
+printf '#!/usr/bin/env bash\nexit 1\n' > "$T/broken"; chmod +x "$T/broken"
+incomplete "GitHub cannot be read" GH_BIN="$T/broken"
+incomplete "the dead-run read fails" DEAD_RUNS_BIN="$T/broken"
+incomplete "the stuck-PR read fails" PR_STUCK_BIN="$T/broken"
+incomplete "the register file cannot be read" REGISTER_FILE=/dev/null
+out="$(REGISTER_FILE="$T/missing.md" bash "$HERE/cycle-status.sh" --session S1 --handoff "$H" --no-net)"; rc=$?
+eq "$rc" 1 "no register file, offline -> rc 1"; chk '^merged but unproven: not known' "no register file is not 0 rows"
 
 if [ "$fail" -eq 0 ]; then echo "cycle-status.test: PASS ($n checks)"; else echo "cycle-status.test: FAIL ($fail of $n)"; exit 1; fi
