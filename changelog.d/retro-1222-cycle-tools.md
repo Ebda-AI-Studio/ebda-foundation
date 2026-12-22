@@ -1,0 +1,1 @@
+- RETRO-1222 (os/ops/stamp-carry.sh, ap.sh, cycle-status.sh, heartbeat.sh, liveness-check.sh, pr-stuck.sh, policy-get.sh, lib/risk-paths.*, lib/approval-verdict.sh): approval carry-over on a clean delta, one approvals digest, one cycle status with register drift, heartbeats with silent/idle alarms, policy reader.

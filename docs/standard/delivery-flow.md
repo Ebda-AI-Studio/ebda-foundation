@@ -108,6 +108,18 @@ Every feature that stores or computes per store has a per-plan cap applied to al
 (d) A Worker's gzipped bundle that reaches 95% of its budget produces a warning annotation and a job-summary line on every PR that shows the size and the headroom; the blocking check at the budget is unchanged.
 (e) Foundation releases are batched: merged changes wait in `changelog.d` and one release carries several of them, instead of one release per change.
 
+## Cycle tools: less asking, never idle or lost (RETRO-1222)
+
+Scripts in `os/ops/` (each has a test in `os/ops/tests/`, or `os/ops/lib/__tests__/`):
+
+- `stamp-carry.sh` carries an APPROVE to a moved PR head when the delta (old approved head to new head) touches no path on `lib/risk-paths.list` (money, auth, migration, workflow, deploy config, dependencies, assistant capabilities, tests and tool settings, the gate and approval tools) and none on the store's `scripts/ci/deploy-change-paths.json`, read live. It fails closed and defaults to a dry run; `--apply` posts one "APPROVE (carried)" comment and logs a line. Because the repos are public, only comments and reviews by an author listed in the POLICY line `review.trusted` count (never the builder bot). The approval is a comment that holds nothing but `APPROVE head=<sha>` and, optionally, the fixed evidence block described in `lib/approval-verdict.sh`; remarks go in a separate comment before it. Any other trusted comment or review after the approval, a standing "Request changes" review, or an edited trusted comment refuses. An old sha passed by the caller is only a cross-check and never replaces that lookup. The approved sha must be an ancestor of the new head (GitHub compare status `ahead`), so a rebase or force-push never carries.
+- `ap.sh` prints one numbered digest of the pending approvals (deduped, older than 48 h marked expired) with the exact approve command for each. It reads the approvals queue file only, approves nothing and never opens the approval store.
+- `cycle-status.sh [--telegram]` prints one status block per cycle: register open rows, register drift (exit 1, also when the register check did not finish), merge-queue entries, open PRs red/green/pending, CI runs of dead commits, PRs that conflict with main or have no CI run (`pr-stuck.sh`; GitHub starts no CI on a conflicting PR), running agents, liveness, and what waits on the owner. Agents report at milestones only.
+- `heartbeat.sh <session> <role> [note|done]` at every step (together with the push) and `liveness-check.sh`, which lists agents silent for more than 15 minutes and any required lane (builder, browser verifier, evidence verifier, reviewer) with no live agent for more than 10 minutes.
+- `policy-get.sh [--ask <class>]` reads the machine-readable policy block inside the owner's one rule source; an unknown class asks.
+
+Proposals for the owner, not done here: run `cycle-status.sh` from a launchd job every cycle; add `liveness-check.sh` to the controller loop; wire `agents-sync-check.sh` into the Stop hooks.
+
 ## 22. Batched queue, quick PR lane, wide team (MERGE-BATCH-1221, CANON-NOW-1221, MORE-HANDS-1221)
 
 (a) **The merge queue batches.** Up to 5 PRs are built and merged in one queue run. The minimum group is 3, but a lone PR waits only 5 minutes for company and then merges alone (Ebda's first batching attempt was reverted because a lone entry sat 65 minutes). N approved PRs then land in about N/5 queue runs instead of N.

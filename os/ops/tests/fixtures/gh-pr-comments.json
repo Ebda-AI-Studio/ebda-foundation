@@ -1,0 +1,44 @@
+{
+  "_doc": "Shape of `gh pr view <n> --json comments,reviews` captured from gh 2.108.0 on 2026-12-22 (one never-edited comment, one edited comment, one review). Logins, ids, urls and bodies are neutralised; the field names and types are as returned. gh has NO lastEditedAt here: includesCreatedEdit is the edit marker (it equalled GraphQL lastEditedAt != null on all 266 comments compared).",
+  "comments": [
+    {
+      "author": { "login": "rev1" },
+      "authorAssociation": "MEMBER",
+      "body": "APPROVE head=aaaaaaaaaaaa",
+      "createdAt": "2026-12-16T02:24:38Z",
+      "id": "IC_unedited",
+      "includesCreatedEdit": false,
+      "isMinimized": false,
+      "minimizedReason": "",
+      "reactionGroups": [],
+      "url": "https://github.com/o/r/pull/7#issuecomment-1",
+      "viewerDidAuthor": true
+    },
+    {
+      "author": { "login": "github-actions" },
+      "authorAssociation": "NONE",
+      "body": "## Blast radius\n\nTransitive dependents of this PR",
+      "createdAt": "2026-12-21T13:04:05Z",
+      "id": "IC_edited",
+      "includesCreatedEdit": true,
+      "isMinimized": false,
+      "minimizedReason": "",
+      "reactionGroups": [],
+      "url": "https://github.com/o/r/pull/7#issuecomment-2",
+      "viewerDidAuthor": false
+    }
+  ],
+  "reviews": [
+    {
+      "author": { "login": "rev1" },
+      "authorAssociation": "MEMBER",
+      "body": "",
+      "commit": { "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+      "id": "PRR_1",
+      "includesCreatedEdit": false,
+      "reactionGroups": [],
+      "state": "COMMENTED",
+      "submittedAt": "2026-12-21T21:10:51Z"
+    }
+  ]
+}
