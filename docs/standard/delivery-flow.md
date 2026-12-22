@@ -206,7 +206,8 @@ A lesson counts only once something applies it. Each line below says what does, 
 | Lesson | Rule | Applied by |
 |---|---|---|
 | The same fix was built twice | Before building, search the main branch, the open PRs AND the merge queue for the files you mean to change | warning: `ops/pr-overlap.sh`, run by the pre-push gate and by `new-task-worktree.sh` |
-| Merged work sat unproven until the owner asked | One verifier always owns the merged-but-unproven rows | the count and the oldest age are a line of `os/ops/cycle-status.sh`; who owns them is stated-only |
+| The record of work and decisions fell behind | The register and the agent memory are updated in the same step as the change | register drift is reported by `os/ops/cycle-status.sh`; memory is stated-only |
+| Merged work sat unproven until the owner asked | One verifier always owns the merged-but-unproven rows, until each is proven or has a date | the count and the oldest age are a line of `os/ops/cycle-status.sh`; who owns them is stated-only |
 | A change was right for new records and wrong for stored ones | A data step or backfill is tested on rows that existed before it; "unknown" is not by itself a safe value | warning: `ops/backfill-test-guard.mjs` (the test names the step with `EXISTING-ROWS:`), run by the pre-push gate |
 | Two PRs that were each fine broke a rule together | PRs that rely on the same fact are reviewed together and get a merge order | stated-only (`pr-overlap.sh` sees shared files, not shared facts) |
 | One repo's merge gate was used for another | Use the repo's own gate wrapper | stated-only |

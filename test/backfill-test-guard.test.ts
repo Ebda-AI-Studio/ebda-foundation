@@ -18,6 +18,10 @@ describe('backfill-test-guard (LEARN-1222)', () => {
     expect(changesRows('INSERT OR IGNORE INTO a (x) SELECT y FROM b;', 'a.sql')).toBe(true);
     expect(changesRows('await db.exec("DELETE FROM sessions WHERE old = 1")', 'migrations/1.ts')).toBe(true);
     expect(changesRows('CREATE TRIGGER t AFTER INSERT ON a BEGIN UPDATE b SET x = 1; END;', 'a.sql')).toBe(false);
+    expect(changesRows('CREATE TRIGGER t AFTER INSERT ON a BEGIN UPDATE b SET x = 1; DELETE FROM c; END;', 'a.sql')).toBe(false);
+  });
+  it('does not warn about itself', () => {
+    expect(untestedDataSteps(added('ops/backfill-test-guard.mjs', 'scripts/foundation/backfill-test-guard.mjs'), read)).toEqual([]);
   });
   it('warns for a data step and a backfill that no test names', () => {
     expect(untestedDataSteps(added('migrations/0007_pause.sql', 'migrations/0008_table.sql', 'scripts/backfill-slugs.mjs'), read)).toEqual([

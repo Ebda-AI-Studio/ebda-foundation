@@ -13,12 +13,15 @@ import { fileURLToPath } from 'node:url';
 const CODE = /\.(sql|[cm]?[jt]sx?)$/;
 const TEST = /(^|\/)(__tests__|tests?|workers-test)\/|\.(test|spec)\.[cm]?[jt]sx?$|\.test\.sh$/;
 const MIGRATION = /(^|\/)migrations\//;
+const SELF = /(^|\/)backfill-test-guard\.mjs$/; // this check has the word in its own name
 
 /** does this migration text change rows that are already stored? */
 export function changesRows(text, file) {
   let s = text.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/--[^\n]*/g, ' ');
   if (file.endsWith('.sql')) {
     s = s.replace(/'(?:[^']|'')*'/g, "''");
+    // a trigger's body runs later, on new writes: it is not a change to stored rows
+    s = s.replace(/\bCREATE\s+(?:TEMP(?:ORARY)?\s+)?TRIGGER\b[\s\S]*?\bEND\s*(?=;|$)/gi, '');
     return s.split(';').map((x) => x.trim()).some((x) => /^(?:WITH\b[\s\S]*?\)\s*)?(?:UPDATE\b|DELETE\s+FROM\b|(?:INSERT(?:\s+OR\s+\w+)?|REPLACE)\s+INTO\b[\s\S]*\bSELECT\b)/i.test(x));
   }
   return /\bUPDATE\s+["`\w.]+\s+SET\b|\bDELETE\s+FROM\b|\bINSERT\s+(?:OR\s+\w+\s+)?INTO\b[^;]*?\bSELECT\b/i.test(s);
@@ -27,7 +30,7 @@ export function changesRows(text, file) {
 /** `changes`: [{ status, file }] of the branch. Returns the data steps that have no test naming them. */
 export function untestedDataSteps(changes, read) {
   const steps = changes.filter(({ status, file }) =>
-    status === 'A' && CODE.test(file) && !TEST.test(file) && (/backfill/i.test(basename(file)) || (MIGRATION.test(file) && changesRows(read(file), file))));
+    status === 'A' && CODE.test(file) && !TEST.test(file) && !SELF.test(file) && (/backfill/i.test(basename(file)) || (MIGRATION.test(file) && changesRows(read(file), file))));
   const tests = changes.filter(({ status, file }) => status !== 'D' && TEST.test(file)).map(({ file }) => read(file));
   return steps
     .map(({ file }) => file)

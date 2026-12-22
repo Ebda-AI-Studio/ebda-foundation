@@ -52,16 +52,23 @@ rm -f "$queue"/t*."$$" # a ticket with our own process number is left over from 
 ticket="$(numbered)"
 [ -n "$ticket" ] && [ -f "$ticket" ] || { echo "host-lock: no queue ticket in $queue; refusing to run unlocked" >&2; exit 75; }
 trap 'rm -f "$ticket"' EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+# No INT/TERM trap on purpose: bash holds a trap until the foreground lockf returns, so a killed waiter would live on and run its command.
 
-# the oldest ticket whose process is still a host-lock run (a reused process number is not)
+# a ticket is dead when its process is gone, or the number now belongs to something else. A `ps` that says nothing proves neither.
+alive() {
+  local c
+  kill -0 "$1" 2>/dev/null || return 1
+  c="$(ps -p "$1" -o command= 2>/dev/null)"
+  case "$c" in ''|*host-lock*) return 0 ;; esac
+  return 1
+}
+# the oldest live ticket
 first_ticket() {
   local t p
   for t in "$queue"/t*; do
     [ -e "$t" ] || continue
     p="${t##*.}"
-    case "$(ps -p "$p" -o command= 2>/dev/null)" in *host-lock*) printf '%s\n' "$t"; return 0 ;; esac
+    if alive "$p"; then printf '%s\n' "$t"; return 0; fi
     rm -f "$t"
   done
 }
@@ -78,7 +85,7 @@ ahead() {
     [ -e "$t" ] || continue
     [ "$t" != "$ticket" ] || break
     p="${t##*.}"
-    case "$(ps -p "$p" -o command= 2>/dev/null)" in *host-lock*) n=$((n + 1)) ;; esac
+    if alive "$p"; then n=$((n + 1)); fi
   done
   try || n=$((n + 1))
   echo "$n"
@@ -95,6 +102,7 @@ tell() {
 # one look a second, and the count (one `ps` per ticket) only when the front of the line changes: the host is busy enough
 front=""
 while :; do
+  [ -f "$ticket" ] || ticket="$(numbered)" # removed by somebody: queue again rather than wait for a turn that cannot come
   now="$(first_ticket)"
   [ "$now" != "$ticket" ] || break
   if [ "$now" != "$front" ]; then front="$now"; tell; fi

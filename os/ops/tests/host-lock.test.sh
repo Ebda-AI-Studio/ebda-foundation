@@ -66,6 +66,17 @@ ok "a killed waiter does not block the next one" "$(HOST_LOCK_MAX_WAIT_S=10 bash
 wait $holder
 ok "  ...and its command never ran" "$(grep -c dead "$O")" "0"
 
+# a plain `kill` (TERM) of the waiter next in line stops it too: its command must not run later
+bash "$L" sleep 2 & holder=$!; sleep 0.4; bash "$L" sh -c "echo term >> $O" 2>/dev/null & gone=$!; sleep 1.5
+kill "$gone" 2>/dev/null; wait "$gone" 2>/dev/null; wait $holder; HOST_LOCK_MAX_WAIT_S=10 bash "$L" true 2>/dev/null
+ok "a TERMed waiter's command never runs" "$(grep -c term "$O")" "0"
+
+# a waiter whose ticket is removed queues again instead of waiting for a turn that cannot come
+bash "$L" sleep 3 & holder=$!; sleep 0.4; bash "$L" sleep 2 2>/dev/null & older=$!; sleep 0.4
+HOST_LOCK_MAX_WAIT_S=20 bash "$L" sh -c "echo again >> $O" 2>/dev/null & lost=$!; sleep 0.4
+rm -f "$HOST_LOCK_FILE".queue/t*."$lost"; wait $holder $older; wait "$lost"
+ok "a waiter that lost its ticket still runs" "$?:$(grep -c again "$O")" "0:1"
+
 # the lock is released when the holder's command dies
 bash "$L" sleep 30 2>/dev/null & holder=$!; sleep 0.6
 kill -9 "$(cut -d' ' -f1 "$HOST_LOCK_FILE.owner")" 2>/dev/null; wait $holder 2>/dev/null
