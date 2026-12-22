@@ -1,0 +1,1 @@
+- **Merge gate (needs Ahmad):** every PR now needs a posted `controller/review` success status on its exact head; a missing or pending review waits and a failure status refuses, so an unposted BLOCK can no longer merge.

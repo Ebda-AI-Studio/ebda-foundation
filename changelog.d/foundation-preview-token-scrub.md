@@ -1,0 +1,1 @@
+- observe/url-scrub: editor preview credentials (`_builder`, `_layoutDraft`, the `x-builder-preview-token` header) are redacted; a test pins that the AI review diffs from the merge base (G53).

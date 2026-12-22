@@ -137,7 +137,7 @@ if [ "${#eligible[@]}" -gt 0 ]; then
   fi
   files=""
   for pr in ${eligible[@]+"${eligible[@]}"}; do
-    f="$(ghx api "repos/$repo/pulls/$pr/files?per_page=100" --jq '.[].filename' 2>/dev/null)" || f=""
+    f="$(ghx api "repos/$repo/pulls/$pr/files?per_page=100" --paginate --jq '.[].filename' 2>/dev/null)" || f=""
     while IFS= read -r p; do [ -n "$p" ] && files="$files$pr	$p
 "; done <<EOF_F
 $f

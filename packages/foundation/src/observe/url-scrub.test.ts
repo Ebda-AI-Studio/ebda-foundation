@@ -320,3 +320,13 @@ describe('SEC-8: secrets in the path', () => {
     expect(JSON.stringify(ev)).not.toContain(TOKEN);
   });
 });
+
+describe('editor preview credentials', () => {
+  it('masks the canvas and layout-draft tokens in the address and in the recorded header', () => {
+    expect(redactSensitiveQuery('/p?_builder=abc&_layoutDraft=def&page=2')).toBe(
+      '/p?_builder=[Filtered]&_layoutDraft=[Filtered]&page=2'
+    );
+    const ev = scrubSentryEvent({ request: { headers: { 'X-Builder-Preview-Token': 'abc' } } });
+    expect(ev.request.headers['X-Builder-Preview-Token']).toBe('[Filtered]');
+  });
+});
