@@ -132,6 +132,17 @@ fi
 if ! bash "$(dirname "$0")/hooks-installed-check.sh" "$WT"; then
   echo "ERROR: worktree $WT was created but its git hooks are not installed - do NOT push from it until fixed." >&2; exit 1
 fi
+# LEARN-1222: warn (never block) when an open PR or a merge-queue entry already changes the same files. Before any commit, name the
+# files you mean to change (WT_FILES="a b" new-task-worktree.sh ...); a resumed branch is compared on its own changes.
+OVERLAP="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/pr-overlap.sh"
+if [ -f "$OVERLAP" ]; then
+  if [ -n "${WT_FILES:-}" ]; then
+    # shellcheck disable=SC2086
+    (cd "$WT" && bash "$OVERLAP" $WT_FILES) || true
+  elif [ -n "$(git -C "$WT" diff --name-only "origin/$DEF...HEAD" 2>/dev/null)" ]; then
+    (cd "$WT" && bash "$OVERLAP" --branch) || true
+  fi
+fi
 echo "✅ worktree: $WT"
 echo "   branch:   $BRANCH (off origin/$DEF)"
 echo "   work HERE; never touch $ROOT (it stays on main). When done: PR, then run worktree-cleanup.sh."

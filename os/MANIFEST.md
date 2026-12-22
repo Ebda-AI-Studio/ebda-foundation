@@ -149,7 +149,7 @@ Every job the previous OS ran (the 34 plist templates plus `launchd/unported-job
 | services-watch | PORT-BRAIN | services | HTTP probes; brain health.ts covers only 2 URLs |
 | session-mining | KEEP-MAC | session-mining | claude CLI over local session files |
 | lesson-digest | KEEP-MAC | lesson-digest | weekly (Sunday morning, under `caffeinate -i`): deterministic lesson proposals from local session files, the private decisions log (`OS_DECISIONS_FILE`), reviewer verdict files, memory and the instinct store; no LLM, no network; output stays local (ONE-WAY-ALL-AGENTS-1222) |
-| token-scope-audit | KEEP-MAC | token-scope-audit | weekly: reads local launchd plists, settings.json env, shell profiles and the wrangler login for agent-reachable production write credentials (canon D02-013); opt-in via `OS_TOKEN_SCOPE_AUDIT=1` |
+| token-scope-audit | KEEP-MAC | token-scope-audit | weekly: reads local launchd plists, settings.json env, shell profiles, agent env files and the wrangler login for agent-reachable production write credentials (canon D02-013); opt-in via `OS_TOKEN_SCOPE_AUDIT=1` |
 | brain-webhook-watch | KEEP-MAC | brain-webhook-watch | every 5 min: sets the Telegram bot's webhook again when it is empty (`docs/ops/brain-webhook-watch.md`) |
 | reap-orphan-sdk-claude | KEEP-MAC | reap-orphan-sdk-claude | hourly: kills orphaned Agent SDK review processes on this host |
 | usage-sentinel | DROP | - | usage guard removed for good (Ahmad 2026-12-01), job launchctl-disabled; not installed |

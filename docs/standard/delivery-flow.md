@@ -199,6 +199,23 @@ Proposals for the owner, not done here: run `cycle-status.sh` from a launchd job
    Only an approved proposal is written into the rule source, with its decision id; the renders then carry it to every agent.
 (d) Nightly learning jobs run under `caffeinate -i`. A job fired in a short maintenance wake no longer sleeps with the Mac halfway through: 2026-12-21's extractor ran from 06:00 to 14:47 for that reason. The extractor's model call is bounded and kills its whole process group. Its digest samples evenly across each session instead of reading only the first 200 lines.
 
+## 25. Lessons become checks (LEARN-1222)
+
+A lesson counts only once something applies it. Each line below says what does, or says "stated-only". A new check starts as a warning and is tightened only after it has proved quiet on clean work.
+
+| Lesson | Rule | Applied by |
+|---|---|---|
+| The same fix was built twice | Before building, search the main branch, the open PRs AND the merge queue for the files you mean to change | warning: `ops/pr-overlap.sh`, run by the pre-push gate and by `new-task-worktree.sh` |
+| The record of work and decisions fell behind | The register and the agent memory are updated in the same step as the change | register drift is reported by `os/ops/cycle-status.sh`; memory is stated-only |
+| Merged work sat unproven until the owner asked | One verifier always owns the merged-but-unproven rows, until each is proven or has a date | the count and the oldest age are a line of `os/ops/cycle-status.sh`; who owns them is stated-only |
+| A change was right for new records and wrong for stored ones | A data step or backfill is tested on rows that existed before it; "unknown" is not by itself a safe value | warning: `ops/backfill-test-guard.mjs` (the test names the step with `EXISTING-ROWS:`), run by the pre-push gate |
+| Two PRs that were each fine broke a rule together | PRs that rely on the same fact are reviewed together and get a merge order | stated-only (`pr-overlap.sh` sees shared files, not shared facts) |
+| One repo's merge gate was used for another | Use the repo's own gate wrapper | stated-only |
+| The owner was told something that was not so | Check names and results before reporting; correct a wrong report at once | stated-only |
+| A mock-up was nearly shown as the result | Before and after pictures come from the real branch | stated-only |
+| A batch of pushes held up the merge queue | While the queue waits for runners, hold pushes and release a few at a time | stated-only |
+| Finished agents waited for work | Keep a written next-work list; an agent that waits also holds a local task | `os/ops/liveness-check.sh` reports an idle lane; the list is stated-only |
+
 ## Ebda wiring (enforcers, constitution rule 2)
 
 | Part | Enforcer | State |
@@ -210,6 +227,7 @@ Proposals for the owner, not done here: run `cycle-status.sh` from a launchd job
 | 22 (a) | ebda-store repo ruleset `ebda-store-merge-queue` (merge_queue: min 3, max 5 merge, build 5, wait 5 min), set 2026-12-21 | enforced by GitHub |
 | 22 (b, c, e) | ebda-store `ci.yml` merge_group-only lanes, `.github/ai-review/target.mjs` + `tests/unit/pr-target-retired.test.ts`, `ops/pipeline-measure.mjs` (store#1641, #1647) | being added (2026-12-21) |
 | 24 | `os/ops/agents-sync-check.sh` + `os/ops/lib/__tests__/agents-sync-check.test.sh` (Stop hook, report-only); `os/cloud/hands/test/rules-section.test.mjs`; launchd `lesson-digest` | added with this change (2026-12-22) |
+| 25 | `ops/pr-overlap.sh`, `ops/backfill-test-guard.mjs`, `os/ops/unproven-rows.py` with `os/ops/tests/pr-overlap.test.sh`, `test/backfill-test-guard.test.ts`, `os/ops/tests/cycle-status.test.sh` | warnings and a report line (2026-12-22); a product gets them with its next foundation pin |
 | 1, 6-15, 22 (d) | controller procedure (`loop/LOOP.md`), agent memory `feedback-delivery-flow-optimized-flow-opt-1` | stated-only |
 
 Decisions: FLOW-OPT-1-1216, CAP-P1-1216, HEAVY-ON-CI-1216, VERIFIER-2-1216, ASK-AHMAD-AT-ONCE-1216, OPTIMIZE-1221, MERGE-BATCH-1221, CANON-NOW-1221, ASAP-1221, MORE-HANDS-1221, NO-CAPS-1222 (supersedes the numbers in CAP-P1-1216, VERIFIER-2-1216 and MORE-HANDS-1221), ONE-TRUTH-1222 (DECISIONS.md).

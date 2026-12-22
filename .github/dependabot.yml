@@ -23,8 +23,11 @@ updates:
       interval: 'weekly'
     open-pull-requests-limit: 3
     groups:
-      npm-minor-patch:
-        update-types: ['minor', 'patch']
+      # patch and minor apart: ops/dependabot-patch-merge.mjs takes patch-only PRs through the merge gate
+      npm-patch:
+        update-types: ['patch']
+      npm-minor:
+        update-types: ['minor']
     ignore:
       - dependency-name: '*'
         update-types: ['version-update:semver-major']

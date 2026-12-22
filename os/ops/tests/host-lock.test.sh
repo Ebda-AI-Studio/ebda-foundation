@@ -35,4 +35,51 @@ wait $holder
 HOST_LOCK_HELD="$HOST_LOCK_FILE" bash "$L" true >/dev/null 2>&1; stale_free=$?
 ok "stale marker with lock FREE still runs normally (0)" "$stale_free" "0"
 ok "documented limit: marker + busy lock by another holder passes through (0)" "$stale_busy" "0"
+# first come, first served (G65): an older live ticket is ahead of us even while the lock itself is free
+Q="$HOST_LOCK_FILE.queue"; mkdir -p "$Q"
+printf '#!/bin/sh\nsleep 6\n' > "$TMP/host-lock-older-waiter.sh"
+sh "$TMP/host-lock-older-waiter.sh" & older=$!
+: > "$Q/t000000000000.$older"
+HOST_LOCK_MAX_WAIT_S=1 bash "$L" sh -c "echo ran > $TMP/jumped" >/dev/null 2>&1; rc=$?
+ok "an older waiter keeps its turn (a newcomer waits, 75)" "$rc:$([ -f "$TMP/jumped" ] && echo ran || echo no)" "75:no"
+wait $older
+# ...and a ticket left by a dead process never blocks the queue
+ok "a dead ticket is removed and the run goes on" "$(HOST_LOCK_MAX_WAIT_S=5 bash "$L" echo went 2>/dev/null)" "went"
+ok "no ticket is left behind" "$(ls "$Q" | grep -c '^t')" "0"
+
+# three waiters run in arrival order
+O="$TMP/order.log"; : > "$O"
+bash "$L" sleep 2 & holder=$!; sleep 0.4
+w=""; for n in A B C; do bash "$L" sh -c "echo $n >> $O" 2>/dev/null & w="$w $!"; sleep 0.4; done
+wait $holder $w
+ok "waiters run in the order they came" "$(tr -d '\n' < "$O")" "ABC"
+
+# a waiter says how many are ahead: the holder and one older waiter = 2
+bash "$L" sleep 3 & holder=$!; sleep 0.4; bash "$L" true 2>/dev/null & first=$!; sleep 0.4
+said="$(bash "$L" true 2>&1)"; wait $holder $first
+ok "a waiter says how many are ahead" "$(grep -c 'host-lock: 2 ahead of us' <<< "$said")" "1"
+
+# a waiter whose process is killed is skipped, and the order behind it holds
+bash "$L" sleep 2 & holder=$!; sleep 0.4; bash "$L" sh -c "echo dead >> $O" 2>/dev/null & gone=$!; sleep 0.4
+kill -9 "$gone" 2>/dev/null; wait "$gone" 2>/dev/null
+ok "a killed waiter does not block the next one" "$(HOST_LOCK_MAX_WAIT_S=10 bash "$L" echo next 2>/dev/null)" "next"
+wait $holder
+ok "  ...and its command never ran" "$(grep -c dead "$O")" "0"
+
+# a plain `kill` (TERM) of the waiter next in line stops it too: its command must not run later
+bash "$L" sleep 2 & holder=$!; sleep 0.4; bash "$L" sh -c "echo term >> $O" 2>/dev/null & gone=$!; sleep 1.5
+kill "$gone" 2>/dev/null; wait "$gone" 2>/dev/null; wait $holder; HOST_LOCK_MAX_WAIT_S=10 bash "$L" true 2>/dev/null
+ok "a TERMed waiter's command never runs" "$(grep -c term "$O")" "0"
+
+# a waiter whose ticket is removed queues again instead of waiting for a turn that cannot come
+bash "$L" sleep 3 & holder=$!; sleep 0.4; bash "$L" sleep 2 2>/dev/null & older=$!; sleep 0.4
+HOST_LOCK_MAX_WAIT_S=20 bash "$L" sh -c "echo again >> $O" 2>/dev/null & lost=$!; sleep 0.4
+rm -f "$HOST_LOCK_FILE".queue/t*."$lost"; wait $holder $older; wait "$lost"
+ok "a waiter that lost its ticket still runs" "$?:$(grep -c again "$O")" "0:1"
+
+# the lock is released when the holder's command dies
+bash "$L" sleep 30 2>/dev/null & holder=$!; sleep 0.6
+kill -9 "$(cut -d' ' -f1 "$HOST_LOCK_FILE.owner")" 2>/dev/null; wait $holder 2>/dev/null
+ok "a dead holder releases the lock" "$(HOST_LOCK_MAX_WAIT_S=5 bash "$L" echo free 2>/dev/null)" "free"
+ok "the shared gate copy is the same file as the installed one" "$(cmp -s "$OPS/host-lock.sh" "$OPS/../../ops/host-lock.sh" && echo same || echo differs)" "same"
 echo "---"; echo "host-lock: $pass passed, $fail failed"; [ "$fail" = 0 ]

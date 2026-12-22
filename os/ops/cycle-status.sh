@@ -9,9 +9,9 @@
 # --no-net    skip every gh / register call (offline: only handoff, heartbeats, approvals queue).
 # Anything that could not be read is printed as "not known", never as clean or 0.
 # Exit: 1 = register drift (a row says OPEN-PR/IN PR but the PR is merged/closed, or an open PR has no row), or drift not known;
-#       3 = no drift but a liveness alarm; 0 = clean. It writes nothing except the optional Telegram message.
+#       also 1 when any reader failed (a line says "not known"); 3 = no drift but a liveness alarm; 0 = clean. It writes nothing except the optional Telegram message.
 # Env: STATUS_REPOS (default "Ebda-AI-Studio/ebda-store Ebda-AI-Studio/ebda-foundation"), REGISTER_COUNT_BIN, GH_BIN, NOTIFY_BIN,
-#      CONTROLLER_HANDOFF, CTRL_SESSION (default df18deab).
+#      CONTROLLER_HANDOFF, CTRL_SESSION (default df18deab), REGISTER_FILE (for the merged-but-unproven line).
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GH="${GH_BIN:-gh}"
@@ -52,28 +52,34 @@ if [ "$NET" = 1 ]; then
   [ "$drift" -ne 2 ] || add "drift: not known (the register check did not finish: $(basename "$REGCNT") rc=$regrc$([ -f "$REGCNT" ] || echo ', file not found'))"
 else add "register: skipped (--no-net)"; fi
 
+# merged but not proven live: the verifier's queue (LEARN-1222). A local file, so it is read with --no-net too.
+regfile="${REGISTER_FILE:-$OS_PROJECTS_DIR/$OS_ORG/business/ebda/EBDA-PROGRAM-REGISTER.md}"
+unproven="$(python3 -I "$HERE/unproven-rows.py" "$regfile" 2>/dev/null || true)"
+add "${unproven:-merged but unproven: not known (unproven-rows.py did not run)}"
+
 # 2. merge queue + 3. open PRs red/green/pending
 needs_ahmad=0; na_known=1
 if [ "$NET" = 1 ]; then
   q=""; p=""
   for r in $REPOS; do
     short="${r#*/}"; owner="${r%%/*}"
-    n="$("$GH" api graphql -f query="query{repository(owner:\"$owner\",name:\"$short\"){mergeQueue(branch:\"main\"){entries(first:1){totalCount}}}}" --jq '.data.repository.mergeQueue.entries.totalCount // 0' 2>/dev/null || echo '?')"
-    q="$q${short#ebda-} ${n:-?} · "
+    n="$("$GH" api graphql -f query="query{repository(owner:\"$owner\",name:\"$short\"){mergeQueue(branch:\"main\"){entries(first:1){totalCount}}}}" --jq '.data.repository.mergeQueue.entries.totalCount // 0' 2>/dev/null || echo 'not known')"
+    q="$q${short#ebda-} ${n:-not known} · "
     j="$("$GH" pr list -R "$r" --state open --limit 300 --json number,isDraft,labels,statusCheckRollup 2>/dev/null)" || { p="$p${short#ebda-}: not known · "; na_known=0; continue; }
     line="$(printf '%s' "$j" | jq -r '
       def bad: (.conclusion // .state // "") | test("FAILURE|ERROR|TIMED_OUT|STARTUP_FAILURE|ACTION_REQUIRED");
       def good: (.conclusion // .state // "") | test("^(SUCCESS|NEUTRAL|SKIPPED)$");
+      def passed: (.conclusion // .state // "") == "SUCCESS";
       def real: select(((.name // .context // "") | test("deploy-change label")) | not);
-      # M03: green needs at least one real check and every one of them passed. Zero checks is its own bucket, never green;
+      # M03: green needs at least one real check that succeeded and none that did not pass. Zero checks, or only skipped ones, is its own bucket, never green;
       # anything neither red nor passed (running, cancelled, unknown) is pending.
       [.[] | . as $p | [($p.statusCheckRollup // [])[] | real] as $c
          | {draft: $p.isDraft, na: (([$p.labels[].name] | index("needs-ahmad")) != null),
-            k: (if ($c | length) == 0 then "none" elif any($c[]; bad) then "red" elif all($c[]; good) then "green" else "pending" end)}] as $a
+            k: (if ($c | length) == 0 then "none" elif any($c[]; bad) then "red" elif all($c[]; good) then (if any($c[]; passed) then "green" else "none" end) else "pending" end)}] as $a
       | def cnt(k): [$a[] | select(.k == k)] | length;
         [($a|length), cnt("red"), cnt("green"), cnt("pending"), cnt("none"), ([$a[]|select(.draft)]|length), ([$a[]|select(.na)]|length)] | @tsv' 2>/dev/null)"
     IFS=$'\t' read -r tot red grn pen non drf na <<< "$line"
-    p="$p${short#ebda-}: ${tot:-?} open · red ${red:-?} · green ${grn:-?} · pending ${pen:-?} · no checks ${non:-?} · draft ${drf:-?} · "
+    p="$p${short#ebda-}: ${tot:-not known} open · red ${red:-?} · green ${grn:-?} · pending ${pen:-?} · no checks ${non:-?} · draft ${drf:-?} · "
     [ -n "$na" ] || na_known=0
     needs_ahmad=$((needs_ahmad + ${na:-0}))
   done
@@ -82,12 +88,12 @@ if [ "$NET" = 1 ]; then
   # runs of closed or folded PRs block the merge queue; clear them with ci-dead-runs.sh <repo> --apply
   for r in $REPOS; do
     short="${r#*/}"
-    dead="$(GH_BIN="$GH" bash "$HERE/ci-dead-runs.sh" "$r" 2>/dev/null | grep '^dry run:')" || dead="not known"
+    dead="$(GH_BIN="$GH" bash "${DEAD_RUNS_BIN:-$HERE/ci-dead-runs.sh}" "$r" 2>/dev/null | grep '^dry run:')" || dead="not known"
     add "dead CI runs: ${short#ebda-}: $dead"
   done
   # PRs that stand still without turning red
   # shellcheck disable=SC2086
-  add "$(GH_BIN="$GH" bash "$HERE/pr-stuck.sh" $REPOS 2>/dev/null || echo "conflicts with main / no CI run: not known (pr-stuck.sh failed)")"
+  add "$(GH_BIN="$GH" bash "${PR_STUCK_BIN:-$HERE/pr-stuck.sh}" $REPOS 2>/dev/null || echo "conflicts with main / no CI run: not known (pr-stuck.sh failed)")"
 else add "merge queue / open PRs: skipped (--no-net)"; na_known=0; fi
 
 # 4. running agents (controller handoff "In progress") + handoff items waiting on Ahmad
@@ -111,15 +117,19 @@ apn="$(python3 -I "$HERE/ap.py" 2>/dev/null | sed -n '1s/^ap: \([0-9]*\) pending
 least=""; { [ "$na_known" = 1 ] && [ -n "$apn" ]; } || least="at least "
 sum=$((needs_ahmad + ${apn:-0} + hn))
 [ "$na_known" = 1 ] || needs_ahmad="not known"
+[ "$NET" = 1 ] || needs_ahmad="skipped (--no-net)"
 add "waiting on Ahmad: $least$sum (needs-ahmad PRs $needs_ahmad · approvals via ap ${apn:-not known} · handoff items $hn)"
 [ -n "$na_lines" ] && out="$out$(printf '%s\n' "$na_lines" | head -4 | tr -d '*' | cut -c1-120 | indent)"$'\n'
 
 printf '%s' "$out"
+# a reader that failed says "not known" on its own (unindented) line: the run is then incomplete and may not exit clean
+incomplete=0; grep -q '^[^ ].*not known' <<< "$out" && incomplete=1
 if [ "$TG" = 1 ]; then
   nb="${NOTIFY_BIN:-$HERE/notify.sh}"
   title="Cycle status"; [ "$drift" -eq 1 ] && title="Cycle status (REGISTER DRIFT)"; [ "$drift" -eq 2 ] && title="Cycle status (register not known)"
+  [ "$drift" -ne 0 ] || [ "$incomplete" = 0 ] || title="Cycle status (not complete)"
   printf '%s' "$out" | "$nb" --silent "$title" >/dev/null 2>&1 || echo "telegram: notify failed" >&2
 fi
-[ "$drift" -ne 0 ] && exit 1
+{ [ "$drift" -ne 0 ] || [ "$incomplete" = 1 ]; } && exit 1
 [ "$liverc" -ne 0 ] && exit 3
 exit 0
