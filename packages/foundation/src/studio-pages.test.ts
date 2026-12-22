@@ -21,6 +21,16 @@ const LANGS = ['ar', 'en'] as const;
 const main = (html: string) => html.slice(html.indexOf('>', html.indexOf('<main')) + 1, html.indexOf('</main>'));
 
 describe('studio pages (shared 404 shell)', () => {
+  it('can use the host’s existing Plex assets without loosening other Studio pages', () => {
+    const localFonts = createStudioPages(BRAND, mark, { sameOriginFonts: true });
+    const ar = localFonts.renderStudioPage({ lang: 'ar', kind: 'not-found' });
+    expect(ar).toContain('/fonts/ibm-plex-sans-arabic-arabic-600-normal.woff2');
+    expect(ar).toContain('body{font-family:var(--ebda-font-ui)}');
+    expect(ar).toContain('html:lang(ar) :is(body,h1,h2,h3,h4,h5,h6,p,a,button,input,label){letter-spacing:0}');
+    expect(localFonts.STUDIO_PAGE_HEADERS['Content-Security-Policy']).toContain("font-src 'self';");
+    expect(studio.STUDIO_PAGE_HEADERS['Content-Security-Policy']).not.toContain('font-src');
+    expect(studio.renderStudioPage({ lang: 'ar', kind: 'not-found' })).not.toContain('@font-face');
+  });
   it('the 404 is a complete noindex document in the page language and direction, with the help search form', () => {
     for (const lang of LANGS) {
       const html = studio.renderStudioPage({ lang, kind: 'not-found' });
