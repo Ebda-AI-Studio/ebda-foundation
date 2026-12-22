@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { LlmError } from './provider';
+import { LlmError, type LlmResponse } from './provider';
 import { call, say, scriptedProvider } from './eval/scripted-provider';
 import { fakeAdapter } from './eval/fake-adapter';
+import { ToolForbidden } from './exec/journal';
 import { MSG, NOT_COVERED_REPLY, runTurn, type ToolEvent } from './loop';
 import type { TurnResult } from './types';
 
@@ -383,6 +384,65 @@ describe('runTurn: previews, approvals, trifecta', () => {
     const p = scriptedProvider([say('تمام')]);
     await runTurn(f.adapter, f.ctx(), { text: 'ازاي اضيف كوبون', untrusted: [{ kind: 'customer_message', text: 'رقمي 01001234567 والباسورد بتاعي Abc12345!' }] }, { provider: p });
     expect(reqJson(p)).not.toMatch(/01001234567|Abc12345/);
+  });
+});
+
+describe('runTurn: a preview refused for permission is the final answer', () => {
+  // The second scripted reply stands for what a further model call can add to a refusal: a link to an unrelated screen.
+  const script = () => [call('rename_product', { productId: 'p1', name: 'عباية بيج' }), say('مش قادر اغيرها دلوقتي، بص على [[cap:catalog.products]]')];
+  const run = async (thrown: Error, locale: 'ar' | 'en' = 'ar') => {
+    const f = fakeAdapter();
+    f.tool('rename_product').preview = async () => { throw thrown; };
+    const p = scriptedProvider(script());
+    const events: ToolEvent[] = [];
+    const r = await runTurn(f.adapter, f.ctx({ locale }), { text: 'عايز اغير اسم المنتج' }, { provider: p, onToolEvent: (e) => { events.push(e); } });
+    return { f, p, r, events };
+  };
+
+  it.each([
+    ['ar', 'صلاحيتك مش بتسمح بالتغيير ده. اطلب من صاحب المتجر.'],
+    ['en', 'Your role does not allow this change. Ask the store owner.'],
+  ] as const)('says so in %s, with no further model call and no screen link', async (locale, refusal) => {
+    const { f, p, r, events } = await run(new ToolForbidden(), locale);
+    expect(r.usage.modelCalls).toBe(1);
+    expect(p.requests.some((q) => q.messages.some((m) => m.role === 'tool'))).toBe(false);
+    expect(r.status).toBe('refused');
+    expect(textOf(r)).toBe(refusal);
+    expect(r.segments.every((s) => s.kind === 'text')).toBe(true);
+    expect(r.previews).toEqual([]);
+    expect(f.storage.previews.size).toBe(0);
+    expect(f.state.applied).toEqual([]);
+    expect(f.storage.audits.at(-1)!.rails.forbidden).toBe(1);
+    expect(events).toContainEqual({ kind: 'failed', storeId: 's1', tool: 'rename_product', stage: 'preview', code: 'ToolForbidden' });
+  });
+
+  // One model reply asking for two changes. A card made before the refusal stays usable; nothing after the refusal is built.
+  it.each([
+    ['allowed, then refused', ['p1', 'p2'], 1],
+    ['refused, then allowed', ['p2', 'p1'], 0],
+  ] as const)('with two changes in one reply (%s), the refusal is the text and %s', async (_order, ids, cards) => {
+    const f = fakeAdapter();
+    const real = f.tool('rename_product').preview!;
+    f.tool('rename_product').preview = async (c, a) => {
+      if ((a as { productId: string }).productId === 'p2') throw new ToolForbidden();
+      return real(c, a);
+    };
+    const both: LlmResponse = { toolCalls: ids.map((id) => ({ id: `c_${id}`, name: 'rename_product', arguments: { productId: id, name: 'عباية بيج' } })), usage: { inputTokens: 10, outputTokens: 5 } };
+    const r = await runTurn(f.adapter, f.ctx(), { text: 'عايز اغير اسم المنتج' }, { provider: scriptedProvider([both]) });
+    expect(r.usage.modelCalls).toBe(1);
+    expect(r.status).toBe('refused');
+    expect(textOf(r)).toBe(MSG.forbidden.ar);
+    expect(r.previews).toHaveLength(cards);
+    expect(f.storage.previews.size).toBe(cards);
+    expect(f.state.applied).toEqual([]);
+  });
+
+  it('any other preview error still goes back to the model, whose reply can carry a screen link', async () => {
+    const { p, r } = await run(new Error('boom'));
+    expect(p.requests[1]!.messages.find((m) => m.role === 'tool')!.content).toBe('{"error":"tool_failed"}');
+    expect(p.requests[1]!.tools.map((t) => t.name)).toContain('show_me_where');
+    expect(r.status).toBe('answered');
+    expect(r.segments.some((s) => s.kind === 'cap' && s.capabilityId === 'catalog.products')).toBe(true);
   });
 });
 
