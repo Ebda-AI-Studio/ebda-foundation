@@ -5,7 +5,8 @@
 # Scans, for credential NAMES (values are never printed, logged or put in argv):
 #   - ~/Library/LaunchAgents/*.plist  EnvironmentVariables        (TSA_LAUNCHAGENTS_DIR)
 #   - ~/.claude/settings.json         env  (+ permissions.allow for wrangler)   (TSA_CLAUDE_SETTINGS)
-#   - shell profiles ~/.zshrc ~/.zprofile ~/.zshenv ~/.bash_profile ~/.bashrc ~/.profile          (TSA_PROFILES, colon separated)
+#   - shell profiles ~/.zshrc ~/.zprofile ~/.zshenv ~/.bash_profile ~/.bashrc ~/.profile and the agent env files
+#     ~/.hermes/.env ~/.ebda-os.local.env                                                        (TSA_PROFILES, colon separated)
 #   - this process's own environment
 # Providers: Cloudflare (CLOUDFLARE_*/CF_* token or key), Paymob, Kashier/Fawry/InstaPay/Stripe, Meta/WhatsApp (*TOKEN / *SECRET).
 # A Cloudflare token is classified by a READ-ONLY API call (GET /user/tokens/verify, then GET /user/tokens/<id> for its policies; set
@@ -77,7 +78,8 @@ except Exception:
     add("UNVERIFIED", "settings.json unreadable: %s" % settings)
 
 profiles = os.environ.get("TSA_PROFILES")
-profiles = profiles.split(":") if profiles is not None else [os.path.join(home, n) for n in (".zshrc", ".zprofile", ".zshenv", ".bash_profile", ".bashrc", ".profile")]
+# the shell profiles, plus the env files a long-running agent loads (the Telegram agent's and the OS's own)
+profiles = profiles.split(":") if profiles is not None else [os.path.join(home, n) for n in (".zshrc", ".zprofile", ".zshenv", ".bash_profile", ".bashrc", ".profile", ".hermes/.env", ".ebda-os.local.env")]
 for pf in profiles:
     try:
         lines = open(pf, errors="replace").read().splitlines()

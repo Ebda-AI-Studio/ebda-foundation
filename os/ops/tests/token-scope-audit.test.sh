@@ -56,6 +56,10 @@ mk prof; printf '# comment\nexport CF_API_TOKEN="%s"\n' "$SECRET" > "$H/.zshrc"
 ok "shell profile CF token (write): exit 1" "$(run prof X_PERMS=w)" 1
 ok "  gives the profile line number" "$(grep -c 'profile:.zshrc:2' "$T/prof/out" | tr -d ' ')" 1
 
+mk agentenv; mkdir -p "$H/.hermes"; printf 'CLOUDFLARE_API_TOKEN=%s\n' "$SECRET" > "$H/.hermes/.env"
+ok "an agent env file is scanned by default (write): exit 1" "$(env -i HOME="$H" PATH="$B:/usr/bin:/bin" TSA_LAUNCHAGENTS_DIR="$H/Library/LaunchAgents" TSA_CLAUDE_SETTINGS="$H/.claude/settings.json" X_LOG="$T/agentenv/curl.log" X_PERMS=w OS_STATE_DIR="$T/agentenv/state" bash "$SCRIPT" > "$T/agentenv/out" 2>&1; echo $?)" 1
+ok "  names the file, never the value" "$(grep -c 'profile:.env:1' "$T/agentenv/out" | tr -d ' '):$(grep -c "$SECRET" "$T/agentenv/out" | tr -d ' ')" "1:0"
+
 mk profc; printf '# export CF_API_TOKEN=%s\n' "$SECRET" > "$H/.zshrc"
 ok "commented-out assignment is ignored: exit 0" "$(run profc X_PERMS=w)" 0
 

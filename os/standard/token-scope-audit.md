@@ -2,7 +2,7 @@
 
 No agent or script holds a production write key; production changes go through the merge gate and the deploy job. `os/ops/token-scope-audit.sh` measures it, read-only.
 
-- Scans credential NAMES in `~/Library/LaunchAgents/*.plist` (EnvironmentVariables), `~/.claude/settings.json` (`env`, and `permissions.allow` for wrangler), the shell profiles and this process's environment. Values are never printed, logged or placed in argv; a Cloudflare token reaches `curl` on stdin.
+- Scans credential NAMES in `~/Library/LaunchAgents/*.plist` (EnvironmentVariables), `~/.claude/settings.json` (`env`, and `permissions.allow` for wrangler), the shell profiles, the agent env files (`~/.hermes/.env`, `~/.ebda-os.local.env`) and this process's environment. Values are never printed, logged or placed in argv; a Cloudflare token reaches `curl` on stdin.
 - Cloudflare tokens: `GET /user/tokens/verify`, then `GET /user/tokens/<id>` for the policies. A permission group named `*Write*` or `*Edit*` = WRITE. Tokens that cannot read their own policies need `CF_TOKEN_AUDIT_TOKEN` (a separate token with "API Tokens: Read"), otherwise they stay UNVERIFIED.
 - Paymob, Kashier, Fawry, InstaPay, Stripe, Meta/WhatsApp: no read-only probe exists, so any key/secret/token there (not `*PUBLIC*` / `*PUBLISHABLE*`) is a WRITE finding.
 - wrangler: `wrangler whoami` (the binary on PATH, never npx) listing a `(write)` scope = WRITE; `Bash(npx wrangler:*)` allow-listed with no measurable login = UNVERIFIED. This settles the audit's open question about `settings.json` allowing `npx wrangler`.

@@ -11,7 +11,7 @@
 # Exit: 1 = register drift (a row says OPEN-PR/IN PR but the PR is merged/closed, or an open PR has no row), or drift not known;
 #       3 = no drift but a liveness alarm; 0 = clean. It writes nothing except the optional Telegram message.
 # Env: STATUS_REPOS (default "Ebda-AI-Studio/ebda-store Ebda-AI-Studio/ebda-foundation"), REGISTER_COUNT_BIN, GH_BIN, NOTIFY_BIN,
-#      CONTROLLER_HANDOFF, CTRL_SESSION (default df18deab).
+#      CONTROLLER_HANDOFF, CTRL_SESSION (default df18deab), REGISTER_FILE (for the merged-but-unproven line).
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GH="${GH_BIN:-gh}"
@@ -51,6 +51,11 @@ if [ "$NET" = 1 ]; then
   else drift=2; fi
   [ "$drift" -ne 2 ] || add "drift: not known (the register check did not finish: $(basename "$REGCNT") rc=$regrc$([ -f "$REGCNT" ] || echo ', file not found'))"
 else add "register: skipped (--no-net)"; fi
+
+# merged but not proven live: the verifier's queue (LEARN-1222). A local file, so it is read with --no-net too.
+regfile="${REGISTER_FILE:-${OS_PROJECTS_DIR:-$HOME/Desktop/projects}/Ebda-AI-Studio/business/ebda/EBDA-PROGRAM-REGISTER.md}"
+unproven="$(python3 -I "$HERE/unproven-rows.py" "$regfile" 2>/dev/null || true)"
+add "${unproven:-merged but unproven: not known (unproven-rows.py did not run)}"
 
 # 2. merge queue + 3. open PRs red/green/pending
 needs_ahmad=0; na_known=1

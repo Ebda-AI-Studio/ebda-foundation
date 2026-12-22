@@ -58,6 +58,22 @@ chk 'running agents \(handoff h.md\): 2' "agents from the handoff"
 chk 'IDLE builder' "idle lane shown"
 chk 'waiting on Ahmad: 3 \(needs-ahmad PRs 2 · approvals via ap 0 · handoff items 1\)' "waiting on Ahmad"
 
+# merged but unproven: counted from the register file, age from the start of the unbroken run; Chat rows left out
+chk '^merged but unproven: not known' "no register file is not 0 rows"
+cat > "$T/register.md" <<'R'
+**Status legend (this table):** x
+| Item | Product | Status | Note |
+|---|---|---|---|
+| a \| b | Store | MERGED-NOT-VERIFIED-LIVE · 2026-12-22 v: x · was: MERGED-NOT-VERIFIED-LIVE · 2026-12-10 y · was PARTIAL · 2026-12-01 | n |
+| c | Store | MERGED-NOT-VERIFIED-LIVE · 2026-12-20 y | n |
+| d | Chat | MERGED-NOT-VERIFIED-LIVE · 2026-11-01 y | n |
+| e | Store | LIVE-VERIFIED · 2026-12-21 · was: MERGED-NOT-VERIFIED-LIVE · 2026-11-01 | n |
+R
+out="$(python3 -I "$HERE/unproven-rows.py" "$T/register.md" 2026-12-22)"
+chk '^merged but unproven: 2 rows, oldest 12 days \(since 2026-12-10\)$' "count and oldest age"
+out="$(REGISTER_FILE="$T/register.md" bash "$HERE/cycle-status.sh" --session S1 --handoff "$H" --no-net)"
+chk '^merged but unproven: 2 rows' "cycle status prints the line"
+
 # drift -> exit 1 wins over liveness
 out="$(MERGED=3 bash "$HERE/cycle-status.sh" --session S1 --handoff "$H")"; rc=$?
 eq "$rc" 1 "drift -> rc 1"

@@ -1,0 +1,1 @@
+- LEARN-1222 (docs/standard/delivery-flow.md 25, ops/pr-overlap.sh, ops/backfill-test-guard.mjs, os/ops/unproven-rows.py): lessons became checks: a warning when an open or queued PR holds the same files, a warning for a data step with no test on existing rows, and a merged-but-unproven line in cycle status.

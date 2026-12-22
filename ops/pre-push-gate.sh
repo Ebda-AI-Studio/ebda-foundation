@@ -41,6 +41,11 @@ FILES=$(git diff --name-only --diff-filter=ACMR "$BASE"..HEAD | grep -E '\.(ts|t
 if [ "$PRETTIER" = off ]; then echo "- pre-push: prettier off for this repo (.ebda-gate.json)"; FILES=""; fi
 if [ -n "$FILES" ]; then printf '%s\n' "$FILES" | xargs npx prettier --check; fi
 
+# LEARN-1222, warnings only (never fail the push): the same files in another open PR or in the merge queue; a data step with no test on existing rows.
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ -f "$HERE/pr-overlap.sh" ]; then bash "$HERE/pr-overlap.sh" --branch || true; fi
+if [ -f "$HERE/backfill-test-guard.mjs" ]; then node "$HERE/backfill-test-guard.mjs" --base "$BASE" || true; fi
+
 EXTRA="${PRE_PUSH_EXTRA-scripts/ci/pre-push-extra.sh}"
 if [ -n "$EXTRA" ] && [ -f "$EXTRA" ]; then
   export BASE
