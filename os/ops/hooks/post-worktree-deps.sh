@@ -26,11 +26,14 @@ except Exception:
 tn = d.get("tool_name"); cwd = d.get("cwd") or os.getcwd(); out = []
 if tn == "Bash":
     cmd = (d.get("tool_input") or {}).get("command") or ""
-    try: toks = shlex.split(cmd)
+    # a new line, or `;` `&&` `|` glued to a word, ends a command just as a spaced one does (shlex.split sees neither)
+    lex = shlex.shlex(cmd.replace("\\\n", " "), posix=True, punctuation_chars=";&|\n")
+    lex.whitespace = " \t\r"; lex.whitespace_split = True; lex.commenters = ""
+    try: toks = list(lex)
     except ValueError: sys.exit(0)
-    SEPS = {";", "&&", "||", "|", "&"}; segs, cur = [], []
+    SEPS = set(";&|\n"); segs, cur = [], []
     for t in toks:
-        if t in SEPS:
+        if t and set(t) <= SEPS:
             if cur: segs.append(cur)
             cur = []
         else: cur.append(t)
