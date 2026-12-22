@@ -45,6 +45,24 @@
     "git commit -m x; echo done; git commit -n -m y",
     "git add a; git commit -m x && git commit -n -m y; git grep -n foo",
     "git commit -m x \\\n -n",
-    "git commit -am x -n && git log -n 3"
+    "git commit -am x -n && git log -n 3",
+    "git push --no-verify; grep -n foo a.txt",
+    "git push origin main --no-verify; sed -n 1,5p log",
+    "git push --no-verify|tail -n 3",
+    "git push --no-verify&&git log -n 1",
+    "git merge b --no-verify; grep -n foo a.txt",
+    "git rebase main --no-verify; grep -n foo a.txt",
+    "git pull --no-verify; grep -n foo a.txt",
+    "git am --no-verify a.patch; grep -n foo a.txt",
+    "git commit -m x --no-verify; grep -n foo a.txt",
+    "git push --no-verify; ls",
+    "git push --no-verify\nls",
+    "git merge b --no-verify; ls",
+    "git rebase main --no-verify; ls",
+    "git pull --no-verify; ls",
+    "git commit --mess -- -n",
+    "git commit --auth -- -n -m x",
+    "git am --exclude -- -n a.patch",
+    "git am --directory -- -n a.patch; grep -n foo a.txt"
   ]
 }

@@ -123,21 +123,32 @@ def read(cmd):
 
 LEAD = {"then", "do", "else", "if", "elif", "while", "until", "!", "{", "time"}
 REDEFINES = {"alias", "function", "eval", "hash", "enable"}
+SHELLS = {"sh", "bash", "zsh", "dash", "ksh"}
 REDIRECTS_GIT = re.compile(r"(PATH|path|ENV|BASH_ENV|GIT_\w+)\+?=")
 UNKNOWN = re.compile(r"[$*?\[{]")  # the shell fills this in, so the text here is not what runs
 # programs and git commands with a harmless -n of their own; git merge, rebase, cherry-pick and revert -n skip no hook
 N_PROGS = {"grep", "egrep", "fgrep", "rg", "sed", "head", "tail", "cat", "nl", "sort", "echo", "printf", "ls", "wc", "cut", "uniq", "jq", "test", "[", "[["}
 N_GIT = {"grep", "log", "show", "diff", "ls-files", "rev-list", "shortlog", "tag", "branch", "add", "clean", "fetch", "merge", "rebase", "cherry-pick", "revert"}
-MENTIONS = re.compile(r"\bcommit\b|\bgit\b[^\n]*\bam\b")
+MENTIONS = re.compile(r"\bcommit\b|git\b[^\n]*\bam\b")
 WITH_N = re.compile(r"\b(?:commit|am)\b[^\n]*(?:\s-[a-zA-Z]*n|--no-v)")
 VALUED = {"commit": "mFCct", "am": "pC"}   # options that take a value
 ATTACHED = {"commit": "Su", "am": "S"}     # options whose value, if any, is glued on
 LONG_VALUED = {"--message", "--file", "--reuse-message", "--reedit-message", "--template", "--author", "--date", "--trailer", "--fixup", "--squash", "--cleanup", "--pathspec-from-file"}
 
+# every git command that knows --no-verify
+KNOWS_FLAG = {"commit", "am", "push", "merge", "rebase", "pull"}
+# a line that names a way to skip the hooks anywhere never gets a refusal lifted
+SKIPS = re.compile(r"--no-v(?!erb)|core\.hookspath", re.I)
+HOOKS_PATH = re.compile(r"(?:-c|--config-env=)?core\.hookspath=", re.I)
+
+def long_flag(t):
+    name = t.split("=")[0]  # git takes a shortened option too
+    return len(name) > 5 and "--no-verify".startswith(name)
+
 def has_n(t, sub):
     if t.startswith("--"):
-        return t.startswith("--no-ve") and not t.startswith("--no-verb")
-    m = re.match(r"-([a-zA-Z]*)", t)
+        return long_flag(t)
+    m = re.match(r"-(\w*)", t)
     return bool(m) and "n" in re.split("[%s]" % (VALUED[sub] + ATTACHED[sub]), m.group(1))[0]
 
 def takes_value(t, sub):
@@ -147,13 +158,13 @@ def takes_value(t, sub):
     return re.fullmatch(r"-[^-%s%s]*[%s]" % (VALUED[sub], ATTACHED[sub], VALUED[sub]), t) is not None
 
 def whose_n(cmd):
-    """(git commit or git am surely has -n, every -n in the line surely belongs to something harmless)"""
+    """(a git command surely skips its hooks, every -n in the line surely belongs to something harmless)"""
     segs = read(cmd)
     if segs is None:
         return False, False
-    mine, clear = False, True
+    mine, clear = False, not SKIPS.search(cmd)
     for words, body in segs:
-        if any(REDIRECTS_GIT.match(w) or "alias." in w for w in words):
+        if any(REDIRECTS_GIT.match(w) or "alias." in w or SKIPS.search(w) for w in words):
             clear = False
         while words and (words[0] in LEAD or re.match(r"\w+\+?=", words[0])):
             if MENTIONS.search(words[0]):
@@ -162,14 +173,14 @@ def whose_n(cmd):
         if not words:
             continue
         prog = words[0].rsplit("/", 1)[-1]
-        n_like = any(re.match(r"-[a-zA-Z]*n", w) for w in words[1:])
+        n_like = any(re.match(r"-\w*n", w) for w in words[1:])
         if prog in REDEFINES or prog[:1] == "-" or "$" in words[0].quoted or words[0] not in ("[", "[[") and UNKNOWN.search(words[0].bare):
             clear = False
         if body is not None and (WITH_N if prog in ("git", "cat", "tee") else MENTIONS).search(body):
             clear = False
         if prog != "git":
-            if n_like and words[0] not in N_PROGS:
-                clear = False
+            if n_like and words[0] not in N_PROGS or prog in SHELLS and not any(w[:1] not in ("-", "+") for w in words[1:]):
+                clear = False  # a shell without a script file runs what it is fed
             if any((WITH_N if prog in N_PROGS - {"sed"} else MENTIONS).search(w) or w.rsplit("/", 1)[-1] == "git" for w in words):
                 clear = False
             continue
@@ -181,30 +192,36 @@ def whose_n(cmd):
         sub, rest = words[k], words[k + 1:]
         if any(WITH_N.search(w) for w in words[1:k]) or UNKNOWN.search(sub.bare) or "$" in sub.quoted:
             clear = False
+        if any(HOOKS_PATH.match(w) for w in words[1:k]):
+            mine = True
         if sub not in ("commit", "am"):
             if n_like and sub not in N_GIT or any(MENTIONS.search(w) for w in rest):
                 clear = False
+            if sub in KNOWS_FLAG:
+                if any(long_flag(w) for w in (rest[:rest.index("--")] if "--" in rest else rest)):
+                    mine = True
+                if any(UNKNOWN.search(w.bare) or "$" in w.quoted and w[:1] in ("$", "-") for w in rest):
+                    clear = False
             continue
-        value = False
+        value, ended = False, False
         for t in rest:
-            if t == "--" and not value:
-                break
             if has_n(t, sub):
                 clear = False
-                mine = mine or not value
+                mine = mine or not value and not ended
             if UNKNOWN.search(t.bare) or "$" in t.quoted and t[:1] in ("$", "-") and not value:
                 clear = False
-            value = not value and takes_value(t, sub)
+            ended = ended or t == "--" and not value
+            value = not value and not ended and takes_value(t, sub)
     return mine, clear
 
-COMMIT_N, N_IS_ELSEWHERE = whose_n(cmd)
-if COMMIT_N:
+SKIPS_HOOKS, N_IS_ELSEWHERE = whose_n(cmd)
+if SKIPS_HOOKS:
     print(f"[block-no-verify] Denied: `{cmd.strip()[:160]}`\n"
-          "  -n is --no-verify for `git commit` and `git am`: it skips the hooks.\n"
-          "  Fix what the hook is reporting, or ask Ahmad.", file=sys.stderr)
+          "  This skips the git hooks (--no-verify, which is -n for `git commit` and `git am`, or\n"
+          "  another core.hooksPath). Fix what the hook is reporting, or ask Ahmad.", file=sys.stderr)
     sys.exit(2)
 
-SEPS ={";", "&&", "||", "|", "&"}
+SEPS = {";", "&&", "||", "|", "&"}
 # Subcommands where -n means --no-verify. `git log -n 5` must stay legal.
 NO_VERIFY_SUBCMDS = {"commit", "push", "merge", "rebase", "am", "cherry-pick", "revert"}
 
