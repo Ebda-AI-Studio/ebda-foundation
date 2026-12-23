@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## v0.4.28
+- RULES-CHECK-ALL-1223 (os/agents, os/skills/ebda-loop): status block comes first and matches the output template; pr-writer gives one format with our required sections; the loop skill, loop/LOOP.md and loop-status give one stop rule (zero open register rows).
+- LEGAL-NAME-AR-1223 (legal/whatsapp/ar, its pins): the Arabic Chat terms and privacy are 1.5 and the data agreement 1.4, with «ابدأ AI Studio» as the "known as" name; no obligation changes; the date in each front matter is the release day.
+- NAME-AR-AI-STUDIO-1223 (packages/foundation/src, design, os/cloud/brain dashboard): the Arabic company name shown on our sites is «ابدأ AI Studio»; the registered name is unchanged; a guard test stops the old name coming back.
+- LEAN-RULES-1223 (os/skills/ebda-loop): the loop skill now agrees with the global rules: it stops at zero open register rows, reports one line per cycle, and sends reviews through the verdicts TSV and stamp scripts
+- components.css: native tick boxes and radios take the gold accent colour, not the browser blue (zero specificity, a product colour wins).
+
 ## v0.4.27
 - `ebda-builder-push.sh` now runs the pre-push checks before anything is sent, on both routes: the secret scan over every commit since main (merge resolutions included) and the action-pin check. It refuses when gitleaks is not installed. Secret scan: a secret typed while resolving a merge conflict passed every range scan (git shows no diff for a merge commit), and a range git could not read counted as clean. `ops/gitleaks-scan.sh` is now the one scan, used by the pre-push gate, both gitleaks workflows and the builder publisher; products get the script and the pre-push gate with the next sync, and the Store and Chat `gitleaks.yml` then each need their own one-line change.
 - 4036 (smart-layer/loop.ts, docs/smart-layer.md): a change the product refuses for permission at preview time is now said plainly and ends the turn with status `refused`, with no further model call. `tool.preview` must throw `ToolForbidden` for that.

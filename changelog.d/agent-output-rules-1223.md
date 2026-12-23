@@ -1,1 +1,0 @@
-- RULES-CHECK-ALL-1223 (os/agents, os/skills/ebda-loop): status block comes first and matches the output template; pr-writer gives one format with our required sections; the loop skill, loop/LOOP.md and loop-status give one stop rule (zero open register rows).
