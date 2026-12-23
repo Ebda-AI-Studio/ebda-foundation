@@ -113,6 +113,17 @@ fi
 # with parent = <base-sha> (must be main's tip per the API) and tree = local HEAD's tree; the ref moves with force:true.
 if [ -n "$REBASE_ONTO" ]; then
   rb_die() { echo "rebase refused: $*" >&2; exit 1; }
+  # PUSH-TREE-RETRY-1223: GitHub can miss an object it accepted seconds ago (#1672: "Tree SHA does not exist"). Repeat only
+  # that call and only for that answer; it moves nothing. Any other error stops at once.
+  rb_post() { # <path> <json file> <out file> [gh options]
+    local n=1
+    until gh_bot api -X POST "$1" --input "$2" "${@:4}" > "$3" 2> "$rbt/err"; do
+      cat "$rbt/err" >&2
+      if [ "$n" -ge 6 ] || ! grep -hqE 'Object does not exist|Tree SHA does not exist|is not a valid blob' "$3" "$rbt/err"; then return 1; fi
+      echo "GitHub does not see the new objects yet, try $n of 5" >&2
+      sleep "$(( n * ${EBDA_PUSH_RETRY_MS:-5000} / 1000 ))"; n=$((n + 1))
+    done
+  }
   git rev-parse -q --verify "refs/remotes/origin/$branch" >/dev/null || rb_die "no remote branch $branch to rebase"
   tip="$(git rev-parse "origin/$branch")"
   main_tip="$(gh_bot api "repos/$repo/git/ref/heads/main" --jq .object.sha)" || rb_die "cannot read main tip"
@@ -143,17 +154,28 @@ if [ -n "$REBASE_ONTO" ]; then
   done < "$rbt/del"
   base_tree="$(gh_bot api "repos/$repo/git/commits/$REBASE_ONTO" --jq .tree.sha)" || rb_die "cannot read the base tree"
   jq -s --arg b "$base_tree" '{base_tree:$b,tree:.}' "$rbt/entries" > "$rbt/tree.json"
-  new_tree="$(gh_bot api -X POST "repos/$repo/git/trees" --input "$rbt/tree.json" --jq .sha)" || rb_die "tree create failed"
+  rb_post "repos/$repo/git/trees" "$rbt/tree.json" "$rbt/tree.out" --jq .sha || rb_die "tree create failed"
+  new_tree="$(cat "$rbt/tree.out")"
   [ "$new_tree" = "$(git rev-parse 'HEAD^{tree}')" ] || rb_die "built tree $new_tree differs from local HEAD tree"
   git log -1 --format=%B HEAD > "$rbt/msg"
   jq -n --rawfile m "$rbt/msg" --arg t "$new_tree" --arg p "$REBASE_ONTO" '{message:$m,tree:$t,parents:[$p]}' > "$rbt/commit.json"
-  gh_bot api -X POST "repos/$repo/git/commits" --input "$rbt/commit.json" > "$rbt/commit.out" || rb_die "commit create failed"
+  rb_post "repos/$repo/git/commits" "$rbt/commit.json" "$rbt/commit.out" || rb_die "commit create failed"
   oid="$(jq -r .sha "$rbt/commit.out")"
   [ "$(jq -r '.verification.verified' "$rbt/commit.out")" = "true" ] || rb_die "commit $oid is NOT verified; branch NOT moved"
   live="$(gh_bot api "repos/$repo/git/ref/heads/$branch" --jq .object.sha)" || rb_die "cannot re-read the remote tip"
   [ "$live" = "$tip" ] || rb_die "remote tip moved while building ($live); branch NOT moved"
   printf '{"sha":"%s","force":true}' "$oid" > "$rbt/ref.json"
-  gh_bot api -X PATCH "repos/$repo/git/refs/heads/$branch" --input "$rbt/ref.json" --jq .object.sha > /dev/null || rb_die "ref update failed"
+  # PUSH-TREE-RETRY-1223: GitHub can miss the new commit when the branch is moved ("Object does not exist"). Read the tip
+  # again before each new try: a branch somebody else moved meanwhile is never overwritten.
+  n=1
+  until gh_bot api -X PATCH "repos/$repo/git/refs/heads/$branch" --input "$rbt/ref.json" --jq .object.sha > "$rbt/ref.out" 2> "$rbt/err"; do
+    cat "$rbt/err" >&2
+    { [ "$n" -lt 6 ] && grep -hq 'Object does not exist' "$rbt/ref.out" "$rbt/err"; } || rb_die "ref update failed; branch NOT moved"
+    echo "GitHub does not see the new commit yet, try $n of 5" >&2
+    sleep "$(( n * ${EBDA_PUSH_RETRY_MS:-5000} / 1000 ))"; n=$((n + 1))
+    live="$(gh_bot api "repos/$repo/git/ref/heads/$branch" --jq .object.sha)" || rb_die "cannot re-read the remote tip"
+    [ "$live" = "$tip" ] || rb_die "remote tip moved while retrying ($live); branch NOT moved"
+  done
   git fetch -q origin
   [ "$(git rev-parse "origin/$branch")" = "$oid" ] || { echo "remote did not move to $oid" >&2; exit 1; }
   git reset -q --hard "$oid"
@@ -163,6 +185,11 @@ fi
 
 if git rev-parse -q --verify "refs/remotes/origin/$branch" >/dev/null; then
   tip="$(git rev-parse "origin/$branch")"
+  # PUSH-JOIN-REFUSE-1223: this route publishes the tree on top of the remote tip, so main commits joined locally are lost
+  # as history and the PR goes up conflicting (#1806).
+  main_at="$(git merge-base HEAD origin/main)" || refuse "cannot compare HEAD with origin/main"
+  git merge-base --is-ancestor "$main_at" "$tip" ||
+    refuse "local HEAD holds commits of main that $branch does not have. Rebase onto main and publish with --rebase-onto <main sha>"
 else
   tip="$(git merge-base HEAD "$BASE")"
   gh_bot api -X POST "repos/$repo/git/refs" -f ref="refs/heads/$branch" -f sha="$tip" --jq .ref >/dev/null
@@ -201,23 +228,70 @@ if [ "${EBDA_PUSH_FORCE_REST:-0}" != "1" ] && [ "$req_bytes" -lt 1000000 ]; then
   oid="$(gh_bot api graphql --input "$tmp/req.json" --jq .data.createCommitOnBranch.commit.oid)"
 else
   echo "payload ${req_bytes} B: using the REST Git Data API (blob per file)" >&2
-  oid="$(TMP="$tmp" REPO="$repo" BRANCH="$branch" TIP="$tip" GHB="$here/ebda-builder-gh.sh" node -e '
+  oid="$(TMP="$tmp" REPO="$repo" BRANCH="$branch" TIP="$tip" GHB="$GH_WRAPPER" node -e '
     const fs = require("fs"), cp = require("child_process"), t = process.env.TMP, repo = process.env.REPO;
     const gh = (args, body) => { const f = `${t}/b.json`; if (body) fs.writeFileSync(f, JSON.stringify(body));
       const out = cp.execFileSync("bash", [process.env.GHB, "api", ...args, ...(body ? ["--input", f] : [])], { maxBuffer: 1 << 30 });
       return JSON.parse(out.toString()); };
     const q = JSON.parse(fs.readFileSync(`${t}/req.json`, "utf8")).variables.i;
     const mode = p => (cp.execFileSync("git", ["ls-tree", "HEAD", "--", p]).toString().split(" ")[0] || "100644");
-    const tree = q.fileChanges.additions.map(a => ({ path: a.path, mode: mode(a.path), type: "blob",
-      sha: gh(["-X", "POST", `repos/${repo}/git/blobs`], { content: a.contents, encoding: "base64" }).sha }));
+    // PUSH-KNOWN-BLOBS-1223: a branch joined with main differs from its old tip by every file main changed, and GitHub
+    // already holds those files. Only content that is not on origin/main is uploaded; the rest goes in by its git sha.
+    // A sha GitHub does not know makes the tree call fail, and the published tree is compared with HEAD below.
+    let known = new Set();
+    try { known = new Set(cp.execFileSync("git", ["ls-tree", "-r", "origin/main"], { maxBuffer: 1 << 30 }).toString()
+      .split("\n").map(l => l.split(/\s+/)[2]).filter(Boolean)); } catch { /* no origin/main: upload everything */ }
+    let sent = 0;
+    const blob = a => {
+      const local = cp.execFileSync("git", ["rev-parse", `HEAD:${a.path}`]).toString().trim();
+      if (known.has(local)) return local;
+      sent += 1;
+      const sha = gh(["-X", "POST", `repos/${repo}/git/blobs`], { content: a.contents, encoding: "base64" }).sha;
+      if (sha !== local) { console.error(`blob ${a.path} arrived as ${sha}, expected ${local}; branch NOT moved`); process.exit(3); }
+      return sha; };
+    const tree = q.fileChanges.additions.map(a => ({ path: a.path, mode: mode(a.path), type: "blob", sha: blob(a) }));
+    console.error(`uploaded ${sent} file(s), ${tree.length - sent} already on main`);
     for (const d of q.fileChanges.deletions) tree.push({ path: d.path, mode: "100644", type: "blob", sha: null });
     const baseTree = gh([`repos/${repo}/git/commits/${process.env.TIP}`]).tree.sha;
-    const newTree = gh(["-X", "POST", `repos/${repo}/git/trees`], { base_tree: baseTree, tree }).sha;
+    // PUSH-TREE-RETRY-1223: GitHub can refuse a blob it accepted seconds ago ("tree.sha ... is not a valid blob"; #1806 lost a
+    // 20 minute upload to it). Send that blob again, wait, and repeat this call only: it moves nothing. Other errors stop at once.
+    let newTree;
+    for (let n = 1; !newTree; n += 1) {
+      try { newTree = gh(["-X", "POST", `repos/${repo}/git/trees`], { base_tree: baseTree, tree }).sha; }
+      catch (e) {
+        const said = `${e.stdout || ""}${e.stderr || ""}`, lost = (/tree\.sha ([0-9a-f]{40}) is not a valid blob/.exec(said) || [])[1];
+        const a = lost && q.fileChanges.additions.find((x, i) => tree[i].sha === lost);
+        if (!a || n >= 6) { console.error(said.slice(0, 400)); throw new Error("tree call refused; branch NOT moved"); }
+        console.error(`GitHub does not see ${a.path} yet, try ${n} of 5`);
+        const sha = gh(["-X", "POST", `repos/${repo}/git/blobs`], { content: a.contents, encoding: "base64" }).sha;
+        if (sha !== lost) throw new Error(`blob ${a.path} arrived as ${sha}; branch NOT moved`);
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, n * Number(process.env.EBDA_PUSH_RETRY_MS || 5000));
+      }
+    }
     const msg = [q.message.headline, q.message.body].filter(Boolean).join("\n\n");
-    const c = gh(["-X", "POST", `repos/${repo}/git/commits`], { message: msg, tree: newTree, parents: [process.env.TIP] });
+    // PUSH-TREE-RETRY-1223: the same for the commit; a refused call made nothing.
+    let c;
+    for (let n = 1; !c; n += 1) {
+      try { c = gh(["-X", "POST", `repos/${repo}/git/commits`], { message: msg, tree: newTree, parents: [process.env.TIP] }); }
+      catch (e) {
+        const said = `${e.stdout || ""}${e.stderr || ""}`;
+        if (!/Object does not exist|Tree SHA does not exist/.test(said) || n >= 6) { console.error(said.slice(0, 400)); throw new Error("commit refused; branch NOT moved"); }
+        console.error(`GitHub does not see the new tree yet, try ${n} of 5`);
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, n * Number(process.env.EBDA_PUSH_RETRY_MS || 5000));
+      }
+    }
     if (!c.verification || c.verification.verified !== true) {
       console.error(`REST commit ${c.sha} is NOT verified (${c.verification && c.verification.reason}); branch NOT moved`); process.exit(3); }
-    gh(["-X", "PATCH", `repos/${repo}/git/refs/heads/${process.env.BRANCH}`], { sha: c.sha, force: false });
+    // PUSH-TREE-RETRY-1223: the same for the branch move; force is off, so a moved branch is refused, never overwritten.
+    for (let n = 1; ; n += 1) {
+      try { gh(["-X", "PATCH", `repos/${repo}/git/refs/heads/${process.env.BRANCH}`], { sha: c.sha, force: false }); break; }
+      catch (e) {
+        const said = `${e.stdout || ""}${e.stderr || ""}`;
+        if (!/Object does not exist/.test(said) || n >= 6) { console.error(said.slice(0, 400)); throw new Error("ref update refused; branch NOT moved"); }
+        console.error(`GitHub does not see the new commit yet, try ${n} of 5`);
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, n * Number(process.env.EBDA_PUSH_RETRY_MS || 5000));
+      }
+    }
     process.stdout.write(c.sha);')"
 fi
 git fetch -q origin

@@ -81,5 +81,7 @@ ok "a waiter that lost its ticket still runs" "$?:$(grep -c again "$O")" "0:1"
 bash "$L" sleep 30 2>/dev/null & holder=$!; sleep 0.6
 kill -9 "$(cut -d' ' -f1 "$HOST_LOCK_FILE.owner")" 2>/dev/null; wait $holder 2>/dev/null
 ok "a dead holder releases the lock" "$(HOST_LOCK_MAX_WAIT_S=5 bash "$L" echo free 2>/dev/null)" "free"
+# LOCK-WAIT-1223: waiting four hours is the default, so a queued job is not thrown to the back after one hour
+ok "the default wait is 14400 s" "$(grep -c '^max="${HOST_LOCK_MAX_WAIT_S:-14400}"$' "$L")" "1"
 ok "the shared gate copy is the same file as the installed one" "$(cmp -s "$OPS/host-lock.sh" "$OPS/../../ops/host-lock.sh" && echo same || echo differs)" "same"
 echo "---"; echo "host-lock: $pass passed, $fail failed"; [ "$fail" = 0 ]
