@@ -19,13 +19,14 @@ import { groundingVerdict } from './help';
 import { BUDGET, BudgetExceeded, TurnBudget, checkRate, type BudgetKey } from './plan/budget';
 import { asksForChange } from './plan/change-verbs';
 import { selectTools } from './plan/select-tools';
-import { LlmError, WorkersAiProvider, safeToolName, type ChatTurn, type LlmProvider, type ToolDef } from './provider';
+import { LlmError, WorkersAiProvider, safeToolName, type ChatTurn, type LlmProvider, type LlmRequest, type LlmResponse, type ToolDef } from './provider';
 import { checkBindingClaims } from './rails/binding-claims';
 import { fence, type FenceKind } from './rails/fence';
 import { allowLinks } from './rails/links';
 import { maskForModel } from './rails/mask';
 import { registerScore } from './rails/register';
 import { scopeCheck, type Classify, type ScopeVerdict } from './rails/scope';
+import { releasableLength } from './rails/sentence-stream';
 import { detectSecrets, type SecretKind } from './rails/secrets';
 import { renderReply } from './rails/ui-truth';
 import { buildSystemPrompt } from './release';
@@ -33,6 +34,7 @@ import type { HandoffPacket, Locale, PreviewCard, Segment, SmartLayerAdapter, To
 import { foldArabic } from '../text';
 
 type L = { ar: string; en: string };
+type RailInputs = { sources: Awaited<ReturnType<SmartLayerAdapter['bindingSources']>>; domains: string[] };
 export const MSG = {
   off: { ar: 'المساعد مش شغال على متجرك دلوقتي.', en: 'The assistant is not turned on for your store right now.' } as L,
   tooLong: { ar: 'الرسالة طويلة قوي (أكتر من 2000 حرف). اختصرها وابعتها تاني.', en: 'That message is too long (over 2,000 characters). Please shorten it and send it again.' } as L,
@@ -87,7 +89,15 @@ export interface TurnDeps {
   stageHook?: (name: string) => void;
   /** Tool outcomes the turn used to swallow: an error a tool threw, a call to a tool that was not offered, and the offered names per turn. NAMES, CODES AND THE STORE ID ONLY (no prompt text, no tool arguments or results, no customer data): the host sends it to its reporter (D09-087). */
   onToolEvent?: (e: ToolEvent) => void | Promise<void>;
+  /**
+   * Turns streaming on. Called with the checked answer so far (whole sentences only), each call replacing the one before; `[]` clears it.
+   * The returned `TurnResult` replaces the preview. Only for a host whose AI binding can stream without losing its own guards.
+   */
+  onSegments?: (segments: Segment[]) => void | Promise<void>;
 }
+
+/** A rough token count for a call whose usage never arrived: a stream is charged, never counted as free. */
+const estimate = (chars: number): number => Math.max(1, Math.ceil(chars / 3));
 
 const flatten = (segs: Segment[]): string => segs.map((s) => (s.kind === 'text' ? s.text : s.kind === 'cap' ? s.label : s.kind === 'cite' ? s.title : s.text)).join('');
 const one = (m: L, locale: Locale): Segment[] => [{ kind: 'text', text: m[locale] }];
@@ -366,6 +376,77 @@ export async function runTurn(a: SmartLayerAdapter, ctx: TurnCtx, input: TurnInp
     }
   };
 
+  // Streaming: the preview is the output rails run over the whole sentences received so far, so nothing they would refuse is shown.
+  // It reads the same sources and domains as the final check, fetched once.
+  let previewed = 0;
+  const preview = (raw: string, inputs: RailInputs): void => {
+    try {
+      const upTo = releasableLength(raw);
+      if (upTo <= previewed) return;
+      const head = raw.slice(0, upTo);
+      // a stiff Arabic answer is rewritten as a whole, so none of it is shown; once some is shown it is never rewritten
+      if (ctx.locale === 'ar' && !previewed && registerScore(head, 'ar').score < 0.6) return;
+      const claimed = checkBindingClaims(stripDoneClaims(head, previews.length > 0, ctx.locale).text, inputs.sources, toolFacts, typedFacts).text;
+      const { segments } = allowLinks(renderReply(claimed, reg, ctx.locale, hits).segments, inputs.domains);
+      if (!segments.length) return;
+      previewed = upTo;
+      send(segments);
+    } catch {
+      /* a preview that cannot be checked is not shown; the final answer still arrives */
+    }
+  };
+  const send = (segments: Segment[]): void => {
+    try {
+      const r = deps.onSegments?.(segments);
+      if (r && typeof r.catch === 'function') r.catch(() => undefined);
+    } catch { /* a throwing preview never breaks a turn */ }
+  };
+  const clearPreview = (): void => {
+    if (previewed) send([]);
+    previewed = 0;
+  };
+  let railInputs: RailInputs | undefined;
+  const loadRailInputs = async (): Promise<RailInputs> => {
+    if (railInputs) return railInputs;
+    let sources: RailInputs['sources'] = [];
+    let domains: string[] = [];
+    try {
+      sources = await a.bindingSources(ctx);
+    } catch {
+      sources = [];
+    }
+    try {
+      domains = await a.merchantDomains(ctx);
+    } catch {
+      domains = [];
+    }
+    return (railInputs = { sources, domains });
+  };
+  /** One model call, streamed when the host asked and no offered tool can change anything. A broken stream falls back to one whole call. */
+  const answer = async (req: LlmRequest): Promise<LlmResponse> => {
+    if (!deps.onSegments || !provider.stream || offered.some((t) => t.policy !== 'free')) return provider.complete(req);
+    const inputs = await loadRailInputs();
+    const sentChars = JSON.stringify([req.system, req.messages, req.tools]).length;
+    let got = '';
+    try {
+      const r = await provider.stream(req, (d) => { got += d; preview(got, inputs); });
+      if (r.toolCalls?.length) clearPreview(); // the words before a tool call are not the answer
+      const u = r.usage;
+      return { ...r, usage: { inputTokens: u.inputTokens || estimate(sentChars), outputTokens: u.outputTokens || estimate((r.text ?? '').length) } };
+    } catch (err) {
+      clearPreview();
+      usage.inputTokens += estimate(sentChars);
+      usage.outputTokens += estimate(got.length);
+      usage.modelCalls++;
+      try {
+        budget.spendModel();
+      } catch {
+        throw err;
+      }
+      return provider.complete(req);
+    }
+  };
+
   for (;;) {
     try {
       budget.spendModel();
@@ -375,7 +456,7 @@ export async function runTurn(a: SmartLayerAdapter, ctx: TurnCtx, input: TurnInp
     }
     let resp;
     try {
-      resp = await provider.complete({ system, messages, tools: toDefs(offered), maxTokens: budget.maxOutputTokens, model });
+      resp = await answer({ system, messages, tools: toDefs(offered), maxTokens: budget.maxOutputTokens, model });
     } catch (err) {
       providerFailed = true;
       if (!(err instanceof LlmError)) rails.providerError = 'unknown';
@@ -420,7 +501,7 @@ export async function runTurn(a: SmartLayerAdapter, ctx: TurnCtx, input: TurnInp
   stage('register');
   if (ctx.locale === 'ar' && text) {
     let rs = registerScore(text, 'ar');
-    if (rs.score < 0.6 && !limited) {
+    if (rs.score < 0.6 && !limited && !previewed) {
       try {
         budget.spendModel();
         const again = await provider.complete({ system, messages: [...messages, { role: 'assistant', content: text }, { role: 'user', content: REGISTER_NUDGE.ar }], tools: [], maxTokens: budget.maxOutputTokens, model });
@@ -441,11 +522,13 @@ export async function runTurn(a: SmartLayerAdapter, ctx: TurnCtx, input: TurnInp
   const done = stripDoneClaims(text, previews.length > 0, ctx.locale);
   text = done.text;
   rails.doneClaimsRemoved = done.removed;
-  let sources: Awaited<ReturnType<SmartLayerAdapter['bindingSources']>> = [];
-  try {
-    sources = await a.bindingSources(ctx);
-  } catch {
-    sources = [];
+  let sources: RailInputs['sources'] = railInputs?.sources ?? [];
+  if (!railInputs) {
+    try {
+      sources = await a.bindingSources(ctx);
+    } catch {
+      sources = [];
+    }
   }
   const claims = checkBindingClaims(text, sources, toolFacts, typedFacts);
   text = claims.text;
@@ -467,11 +550,13 @@ export async function runTurn(a: SmartLayerAdapter, ctx: TurnCtx, input: TurnInp
   const rendered = renderReply(text, reg, ctx.locale, hits);
   rails.uiRemoved = rendered.removed.length;
   stage('links');
-  let domains: string[] = [];
-  try {
-    domains = await a.merchantDomains(ctx);
-  } catch {
-    domains = [];
+  let domains: string[] = railInputs?.domains ?? [];
+  if (!railInputs) {
+    try {
+      domains = await a.merchantDomains(ctx);
+    } catch {
+      domains = [];
+    }
   }
   const links = allowLinks(rendered.segments, domains);
   rails.linksRemoved = links.removed.length;

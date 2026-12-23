@@ -16,6 +16,8 @@ export type LlmResponse = { text?: string; toolCalls?: ToolCall[]; usage: { inpu
 export interface LlmProvider {
   readonly byoKey: boolean;
   complete(req: LlmRequest): Promise<LlmResponse>;
+  /** Optional: the same answer, with `onDelta` called for each new piece of visible text as the model writes it. A broken stream throws. */
+  stream?(req: LlmRequest, onDelta: (text: string) => void): Promise<LlmResponse>;
 }
 
 export type LlmErrorKind = 'timeout' | 'network' | 'rate_limited' | 'http' | 'bad_response' | 'unconfigured';
@@ -102,6 +104,92 @@ export function readChatResult(raw: unknown): LlmResponse {
   };
 }
 
+/** The binding throws with the platform's text; classify without copying it. */
+function classify(err: unknown): LlmError {
+  const text = err instanceof Error ? err.message : '';
+  if (/429|capacity|rate/i.test(text)) return new LlmError('rate_limited', true, 429);
+  if (/timeout|timed out/i.test(text)) return new LlmError('timeout', true);
+  return new LlmError('network', true);
+}
+
+/** What a reader may see of a reply that is still arriving: no think block, not even the first letters of its tag. */
+function visibleSoFar(full: string): string {
+  let s = full.replace(/<think>[\s\S]*?<\/think>/gi, '');
+  const open = s.search(/<think>/i);
+  if (open >= 0) s = s.slice(0, open);
+  const lt = s.lastIndexOf('<');
+  if (lt >= 0 && '<think>'.startsWith(s.slice(lt).toLowerCase())) s = s.slice(0, lt);
+  return s.trimStart();
+}
+
+/** Server-sent events, in the OpenAI `choices[0].delta` shape or the older `{ response }` one. No end marker or nothing said = `bad_response`. */
+export async function readChatStream(body: ReadableStream<Uint8Array>, onDelta: (text: string) => void): Promise<LlmResponse> {
+  const decoder = new TextDecoder();
+  const reader = body.getReader();
+  const calls: Array<{ id?: string; name: string; arguments: unknown }> = [];
+  let buffer = '';
+  let full = '';
+  let sent = 0;
+  let ended = false;
+  let inputTokens = 0;
+  let outputTokens = 0;
+  const event = (line: string): void => {
+    if (!line.startsWith('data:')) return;
+    const data = line.slice(5).trim();
+    if (data === '[DONE]') { ended = true; return; }
+    let j: unknown;
+    try {
+      j = JSON.parse(data);
+    } catch {
+      throw new LlmError('bad_response', false);
+    }
+    if (!isObj(j)) return;
+    if (isObj(j.usage)) {
+      if (typeof j.usage.prompt_tokens === 'number') inputTokens = Math.max(inputTokens, j.usage.prompt_tokens);
+      if (typeof j.usage.completion_tokens === 'number') outputTokens = Math.max(outputTokens, j.usage.completion_tokens);
+    }
+    const choice = Array.isArray(j.choices) && isObj(j.choices[0]) ? (j.choices[0] as Record<string, unknown>) : undefined;
+    if (choice?.finish_reason) ended = true;
+    const delta = choice && isObj(choice.delta) ? choice.delta : undefined;
+    const piece = delta ? delta.content : j.response;
+    if (typeof piece === 'string') full += piece;
+    const parts = delta ? delta.tool_calls : j.tool_calls;
+    if (Array.isArray(parts)) {
+      parts.forEach((part, k) => {
+        if (!isObj(part)) return;
+        const fn = isObj(part.function) ? part.function : part;
+        const i = typeof part.index === 'number' ? part.index : calls.length + k;
+        const call = (calls[i] ??= { name: '', arguments: '' });
+        if (typeof part.id === 'string' && part.id) call.id = part.id;
+        if (typeof fn.name === 'string' && fn.name) call.name = fn.name;
+        if (typeof fn.arguments === 'string') call.arguments = `${typeof call.arguments === 'string' ? call.arguments : ''}${fn.arguments}`;
+        else if (fn.arguments !== undefined) call.arguments = fn.arguments;
+      });
+    }
+    const visible = visibleSoFar(full);
+    if (visible.length > sent) {
+      onDelta(visible.slice(sent));
+      sent = visible.length;
+    }
+  };
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = done ? '' : lines.pop()!;
+      lines.forEach(event);
+      if (done) break;
+    }
+  } catch (err) {
+    void reader.cancel().catch(() => undefined);
+    throw err instanceof LlmError ? err : classify(err);
+  }
+  if (!ended || (!full && !calls.length)) throw new LlmError('bad_response', false);
+  const done = readChatResult({ choices: [{ message: { content: full, tool_calls: calls.filter(Boolean).map((c) => ({ ...(c.id ? { id: c.id } : {}), function: { name: c.name, arguments: c.arguments } })) } }] });
+  return { ...done, usage: { inputTokens, outputTokens } };
+}
+
 export class WorkersAiProvider implements LlmProvider {
   readonly byoKey = false;
   /** `model` is a default; a request may carry its own (per-job routing). */
@@ -111,17 +199,20 @@ export class WorkersAiProvider implements LlmProvider {
     this.ai = ai;
     this.model = model;
   }
-  async complete(req: LlmRequest): Promise<LlmResponse> {
-    let raw: unknown;
+  private async run(req: LlmRequest, extra: Record<string, unknown>): Promise<unknown> {
     try {
-      raw = await this.ai.run(req.model ?? this.model, { messages: toWire(req), ...(req.tools.length ? { tools: toolsWire(req.tools) } : {}), max_tokens: req.maxTokens, temperature: 0.3 });
+      return await this.ai.run(req.model ?? this.model, { messages: toWire(req), ...(req.tools.length ? { tools: toolsWire(req.tools) } : {}), max_tokens: req.maxTokens, temperature: 0.3, ...extra });
     } catch (err) {
-      // The binding throws with the platform's text; classify without copying it.
-      const text = err instanceof Error ? err.message : '';
-      if (/429|capacity|rate/i.test(text)) throw new LlmError('rate_limited', true, 429);
-      if (/timeout|timed out/i.test(text)) throw new LlmError('timeout', true);
-      throw new LlmError('network', true);
+      throw classify(err);
     }
-    return readChatResult(raw);
+  }
+  async complete(req: LlmRequest): Promise<LlmResponse> {
+    return readChatResult(await this.run(req, {}));
+  }
+  /** The call goes through the same binding as `complete`, so a host that wraps the binding sees it. */
+  async stream(req: LlmRequest, onDelta: (text: string) => void): Promise<LlmResponse> {
+    const raw = await this.run(req, { stream: true });
+    if (!(raw instanceof ReadableStream)) return readChatResult(raw); // a binding that answers at once
+    return readChatStream(raw as ReadableStream<Uint8Array>, onDelta);
   }
 }

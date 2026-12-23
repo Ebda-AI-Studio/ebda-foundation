@@ -29,7 +29,7 @@ const POINTER = {
 
 // A numbered or bulleted line (ASCII or Arabic-Indic numerals, written as escapes: DIGITS-1). An unsourced claim in a step must not turn the step into the pointer sentence
 // ("1. See the Plans page"): the step is dropped and the remaining numbered steps are renumbered.
-const LIST_ITEM = /^\s*(?:[-*\u2022]|(?:\d+|[\u0660-\u0669]+)[.)\u060C-]?)\s+/;
+export const LIST_ITEM = /^\s*(?:[-*\u2022]|(?:\d+|[\u0660-\u0669]+)[.)\u060C-]?)\s+/;
 const NUMBERED = /^(\s*)(\d+)([.)])(\s+)/;
 
 /** `dropped`: the numbers of the numbered lines that were dropped. A block whose first surviving item is "2." because "1." was dropped restarts at 1. */
@@ -56,7 +56,8 @@ const canon = (n: string): string => {
 const numbersOf = (s: string): Set<string> => new Set([...foldArabic(s).matchAll(NUM)].map((m) => canon(m[0])));
 const names = (s: BindingSource): string[] => [s.key, s.text.ar, s.text.en, ...s.values].map((x) => foldArabic(x));
 
-function sentences(reply: string): string[] {
+/** The one sentence splitter of the output rails; `rails/sentence-stream.ts` cuts a streamed answer on the same boundaries. */
+export function sentences(reply: string): string[] {
   const protectedText = reply.replace(/(\d)\.(\d)/g, '$1\u0001$2');
   return protectedText.split(/(?<=[.!?؟]+)(?=\s)|(?<=\n)/).map((p) => p.replace(/\u0001/g, '.'));
 }
