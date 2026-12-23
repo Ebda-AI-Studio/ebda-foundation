@@ -1,0 +1,1 @@
+- host-lock waits up to 4 hours (14400 s) by default before it gives up, up from 1 hour (LOCK-WAIT-1223).

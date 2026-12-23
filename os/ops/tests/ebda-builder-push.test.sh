@@ -11,6 +11,15 @@ mkdir -p "$D"
 cat > "$T/gh" <<'STUB'
 #!/usr/bin/env bash
 all="$*"
+# $D/lose-<trees|commits>: "<times> <message>": GitHub refuses that POST so many times first
+for k in trees commits refs; do
+  case "$all" in *"-X POST repos/"*"/git/$k "*|*"-X PATCH repos/"*"/git/$k/heads/"*)
+    if [ -s "$D/lose-$k" ]; then
+      read -r left said < "$D/lose-$k"
+      if [ "$left" -gt 0 ]; then echo "$((left - 1)) $said" > "$D/lose-$k"; echo "$k" >> "$D/refusals"; [ -s "$D/then-live" ] && cp "$D/then-live" "$D/live"; echo "gh: $said (HTTP 422)" >&2; exit 1; fi
+    fi ;;
+  esac
+done
 case "$all" in
   "api repos/"*"/git/ref/heads/main "*) cat "$D/main" ;;
   "api repos/"*"/git/ref/heads/"*) cat "$D/live" ;;
@@ -60,7 +69,7 @@ NEWMAIN="$(git rev-parse HEAD)"
 git checkout -q "$BRANCH"; git rebase -q main
 REBASED="$(git rev-parse HEAD)"; REBASED_TREE="$(git rev-parse 'HEAD^{tree}')"
 
-reset_state() { echo "$NEWMAIN" > "$D/main"; echo "$OLDTIP" > "$D/live"; echo 0 > "$D/held"; echo true > "$D/verified"; rm -f "$D/commit.json" "$D/ref.json"; git -C "$BARE" update-ref "refs/heads/$BRANCH" "$OLDTIP"; git -C "$LOCAL" reset -q --hard "$REBASED"; }
+reset_state() { echo "$NEWMAIN" > "$D/main"; echo "$OLDTIP" > "$D/live"; echo 0 > "$D/held"; echo true > "$D/verified"; rm -f "$D/commit.json" "$D/ref.json" "$D/lose-trees" "$D/lose-commits" "$D/lose-refs" "$D/then-live" "$D/refusals"; git -C "$BARE" update-ref "refs/heads/$BRANCH" "$OLDTIP"; git -C "$LOCAL" reset -q --hard "$REBASED"; }
 fail=0; n=0
 [ -z "$(git -C "$LOCAL" status --porcelain)" ] || { echo "setup dirty:"; git -C "$LOCAL" status --porcelain; }
 expect_refused() { # name want-in-message args...
@@ -97,6 +106,25 @@ n=$((n + 1)); [ "$(jq -r .force "$D/ref.json" 2>/dev/null)" = "true" ] || { echo
 n=$((n + 1)); [ "$(git -C "$BARE" rev-parse "refs/heads/$BRANCH^{tree}")" = "$REBASED_TREE" ] || { echo "FAIL happy: remote tree differs"; fail=$((fail + 1)); }
 n=$((n + 1)); [ "$(git -C "$BARE" rev-parse "refs/heads/$BRANCH^")" = "$NEWMAIN" ] || { echo "FAIL happy: remote parent is not main's tip"; fail=$((fail + 1)); }
 n=$((n + 1)); [ "$(git -C "$LOCAL" rev-parse HEAD)" = "$(git -C "$BARE" rev-parse "refs/heads/$BRANCH")" ] || { echo "FAIL happy: local not reset to remote"; fail=$((fail + 1)); }
+
+# 7b. GitHub does not see a new object yet (PUSH-TREE-RETRY-1223): the call is repeated and the branch moves
+export EBDA_PUSH_RETRY_MS=0
+for c in "commits 2 Tree SHA does not exist" "trees 1 tree.sha 1111111111111111111111111111111111111111 is not a valid blob" "refs 2 Object does not exist"; do
+  read -r k times said <<< "$c"; reset_state; echo "$times $said" > "$D/lose-$k"; n=$((n + 1))
+  out="$(cd "$LOCAL" && bash "$HERE/../ebda-builder-push.sh" --rebase-onto "$NEWMAIN" 2>&1)"; rc=$?
+  { [ "$rc" -eq 0 ] && [ -f "$D/ref.json" ]; } || { echo "FAIL retry of $k: rc=$rc out=$out"; fail=$((fail + 1)); }
+done
+# 7c. it gives up after 6 tries, and any other refusal stops at the first one; the branch stays
+PRE='echo "99 Tree SHA does not exist" > '"$D/lose-commits" expect_refused "gives up" "commit create failed" --rebase-onto "$NEWMAIN"
+n=$((n + 1)); [ "$(wc -l < "$D/refusals" | tr -d ' ')" = 6 ] || { echo "FAIL gives up: not 6 tries"; fail=$((fail + 1)); }
+PRE='echo "99 Validation Failed" > '"$D/lose-commits" expect_refused "other error" "commit create failed" --rebase-onto "$NEWMAIN"
+n=$((n + 1)); [ "$(wc -l < "$D/refusals" | tr -d ' ')" = 1 ] || { echo "FAIL other error was repeated"; fail=$((fail + 1)); }
+PRE='echo "99 Object does not exist" > '"$D/lose-refs" expect_refused "branch update gives up" "ref update failed" --rebase-onto "$NEWMAIN"
+n=$((n + 1)); [ "$(wc -l < "$D/refusals" | tr -d ' ')" = 6 ] || { echo "FAIL branch update gives up: not 6 tries"; fail=$((fail + 1)); }
+PRE='echo "99 Reference update failed" > '"$D/lose-refs" expect_refused "branch update, other error" "ref update failed" --rebase-onto "$NEWMAIN"
+n=$((n + 1)); [ "$(wc -l < "$D/refusals" | tr -d ' ')" = 1 ] || { echo "FAIL other branch error was repeated"; fail=$((fail + 1)); }
+# somebody pushes between two tries: the forced move must not overwrite it
+PRE='echo "1 Object does not exist" > '"$D/lose-refs; echo dddddddddddddddddddddddddddddddddddddddd > $D/then-live" expect_refused "tip moved between tries" "tip moved while" --rebase-onto "$NEWMAIN"
 
 # 8. PUSH-CHECKS-1222: the commit checks run on the whole branch before anything is published. A worktree made with plain
 # `git worktree add` has no .husky/_, so git ran no hook on any of its commits.

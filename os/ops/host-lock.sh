@@ -18,12 +18,12 @@
 # HOST_LOCK_HELD=<lockfile> to its child; a nested host-lock.sh sees the marker, VERIFIES the lock really is held
 # (a stale marker inherited by a long-lived process must not bypass the queue) and runs the command directly.
 #
-# usage: host-lock.sh <command...>     env: HOST_LOCK_FILE (tests), HOST_LOCK_MAX_WAIT_S (3600)
+# usage: host-lock.sh <command...>     env: HOST_LOCK_FILE (tests), HOST_LOCK_MAX_WAIT_S (14400: an hour threw waiting jobs back to the end of the line, 2026-12-23)
 # exit: the command's status; 64 usage; 75 = timed out waiting or no lock tool (never runs unlocked, never skips)
 set -uo pipefail
 [ "$#" -gt 0 ] || { echo "host-lock: no command" >&2; exit 64; }
 file="${HOST_LOCK_FILE:-$HOME/.claude/locks/heavy-test.lock}"
-max="${HOST_LOCK_MAX_WAIT_S:-3600}"
+max="${HOST_LOCK_MAX_WAIT_S:-14400}"
 mkdir -p "$(dirname "$file")"
 if command -v lockf >/dev/null 2>&1; then
   try() { lockf -k -t 0 "$file" true 2>/dev/null; }

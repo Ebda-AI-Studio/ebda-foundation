@@ -18,7 +18,12 @@
     "git log -n 5",
     "git commit -m \"docs: say why --no-verify is refused\"",
     "git add -A src && git commit -m x",
-    "git cherry-pick -n 1a2b3c4; git status --short"
+    "git cherry-pick -n 1a2b3c4; git status --short",
+    "[ -z \"$(git status --porcelain)\" ] || exit 1; git switch -q -c x origin/main && git merge --no-ff --no-commit topic >/dev/null 2>&1; git status --short; grep -n foo \"a b.tsx\"",
+    "x=\"$(date)\"; git merge topic; grep -n foo file",
+    "x=\"$(date)\"; git rebase origin/main; sed -n 1,5p file",
+    "x=\"$(date)\"; git cherry-pick -n abc123",
+    "x=\"$(date)\"; git revert -n abc123"
   ],
   "deny": [
     "git commit -n",
@@ -66,6 +71,17 @@
     "git am --directory -- -n a.patch; grep -n foo a.txt",
     "git commit -m a; cat > z.sh <<'E'\ngit commit \\\n -n -m x\nE\nbash z.sh",
     "git commit -m a\ncat > z.sh <<'E'\ngit commit \\\n  -m x \\\n  -n\nE\nbash z.sh",
-    "git cherry-pick -n 1a2b3c4; tee z.sh <<'E'\ngit commit -m x \\\n -qn\nE\nbash z.sh"
+    "git cherry-pick -n 1a2b3c4; tee z.sh <<'E'\ngit commit -m x \\\n -qn\nE\nbash z.sh",
+    "git am -n patch",
+    "x=\"$(date)\"; git commit -n -m x",
+    "x=\"$(date)\"; git merge topic; git commit -n -m x",
+    "x=\"$(date)\"; git merge topic;git commit -n -m x",
+    "x=\"$(date)\"; git merge topic\ngit commit -n -m x",
+    "x=\"$(date)\"; git rebase main; git am -n patch",
+    "x=\"$(date)\"; git merge --no-commit topic; git commit -n -m x",
+    "x=\"$(date)\"; git merge topic; /usr/bin/git commit -n -m x",
+    "x=\"$(date)\"; git merge --no-verify topic",
+    "x=\"$(date)\"; git push --no-verify",
+    "x=\"$(date)\"; git -c core.hooksPath=/dev/null merge topic"
   ]
 }

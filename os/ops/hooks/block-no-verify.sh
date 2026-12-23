@@ -224,6 +224,11 @@ if SKIPS_HOOKS:
 SEPS = {";", "&&", "||", "|", "&"}
 # Subcommands where -n means --no-verify. `git log -n 5` must stay legal.
 NO_VERIFY_SUBCMDS = {"commit", "push", "merge", "rebase", "am", "cherry-pick", "revert"}
+# Of these, -n is --no-verify only for commit and am. For merge and rebase it is --no-stat, for cherry-pick and
+# revert --no-commit. A glued `;` can hide a second git command in the same segment, so -n is accepted there only
+# when the line names neither commit nor am as a word of its own (--no-commit is not such a word).
+N_IS_HARMLESS = {"merge", "rebase", "cherry-pick", "revert"}
+NAMES_COMMIT = re.compile(r"(?<![\w-])(?:commit|am)(?![\w-])|alias|eval", re.I)
 
 def segments(toks):
     cur = []
@@ -258,7 +263,7 @@ for seg in segments(tokens):
                   "  reporting. If the bypass is genuinely necessary, ask Ahmad — do not route\n"
                   "  around it silently. (standard/agent-containment.md)", file=sys.stderr)
             sys.exit(2)
-        if a == "-n" and subcmd in NO_VERIFY_SUBCMDS and not N_IS_ELSEWHERE:
+        if a == "-n" and subcmd in NO_VERIFY_SUBCMDS and not N_IS_ELSEWHERE and not (subcmd in N_IS_HARMLESS and not NAMES_COMMIT.search(cmd)):
             print(f"[block-no-verify] Denied: `{cmd.strip()[:160]}`\n"
                   f"  -n is --no-verify for `git {subcmd}`. Same rule as above.", file=sys.stderr)
             sys.exit(2)

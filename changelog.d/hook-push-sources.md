@@ -1,0 +1,1 @@
+- HOOK-FIX-INSTALLED-1223 (os/ops/hooks/block-no-verify.sh): the installed hook goes to the source: with no readable split, `-n` on merge, rebase, cherry-pick or revert no longer counts as `--no-verify`.
