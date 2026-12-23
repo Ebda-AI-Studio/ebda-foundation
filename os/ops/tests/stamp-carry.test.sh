@@ -79,6 +79,13 @@ mk "$APPR" "$DOC"; : > "$T/second.fail"
 expect "SEC the second read fails: refused" 1 --apply 7 $NEW
 no_post "a failed second read"
 
+# --- no audit line, no carry ---
+mk "$APPR" "$DOC"; mkdir -p "$T/logdir"
+STAMP_CARRY_LOG="$T/logdir" expect "SEC the audit log cannot be written: refused (dry run)" 1 7 $NEW
+n=$((n + 1)); case "$out" in *CARRY-OK*) bad "said CARRY-OK without an audit line: $out" ;; esac
+STAMP_CARRY_LOG="$T/logdir" expect "SEC the audit log cannot be written: refused (apply)" 1 --apply 7 $NEW
+no_post "an unwritable audit log"
+
 # --- what a clean approval may hold: the line, and typed evidence lines ---
 clean() { mk "[{\"body\":\"$1\"}]" "$DOC"; expect "clean approval: $1" 0 7 $NEW; }
 clean "APPROVE head=$OLD"

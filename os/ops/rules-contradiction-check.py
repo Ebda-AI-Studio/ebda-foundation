@@ -32,6 +32,7 @@ Env: RCC_HOME (default $HOME), OS_PROJECTS_DIR, OS_ORG, OS_HOME (the foundation 
 import hashlib
 import os
 import re
+import stat
 import sys
 
 I = re.IGNORECASE
@@ -276,34 +277,48 @@ def soul_outside_block(lines):
     return out
 
 
-def walk(top, want, maxdepth=6):
+def walk(top, want, maxdepth=6, onerror=None):
     base = top.rstrip("/").count("/")
-    for d, dirs, files in os.walk(top):
+    for d, dirs, files in os.walk(top, onerror=onerror):
         dirs[:] = [] if d.count("/") - base >= maxdepth else sorted(x for x in dirs if x not in PRUNE and not x.startswith("_retired"))
         for f in sorted(files):
             if want(f):
                 yield os.path.join(d, f)
 
 
-def targets(home, projects, fdn):
+def listing(folder, onerror=None):
+    """The folder's names, sorted. A folder that is not there has none; one that cannot be listed is reported."""
+    try:
+        return sorted(os.listdir(folder))
+    except (FileNotFoundError, NotADirectoryError):
+        return []
+    except OSError as e:
+        if onerror is None:
+            raise
+        onerror(e)
+        return []
+
+
+def targets(home, projects, fdn, onerror=None):
+    """onerror(OSError) hears of every folder that could not be listed: what is under it was not checked."""
     c = os.path.join(home, ".claude")
     yield os.path.join(c, "CLAUDE.md"), "source"
     yield os.path.join(home, ".hermes", "SOUL.md"), "soul"
-    if projects and os.path.isdir(projects):
-        for p in walk(projects, lambda f: f in ("CLAUDE.md", "AGENTS.md")):
+    if projects:  # set but missing or not a folder: os.walk tells onerror, so it counts as unread
+        for p in walk(projects, lambda f: f in ("CLAUDE.md", "AGENTS.md"), onerror=onerror):
             yield p, "project"
     pdir = os.path.join(c, "projects")
-    mem = [os.path.join(pdir, d, "memory") for d in (os.listdir(pdir) if os.path.isdir(pdir) else [])]
+    mem = [os.path.join(pdir, d, "memory") for d in listing(pdir, onerror)]
     for m in sorted(mem, key=lambda p: (len(p), p)):  # shortest first: the user-level memory before its per-project copies
-        for f in sorted(os.listdir(m)) if os.path.isdir(m) else []:
+        for f in listing(m, onerror):
             if f.endswith(".md") and f.startswith(("feedback", "MEMORY")):
                 yield os.path.join(m, f), "user"
     sk = os.path.join(c, "skills")
-    for d in sorted(os.listdir(sk)) if os.path.isdir(sk) else []:
+    for d in listing(sk, onerror):
         yield os.path.join(sk, d, "SKILL.md"), "user"
     for sub in ("agents", "commands"):
         if os.path.isdir(os.path.join(c, sub)):
-            for p in walk(os.path.join(c, sub), lambda f: f.endswith(".md"), 3):
+            for p in walk(os.path.join(c, sub), lambda f: f.endswith(".md"), 3, onerror):
                 yield p, "user"
     # defaults that scripts really use: a cap left in one of these holds although every text file is right
     conf = [os.path.join(c, "os.env"), os.path.join(c, "scripts", "lib", "os-config.sh"), os.path.join(c, "scripts", "new-task-worktree.sh")]
@@ -328,15 +343,24 @@ def main(argv):
     except OSError as e:
         print("rules-contradiction-check: cannot read the source %s (%s)" % (source, e.strerror), file=sys.stderr)
         return 2
-    todo = [(p, "user") for p in argv[1:]] if argv else targets(home, os.environ.get("OS_PROJECTS_DIR", ""), os.environ.get("OS_HOME", ""))
     short = lambda p: "~" + p[len(home):] if p.startswith(home + "/") else p
+    closed = []  # folders that could not be listed: counted as unread, never silently left out
+    projects = os.environ.get("OS_PROJECTS_DIR", "")
+    todo = [(p, "user") for p in argv[1:]] if argv else targets(home, projects, os.environ.get("OS_HOME", ""), closed.append)
     seen, n_files, hits, allowed, unread = set(), 0, 0, 0, 0
     for path, kind in todo:
         real = os.path.realpath(path)
-        if not os.path.isfile(real):
+        try:
+            if not stat.S_ISREG(os.stat(real).st_mode):
+                raise FileNotFoundError(real)
+        except (FileNotFoundError, NotADirectoryError):
             if argv:
                 print("UNREAD   %s: no such file" % path)
                 unread += 1
+            continue
+        except OSError as e:  # it is there and cannot be reached, e.g. a folder that lists but cannot be entered
+            print("UNREAD   %s: %s" % (short(path), e.strerror))
+            unread += 1
             continue
         try:
             lines = read(real)
@@ -364,6 +388,9 @@ def main(argv):
                 hits += 1
                 print("CONFLICT [%s] %s:%d: \"%s\"%s -- breaks %s:%d: \"%s\""
                       % (rule, short(path), n, text, note, short(source), at, src.lines[at - 1].strip()[:90]))
+    for e in closed:  # filled while the loop above walked the folders
+        print("UNREAD   %s: %s" % (short(e.filename or "?"), e.strerror))
+        unread += 1
     for key in src.lost:
         print("LOST     %s: the source no longer states this in a form the check can read; update the reader in this script" % key)
     print("rules-contradiction-check: %d files, %d conflict(s), %d allowed, %d value(s) lost, %d unread" % (n_files, hits, allowed, len(src.lost), unread))

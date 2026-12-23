@@ -129,6 +129,9 @@ incomplete() { # name, then the command's environment
 }
 printf '#!/usr/bin/env bash\nexit 1\n' > "$T/broken"; chmod +x "$T/broken"
 incomplete "GitHub cannot be read" GH_BIN="$T/broken"
+# only the PR list fails: the queue reads fine, so the run would look healthy without the incomplete exit
+printf '#!/usr/bin/env bash\n[ "$1" = api ] && { echo 2; exit 0; }\nexit 1\n' > "$T/no-pr-list"; chmod +x "$T/no-pr-list"
+incomplete "only the PR list cannot be read" GH_BIN="$T/no-pr-list"
 incomplete "the dead-run read fails" DEAD_RUNS_BIN="$T/broken"
 incomplete "the stuck-PR read fails" PR_STUCK_BIN="$T/broken"
 incomplete "the register file cannot be read" REGISTER_FILE=/dev/null
