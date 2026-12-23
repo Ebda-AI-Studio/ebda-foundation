@@ -3,10 +3,14 @@
 // A PR whose changed files match `paths` (minus `exclude`) in visual-paths.json needs, in the PR body:
 //   Direction: <id>                 the approved direction id (e.g. D-GOLD-2), not a placeholder
 //   Side-by-side: <https://...>     link to the side-by-side sheet vs the references
-// CLI: node visual-gate.mjs [--config <visual-paths.json>] [--directions <directions.json: {"ids":[...]}>]  (with --directions the id must be in the list; without it the id is only format-checked); env PR_BODY, CHANGED_FILES (newline list).
+// SHEET-WORDS-1223: a PR whose visual files differ only in visible words needs neither line. That is read from the changed files themselves
+// (visual-words.mjs), never from the PR text; anything that cannot be fetched or read asks for the lines.
+// CLI: node visual-gate.mjs [--config <visual-paths.json>] [--directions <directions.json: {"ids":[...]}>]  (with --directions the id must be in the list; without it the id is only format-checked); env PR_BODY, CHANGED_FILES (newline list). Words-only reads the files through the GitHub API (GITHUB_EVENT_PATH, GITHUB_TOKEN) or, for a local
+// check, `--git <base> <head>` in the repository.
 // Exit 1 + one line per problem. An unreadable/invalid config FAILS (unknown is not pass: a guard that silently loads no paths passes everything).
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { githubChange, gitChange, allWordsOnly } from './visual-words.mjs';
 
 const PLACEHOLDER = /^(?:n\/?a|none|tbd|todo|id|<[^>]*>|\.\.\.|-)$/i;
 
@@ -61,7 +65,7 @@ export function checkVisualPr({ body = '', files = [], config, directions = null
   return problems;
 }
 
-function main() {
+async function main() {
   const i = process.argv.indexOf('--config');
   const cfgPath = i > 0 ? process.argv[i + 1] : new URL('./visual-paths.json', import.meta.url).pathname;
   let config;
@@ -77,7 +81,20 @@ function main() {
   }
   const files = (process.env.CHANGED_FILES ?? '').split('\n').map((x) => x.trim()).filter(Boolean);
   const problems = checkVisualPr({ body: process.env.PR_BODY ?? '', files, config, directions });
+  // the API is read only by the workflow step, which sets PR; anywhere else `--git` is the way in
+  if (problems.length && (process.env.PR || process.argv.includes('--git'))) {
+    const g = process.argv.indexOf('--git');
+    try {
+      const change = g > 0 ? gitChange(process.argv[g + 1], process.argv[g + 2]) : await githubChange(process.env);
+      if (await allWordsOnly(visualFiles(files, config), change)) {
+        console.log('visual-gate: ok (words only)');
+        return;
+      }
+    } catch (e) {
+      console.log(`visual-gate: could not tell whether only words changed (${e.message})`);
+    }
+  }
   if (problems.length) { for (const p of problems) console.error(`visual-gate: ${p}`); process.exit(1); }
   console.log('visual-gate: ok');
 }
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) main();
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) await main();
