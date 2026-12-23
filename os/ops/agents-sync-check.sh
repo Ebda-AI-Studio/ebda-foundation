@@ -150,10 +150,16 @@ fi
 AD="$FDN/os/ops/agent-dispatch.sh"
 if [ ! -f "$AD" ]; then
   row UNMANAGED "os agent-dispatch.sh" "not found at $AD"; soft=1
-elif grep -qE -- '--setting-sources +(project|local)([^,]|$)' < <(grep -E 'claude -p|CLAUDE_BIN.*-p' "$AD"); then
-  row DRIFT "os agent-dispatch.sh" "claude -p excludes user settings: CLAUDE.md not loaded"; fail=1
 else
-  row OK "os agent-dispatch.sh" "claude -p as Ahmad inherits ~/.claude/CLAUDE.md"
+  # read first, judge after: grep's 1 is "no such line", anything above it means the file was not read
+  calls="$(grep -E 'claude -p|CLAUDE_BIN.*-p' "$AD" 2>/dev/null)"; grc=$?
+  if [ "$grc" -gt 1 ]; then
+    nocheck "os agent-dispatch.sh" "cannot read $AD (grep exit $grc)"
+  elif grep -qE -- '--setting-sources +(project|local)([^,]|$)' <<<"$calls"; then
+    row DRIFT "os agent-dispatch.sh" "claude -p excludes user settings: CLAUDE.md not loaded"; fail=1
+  else
+    row OK "os agent-dispatch.sh" "claude -p as Ahmad inherits ~/.claude/CLAUDE.md"
+  fi
 fi
 
 # --- 5. OS cloud hands: sandbox HOME never carries the user rules

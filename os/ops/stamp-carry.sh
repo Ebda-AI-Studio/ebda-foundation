@@ -76,12 +76,14 @@ hits="$(risk_policy_filter "$policy" <<< "$files")" || no "the store's deploy-ch
 read_verdict
 [ "$verdict" = "$first" ] || no "the verdict changed while the delta was being checked"
 
-log "OK $R#$pr ${old:0:9} -> ${new:0:9} ($n files, none risky) apply=$APPLY"
+# no audit line, no carry
+log "OK $R#$pr ${old:0:9} -> ${new:0:9} ($n files, none risky) apply=$APPLY" || { echo "CARRY-NO could not write the audit log $LOG (fail closed)"; exit 1; }
 if [ "$APPLY" = 1 ]; then
   "$GH" pr comment "$pr" -R "$R" --body "APPROVE (carried) head=$new
 
 Evidence:
 - carried-from: $old
 - files: $n" >/dev/null 2>&1 || no "could not post the carry comment"
+  log "POSTED $R#$pr ${new:0:9}" || { echo "CARRY-UNLOGGED the carry comment was posted but the audit log $LOG could not record it"; exit 1; }
 fi
 echo "CARRY-OK ${old:0:9} -> ${new:0:9} ($n files, none risky)$([ "$APPLY" = 1 ] || echo ' [dry run, no comment posted]')"

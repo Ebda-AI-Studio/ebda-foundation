@@ -1,0 +1,1 @@
+- INCOMPLETE-CHECKS-1222 (os/ops/stamp-carry.sh, os/ops/rules-contradiction-check.py, os/ops/agents-sync-check.sh): no carry without a written audit line, and a folder the rules check cannot list is reported as unread; an agent-dispatch.sh the sync check cannot read is a failed check, not OK.
