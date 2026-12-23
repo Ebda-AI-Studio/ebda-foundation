@@ -1,1 +1,0 @@
-- `os/ops/restore-drill.sh`: the last drill output (verdict, boot and error lines only, masked) is kept in a private log, `~/Library/Logs/ebda-os-restore-drill.last.log`; the note posted to the brain is built from the same masked lines.

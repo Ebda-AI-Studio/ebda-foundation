@@ -43,7 +43,7 @@ The B1.4 table applies to `onboarding.signup.*` and `onboarding.sent.*`. Plus:
 |---|---|---|
 | `flow.store.nameRequired` | اكتب اسم متجرك | Enter your store name |
 | `flow.live.publishing` | بننشر متجرك… | Publishing your store… |
-| `shell.back` | ارجع لابدأ AI Studio | Back to Ebda AI Studio |
+| `shell.back` | ارجع لابدأ ستوديو للذكاء الاصطناعي | Back to Ebda AI Studio |
 | `signup.errors.passwordWeak` | removed: replaced by the live password rules (B1.5) | removed |
 
 Setup-guide card (B3.1), header «جهّز متجرك لأول طلب» / "Get your store ready for its first order", count «{done} من {total}» / "{done} of {total}", dismiss «اخفي» / "Hide":

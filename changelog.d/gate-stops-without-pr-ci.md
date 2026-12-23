@@ -1,1 +1,0 @@
-- os, ops: on a head with no `pull_request` CI run the merge gate closes and reopens the PR once after 3 minutes, and stops with "no pull_request CI run on this head" if there is still none, instead of waiting up to --max-wait-min; a manual CI run does not count.

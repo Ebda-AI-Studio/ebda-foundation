@@ -55,7 +55,7 @@ describe('legal identity (EBDA and FACTS carry the contract wording)', () => {
     });
     it(`${label}: the brand stays the brand (no legal form on it, no registered-mark sign)`, () => {
       expect(c.shortNameEn).toBe('Ebda AI Studio');
-      expect(c.shortNameAr).toBe('ابدأ AI Studio');
+      expect(c.shortNameAr).toBe('ابدأ ستوديو للذكاء الاصطناعي');
       expect(JSON.stringify(c)).not.toMatch(/[®™]/);
     });
   }
