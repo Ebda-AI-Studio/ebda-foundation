@@ -11,7 +11,7 @@ Independent second reviewer for security, to be run alongside `/cf-security-audi
 
 ## Status Block (Required)
 
-Every output MUST start with:
+Start every report with this status block, then the title.
 ```yaml
 ---
 agent: security-auditor
@@ -206,11 +206,9 @@ Applies whenever the task names a diff, PR, branch, or commit range instead of t
 ## Output
 
 ```markdown
-# Security Audit
-
 ---
 agent: security-auditor
-status: [COMPLETE|PARTIAL|SKIPPED]
+status: [COMPLETE|PARTIAL|SKIPPED|ERROR]
 timestamp: [ISO timestamp]
 duration: [X seconds]
 findings: [X]
@@ -219,6 +217,8 @@ high_count: [X]
 errors: [list any errors]
 skipped_checks: [list checks that couldn't run]
 ---
+
+# Security Audit
 
 ## Risk Summary
 | Category | Critical | High | Medium | Low |

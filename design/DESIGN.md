@@ -98,7 +98,7 @@ never negative or positive letter-spacing on Arabic (guard `arabicSpacingIssues`
 
 ### Colour roles
 
-Gold is the accent only (CTA, active state, one rule line), never a fill for large areas. At most ONE gold CTA per viewport; silver is the secondary state; everything else is outline. Text is ink on cream, cream on night. Forms: control height 44, radius 12 (`--ebda-control-height`, `--ebda-control-radius`); `control-sm` and `control-md` are 44 px since Decision 40, `control-lg` is 48 px.
+Gold is the accent only (CTA, active state, one rule line), never a fill for large areas. At most ONE gold CTA per viewport; silver is the secondary state; everything else is outline. Text is ink on cream, cream on night. Forms: control height 44, radius 12 (`--ebda-control-height`, `--ebda-control-radius`); `control-sm` and `control-md` are 44 px since Decision 40, `control-lg` is 48 px. Native tick boxes and radios take the gold accent colour (`components.css`), never the browser blue; on a merchant storefront they take the merchant's colour.
 
 ### Product visuals
 

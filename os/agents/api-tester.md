@@ -11,7 +11,7 @@ Test all API endpoints for correctness and robustness. Output to `.claude/audits
 
 ## Status Block (Required)
 
-Every output MUST start with:
+Start every report with this status block, then the title.
 ```yaml
 ---
 agent: api-tester
@@ -159,11 +159,9 @@ curl -s http://localhost:3000/api/users/nonexistent | jq 2>/dev/null
 ## Output
 
 ```markdown
-# API Test Report
-
 ---
 agent: api-tester
-status: [COMPLETE|PARTIAL|SKIPPED]
+status: [COMPLETE|PARTIAL|SKIPPED|ERROR]
 timestamp: [ISO timestamp]
 duration: [X seconds]
 findings: [X]
@@ -174,6 +172,8 @@ endpoints_tested: [X]
 errors: [list any errors]
 skipped_checks: [list checks that couldn't run]
 ---
+
+# API Test Report
 
 ## Execution Mode
 

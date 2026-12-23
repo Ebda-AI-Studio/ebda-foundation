@@ -11,7 +11,7 @@ Find consistency and usability issues. Output to `.claude/audits/AUDIT_UI_UX.md`
 
 ## Status Block (Required)
 
-Every output MUST start with:
+Start every report with this status block, then the title.
 ```yaml
 ---
 agent: ui-auditor
@@ -90,6 +90,19 @@ Applies whenever the task names a diff, PR, branch, or commit range instead of t
 ## Output
 
 ```markdown
+---
+agent: ui-auditor
+status: [COMPLETE|PARTIAL|SKIPPED|ERROR]
+timestamp: [ISO timestamp]
+duration: [X seconds]
+findings: [X]
+a11y_issues: [X]
+consistency_issues: [X]
+ux_issues: [X]
+errors: [list any errors]
+skipped_checks: [list checks that couldn't run]
+---
+
 # UI/UX Audit
 
 ## Summary

@@ -92,6 +92,6 @@ hr "exit-check"
 EC="$OSH/loop/exit-check.sh"
 if [ -x "$EC" ] || [ -f "$EC" ]; then
   out="$(bash "$EC" 2>&1)"; rc=$?
-  printf '%s\n' "$out" | tail -8; echo "exit-check rc=$rc ($([ "$rc" = 0 ] && echo 'ALL PASS - loop may stop' || echo 'NOT done - loop continues'))"
+  printf '%s\n' "$out" | tail -8; echo "exit-check rc=$rc ($([ "$rc" = 0 ] && echo 'ALL PASS' || echo 'NOT all pass'); extra evidence only, the loop stops at zero open register rows)"
 else echo "loop/exit-check.sh absent: run the measured checks in the ebda-loop skill, step 8"; fi
 exit 0

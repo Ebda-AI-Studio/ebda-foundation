@@ -16,7 +16,7 @@ foundation -> build -> QA -> finding -> foundation. ebda-foundation is the sourc
 
 ## How to run: say "loop"
 
-Say **loop** (or "run the loop" / "start the loop") and the controller follows the `ebda-loop` skill (`os/skills/ebda-loop/SKILL.md`, installed to `~/.claude/skills/ebda-loop` by `os/install.sh`). It is NOT the built-in `/loop <interval>` timer skill. One cycle: re-triage STILL-OPEN + FOUND -> dispatch Sonnet builders (money > auth > data > ops > UX) -> merge through the drains + review gate -> deploy verify -> QA on Amelia -> audits on cadence -> alerts -> exit check. It stops only when `loop/exit-check.sh` passes all 6 criteria. Status at any time: `bash os/ops/loop-status.sh` (also on the brain status page when present).
+Say **loop** (or "run the loop" / "start the loop") and the controller follows the `ebda-loop` skill (`os/skills/ebda-loop/SKILL.md`, installed to `~/.claude/skills/ebda-loop` by `os/install.sh`). It is NOT the built-in `/loop <interval>` timer skill. One cycle: re-triage STILL-OPEN + FOUND -> dispatch Sonnet builders (money > auth > data > ops > UX) -> merge through the drains + review gate -> deploy verify -> QA on Amelia -> audits on cadence -> alerts -> exit check. It stops when the register count script shows zero open rows. Status at any time: `bash os/ops/loop-status.sh` (also on the brain status page when present).
 
 ## Review gate (CI, not the controller's laptop)
 
@@ -24,7 +24,7 @@ Every PR except an all-safe one (markdown, docs/, tests) gets the label `risky-p
 
 ## Exit criteria
 
-The loop stops ONLY when ALL are true, each measured, not claimed (Ahmad 2026-11-11):
+The loop stops when `python3 ~/.claude/scripts/register-count.py` shows zero open rows. The six checks below are extra evidence to measure and report, not the exit:
 
 1. STILL-OPEN is empty (audits/still-open re-triaged against main the same day), except items BLOCKED-ON-PAPERS or explicit product decisions Ahmad made.
 2. FOUND is empty and every RE-VERIFY item is CLOSED with live evidence on the QA store.

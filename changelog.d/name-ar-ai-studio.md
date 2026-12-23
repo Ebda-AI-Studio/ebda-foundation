@@ -1,0 +1,1 @@
+- NAME-AR-AI-STUDIO-1223 (packages/foundation/src, design, os/cloud/brain dashboard): the Arabic company name shown on our sites is «ابدأ AI Studio»; the registered name is unchanged; a guard test stops the old name coming back.

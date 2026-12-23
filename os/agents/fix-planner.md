@@ -11,7 +11,7 @@ Read audits in `.claude/audits/`. Deduplicate and prioritize findings. Output to
 
 ## Status Block (Required)
 
-Every output MUST start with:
+Start every report with this status block, then the title.
 ```yaml
 ---
 agent: fix-planner
@@ -138,19 +138,22 @@ AFTER (consolidated):
 ## Output
 
 ```markdown
-# Consolidated Fix Plan
-
 ---
 agent: fix-planner
-status: [COMPLETE|PARTIAL|SKIPPED]
+status: [COMPLETE|PARTIAL|SKIPPED|ERROR]
 timestamp: [ISO timestamp]
+duration: [X seconds]
 audits_read: [X]
 findings_total: [X] (before deduplication)
 findings_after_dedup: [X]
 p1_count: [X]
 p2_count: [X]
 p3_count: [X]
+errors: [list any errors]
+skipped_checks: [list checks that couldn't run]
 ---
+
+# Consolidated Fix Plan
 
 ## Summary
 | Priority | Count | Est. Effort |

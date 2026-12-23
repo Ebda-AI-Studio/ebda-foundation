@@ -11,7 +11,7 @@ Check deployment readiness. Output to `.claude/audits/AUDIT_INFRA.md`.
 
 ## Status Block (Required)
 
-Every output MUST start with:
+Start every report with this status block, then the title.
 ```yaml
 ---
 agent: infra-auditor
@@ -94,6 +94,17 @@ Applies whenever the task names a diff, PR, branch, or commit range instead of t
 ## Output
 
 ```markdown
+---
+agent: infra-auditor
+status: [COMPLETE|PARTIAL|SKIPPED|ERROR]
+timestamp: [ISO timestamp]
+duration: [X seconds]
+findings: [X]
+blockers: [X]
+errors: [list any errors]
+skipped_checks: [list checks that couldn't run]
+---
+
 # Infrastructure Audit
 
 ## Summary
