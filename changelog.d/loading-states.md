@@ -1,1 +1,0 @@
-- Row 3707 (packages/foundation/src/loading.ts, components.css, design-guards.ts): one loading placeholder (rows, card, panel, detail columns) with a `spinnerIssues` guard for spinners outside buttons. A product adopts both on its next pin.

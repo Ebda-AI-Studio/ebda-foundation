@@ -7,7 +7,7 @@ import { isOrange } from './tokens';
 const BRAND: StudioBrand = {
   colors: { night: '#0A0B0C', gold: '#B08D57', lift: '#CBA873' },
   domains: { marketing: 'ebda.test', storeApp: 'store.ebda.test', whatsappApp: 'wa.ebda.test', status: 'status.ebda.test', docs: 'docs.ebda.test', help: 'help.ebda.test' },
-  company: { shortNameAr: 'ابدأ AI Studio', shortNameEn: 'Ebda AI Studio' },
+  company: { shortNameAr: 'ابدأ ستوديو للذكاء الاصطناعي', shortNameEn: 'Ebda AI Studio' },
   supportEmail: 'support@ebda.test',
   contact: { whatsapp: '+20 151 419 1411' },
   comingProducts: [

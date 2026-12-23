@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## v0.4.29
+- ASSISTANT-ROLE-REFUSAL (packages/foundation/src/smart-layer/loop.ts): the role refusal uses the approved wording, and when exactly two changes were asked, one refused and one shown as a card, it says the other card is below and needs confirmation.
+- CHAT-DPA-30-1223 (legal/whatsapp, its pins): the Chat data agreement says backups expire after about 30 days, not within 30 days; English is 1.4 and Arabic 1.5; set `updated` to the day it goes live.
+- COST-BOUNDED-1216 (os/cloud/brain `cost-meter`, packages/foundation `cf-cost.ts`): daily Cloudflare cost for the billing period against $10 per 100 stores, one alert at 50/80/100%, unknown is never zero; one price table; cost-guard no longer reads an empty answer as 0 requests.
+- os, ops: on a head with no `pull_request` CI run the merge gate closes and reopens the PR once after 3 minutes, and stops with "no pull_request CI run on this head" if there is still none, instead of waiting up to --max-wait-min; a manual CI run does not count.
+- Row 3707 (packages/foundation/src/loading.ts, components.css, design-guards.ts): one loading placeholder (rows, card, panel, detail columns) with a `spinnerIssues` guard for spinners outside buttons. A product adopts both on its next pin.
+- LOGPUSH-CLEAN (ops/logpush-clean.mjs, ops/logpush-setup.sh, os/ops/lib/ebda-logs-core.mjs): an optional step, off unless named, that stores request logs without headers and query strings and masks codes in paths; the reader treats a null event key as absent.
+- NAME-AR-FINAL-1223 (packages/foundation/src, legal/whatsapp/ar, design, os/cloud/brain dashboard): the Arabic company name is «ابدأ ستوديو للذكاء الاصطناعي» again, always in full; this replaces NAME-AR-AI-STUDIO-1223, and the Arabic Chat terms and privacy are back at 1.4 word for word; the guard refuses «ابدأ AI Studio» and the short «ابدأ ستوديو» alone.
+- `os/ops/restore-drill.sh`: the last drill output (verdict, boot and error lines only, masked) is kept in a private log, `~/Library/Logs/ebda-os-restore-drill.last.log`; the note posted to the brain is built from the same masked lines.
+- SCRIPT-WEIGHT-BUDGET-1222 (ops/script-weight-check.mjs, docs/standard/script-weight-budget.md, lib/foundation.mjs): a vendored check that warns at 95 % and fails above 100 % of a product's per-app script budget; nothing runs until a product names its numbers.
+- social-content: an answer with no post is asked once more and its start is logged; the copy call runs without hooks or MCP servers (row 608).
+- UI-TRUST-1223 (docs/standard/delivery-flow.md, design/DESIGN.md, rules.yaml, ci/pr-quality): looks, layout and screen words are approved by the controller, except legal pages and promises; money, legal, sign-in rules, permanent deletion, production switches and anything irreversible stay the owner's.
+
 ## v0.4.28
 - RULES-CHECK-ALL-1223 (os/agents, os/skills/ebda-loop): status block comes first and matches the output template; pr-writer gives one format with our required sections; the loop skill, loop/LOOP.md and loop-status give one stop rule (zero open register rows).
 - LEGAL-NAME-AR-1223 (legal/whatsapp/ar, its pins): the Arabic Chat terms and privacy are 1.5 and the data agreement 1.4, with «ابدأ AI Studio» as the "known as" name; no obligation changes; the date in each front matter is the release day.
