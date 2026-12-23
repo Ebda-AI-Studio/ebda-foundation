@@ -1,0 +1,1 @@
+- BRAND-1 (assets/brand, brand-assets.ts): the retired Chat lockup 04b-product-whatsapp.svg is removed; use 04b-product-chat.svg. A product that reads the old file must move to the new one when it re-vendors.

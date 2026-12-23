@@ -14,7 +14,6 @@ export const BRAND_ASSET_SHA256 = {
   '03f-symbol-white.svg': '6e496c87cdbfb53a071cd199f55a58c53f8e0a5d367f4a9a511fcb3488f1fc43',
   '04a-product-store.svg': '2e71a3bedfd55b1c5986f02cf391c3c99cc6297d77d92171abf8c0a3b4eef589',
   '04b-product-chat.svg': 'f2e78ab7ceb5ca97ef9d859aaa5b26785c9a97326f574ffc0476c0196c795110',
-  '04b-product-whatsapp.svg': '645d2b043dc7b10db2027ae37fec0a8e3ffd2e0e2b8f23ff786a9e49b1da9c82',
   '04c-product-crm.svg': 'a7f120f1e9da8d196035639bbbb2af3ea24cb1d57e4123c9a708e567c8f52781',
   '04d-product-erp.svg': 'dcd1f70551499e32b8f38791c82dfe052a306e1c75936a76c7298cefa94d71c4',
   '05a-app-icon-1024.svg': '50464ffd5da0077fae82de04049f0895f29ecd43dd809a9f3973a0293f2d27b9',
