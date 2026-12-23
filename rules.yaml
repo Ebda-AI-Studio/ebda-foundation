@@ -172,7 +172,7 @@
   note: parity hash-compares vendored files; the design guards are instantiated in no product repo yet
 - id: M06
   n: 26
-  rule: Ahmad approves a design direction once; never merge visual work unreviewed
+  rule: The controller approves design directions (UI-TRUST-1223); never merge visual work unreviewed
   status: stated-only
   note: pr-quality checks PR body sections only, no Direction id (AUDIT-MATRIX task 24)
 - id: D12-002

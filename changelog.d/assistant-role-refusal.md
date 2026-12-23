@@ -1,0 +1,1 @@
+- ASSISTANT-ROLE-REFUSAL (packages/foundation/src/smart-layer/loop.ts): the role refusal uses the approved wording, and when exactly two changes were asked, one refused and one shown as a card, it says the other card is below and needs confirmation.

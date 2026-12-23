@@ -1,0 +1,1 @@
+- social-content: an answer with no post is asked once more and its start is logged; the copy call runs without hooks or MCP servers (row 608).

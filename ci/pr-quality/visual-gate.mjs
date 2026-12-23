@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Visual-direction gate (canon M06, DECISIONS: Ahmad approves a design direction once, then side-by-side vs references; never merge visual work unreviewed).
+// Visual-direction gate (canon M06, DECISIONS UI-TRUST-1223: the controller approves a design direction once, then side-by-side vs references; never merge visual work unreviewed).
 // A PR whose changed files match `paths` (minus `exclude`) in visual-paths.json needs, in the PR body:
 //   Direction: <id>                 the approved direction id (e.g. D-GOLD-2), not a placeholder
 //   Side-by-side: <https://...>     link to the side-by-side sheet vs the references

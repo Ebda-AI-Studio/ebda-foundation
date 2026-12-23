@@ -1,0 +1,1 @@
+- UI-TRUST-1223 (docs/standard/delivery-flow.md, design/DESIGN.md, rules.yaml, ci/pr-quality): looks, layout and screen words are approved by the controller, except legal pages and promises; money, legal, sign-in rules, permanent deletion, production switches and anything irreversible stay the owner's.

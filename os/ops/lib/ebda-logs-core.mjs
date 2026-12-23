@@ -48,9 +48,10 @@ export function eventKind(r) {
   const e = r.Event || {};
   if (e.Request) return 'fetch';
   if (e.RPCMethod) return 'rpc';
-  if (e.Cron !== undefined || e.ScheduledTimeMs !== undefined) return 'scheduled';
-  if (e.Queue !== undefined || e.BatchSize !== undefined) return 'queue';
-  if (e.Alarm !== undefined || e.ScheduledTime !== undefined) return 'alarm';
+  // != null: a record rewritten before it was stored (ops/logpush-clean.mjs) may carry `"Cron": null` where the key was simply absent.
+  if (e.Cron != null || e.ScheduledTimeMs != null) return 'scheduled';
+  if (e.Queue != null || e.BatchSize != null) return 'queue';
+  if (e.Alarm != null || e.ScheduledTime != null) return 'alarm';
   return 'other';
 }
 
@@ -121,7 +122,7 @@ export function aggregate(records) {
     if (k === 'fetch') {
       const st = r.Event.Response?.Status;
       inc(byScriptStatus, `${s}|${st ?? 'none'}`);
-      if (st === 429 || st >= 500 || st === undefined) {
+      if (st === 429 || st >= 500 || st == null) {
         const { host, path } = normalizePath(r.Event.Request.URL);
         inc(errPaths, `${st ?? 'none'}|${s}|${host}${path}`);
       }

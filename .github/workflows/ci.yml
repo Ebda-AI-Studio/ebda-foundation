@@ -158,7 +158,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          if [ "$EVENT" = pull_request ] && ! git diff --name-only "$BASE"...HEAD | grep -Eq '^(os/cloud/|os/config/|os/ops/lib/(os-config\.sh|ebda-logs-core\.mjs)$|packages/foundation/src/instapay-digest\.ts$|\.github/workflows/ci\.yml$)'; then
+          if [ "$EVENT" = pull_request ] && ! git diff --name-only "$BASE"...HEAD | grep -Eq '^(os/cloud/|os/config/|os/ops/lib/(os-config\.sh|ebda-logs-core\.mjs)$|packages/foundation/src/instapay-digest\.ts$|packages/foundation/src/cf-cost\.ts$|\.github/workflows/ci\.yml$)'; then
             echo "changed=false" >> "$GITHUB_OUTPUT"; echo "no brain input changed - skipping"
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"

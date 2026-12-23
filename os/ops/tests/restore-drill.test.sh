@@ -34,5 +34,34 @@ run 'echo PASS' FAKE_CURL_FAIL=1; rc=$?
 [ "$rc" = 10 ] && pass "unreachable brain -> exit 10 (result printed, not lost)" || fail "post failure rc=$rc"
 run 'echo PASS' DRY_RUN=1; rc=$?
 { [ "$rc" = 0 ] && [ ! -s "$T/curl.args" ]; } && pass "DRY_RUN posts nothing" || fail "dry run posted"
+# The last output survives in a private log, without customer data, so the next failure explains itself.
+cat > "$T/bin/fake-drill" <<'SH'
+#!/usr/bin/env bash
+echo '[boot] start: wrangler dev'
+echo '{"level":"info","msg":"order for buyer@example.test 01012345678"}'
+echo 'FAIL  restore D1 locally (local D1 load failed: INSERT INTO customers VALUES (7, "Jane Buyer"))'
+echo "FAIL  store 1111: foreign-key violations ([{\"phone\":\"+201012345678\",\"name\":\"Jane Buyer\"}])"
+echo 'FAIL  products list (HTTP 500 for buyer@example.test 01012345678 منى)'
+echo '  Jane Buyer, 12 Example Street'
+echo 'Error: keychain item ebda-db-backup-age-key not found'
+echo 'DRILL FAIL  backup day 2026-01-01'
+exit 1
+SH
+chmod +x "$T/bin/fake-drill"
+LOG="$T/home/Library/Logs/ebda-os-restore-drill.last.log"
+run fake-drill
+{ [ -f "$LOG" ] && grep -q 'FAIL  restore D1 locally' "$LOG" && grep -q 'keychain item ebda-db-backup-age-key not found' "$LOG" && grep -q 'DRILL FAIL' "$LOG" && grep -q 'exit 1' "$LOG"; } \
+  && pass "last output kept in the log: check names, error line, exit code" || { fail "no useful log"; cat "$LOG" 2>/dev/null; }
+[ "$(ls -l "$LOG" 2>/dev/null | cut -c1-10)" = "-rw-------" ] && pass "log is private (0600)" || fail "log mode"
+{ [ -f "$LOG" ] && ! grep -qE 'buyer@|01012345678|201012345678|Jane|Example Street|منى' "$LOG"; } && pass "log holds no customer data" || { fail "customer data in the log"; cat "$LOG" 2>/dev/null; }
+{ grep -q 'DRILL FAIL' "$T/curl.args" && ! grep -qE 'buyer@|01012345678|201012345678|Jane|Example Street' "$T/curl.args"; } && pass "note posted to the brain holds no customer data" || fail "customer data in the posted note"
+run 'echo "[boot] FAILED: wrangler dev logged a fatal boot error: \"Build failed\"; wrangler log tail: Jane Buyer"; exit 1'
+{ grep -q 'fatal boot error: Build failed' "$LOG" && ! grep -q 'Jane' "$LOG"; } && pass "the fixed boot-failure reasons stay readable" || { fail "boot reason masked"; cat "$LOG"; }
+run 'no-such-program-xyz'
+grep -q 'no-such-program-xyz: command not found' "$LOG" && pass "a shell failure leaves its reason" || { fail "shell failure reason lost"; cat "$LOG"; }
+run 'echo "PASS  all tables"'
+{ grep -q '^PASS' "$LOG" && ! grep -q 'DRILL FAIL' "$LOG"; } && pass "log holds only the last run" || fail "log not replaced"
+run 'echo nothing the filter keeps' >"$T/out" 2>&1
+{ grep -q '^exit 0' "$LOG" && ! grep -q 'could not write' "$T/out"; } && pass "no line to keep is not a write error" || { fail "empty filter reported as a write error"; cat "$T/out"; }
 echo "── $_pass passed, $_fail failed ──"
 [ "$_fail" -eq 0 ]

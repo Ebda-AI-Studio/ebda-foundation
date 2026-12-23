@@ -8,6 +8,7 @@
 //   POST /alerts          the platform's Telegram alerts, mirrored (Bearer INGEST_TOKEN, ruling AIOS-8); GET /api/alerts?since=<id> reads them.
 //   POST|DELETE /leases   HANDS-COORD controller lease on a repo {repo, holder, ttlMin<=240, note?} (Bearer INGEST_TOKEN).
 //   POST /drill           the Mac's weekly restore drill result {result:'pass'|'fail'} (Bearer INGEST_TOKEN, ruling F-I6).
+//   POST /platform-stats  the Store API's live store count {activeStores}, the cost meter's budget (Bearer INGEST_TOKEN).
 //   GET  /hands/leases[?run=id]  live controller leases for the hands (run token or HANDS_MAC_TOKEN)
 //   GET  /hands/runs/:id  POST /hands/jobs/:id/outcome  POST /hands/usage  POST /hands/claim  POST /hands/refused   (Bearer HANDS_TOKEN)
 //   POST /telegram/webhook  Telegram's own webhook (the brain is the single consumer of @EbdaAIStudiobot; register it with
@@ -34,6 +35,7 @@ import { runTokenValid } from './runtoken';
 import { checkBearerAuth, mapEvent, mapRunDetail, signEvent, timingSafeEqualStr, verifyGitHubSig, type RelayEvent } from './relay';
 import { cronName } from './schedule';
 import { validateAlert, type PlatformAlert } from './alerts';
+import { recordStoreCount } from './watchers/cost-meter';
 import { answerDecision, listDecisions, noteDecision, postDecisions, MAX_PER_CALL, validateDraft } from './decisions';
 import { handleSocial } from './social/routes';
 import { handleSchedule } from './tg-schedule';
@@ -464,6 +466,20 @@ export default {
         const out = [];
         for (const a of list as PlatformAlert[]) out.push(await brainStub(env).recordAlert(a));
         return json({ recorded: out });
+      }
+      if (path === '/platform-stats' && request.method === 'POST') {
+        // COST-BOUNDED-1216: the Store API posts its live store count, the budget of the daily cost meter
+        if (!checkBearerAuth(request, env.INGEST_TOKEN)) return new Response('unauthorized', { status: 401 });
+        let b: any;
+        try {
+          b = await readJson(request);
+        } catch {
+          return json({ error: 'bad json' }, 400);
+        }
+        const count = b?.activeStores;
+        if (!Number.isSafeInteger(count) || count < 0) return json({ error: 'activeStores must be a whole number' }, 400);
+        await recordStoreCount(env, count, Date.now());
+        return json({ ok: true });
       }
       if (path === '/leases' && (request.method === 'POST' || request.method === 'DELETE')) {
         // HANDS-COORD: a controller (Claude session / Ahmad) claims or releases a repo; the hands never touch a leased repo

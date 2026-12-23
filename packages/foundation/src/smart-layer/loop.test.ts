@@ -400,8 +400,8 @@ describe('runTurn: a preview refused for permission is the final answer', () => 
   };
 
   it.each([
-    ['ar', 'صلاحيتك مش بتسمح بالتغيير ده. اطلب من صاحب المتجر.'],
-    ['en', 'Your role does not allow this change. Ask the store owner.'],
+    ['ar', 'صلاحيتك مش بتسمح بالتغيير ده. اطلبه من المالك.'],
+    ['en', 'Your role does not allow this change. Ask the owner for it.'],
   ] as const)('says so in %s, with no further model call and no screen link', async (locale, refusal) => {
     const { f, p, r, events } = await run(new ToolForbidden(), locale);
     expect(r.usage.modelCalls).toBe(1);
@@ -416,22 +416,24 @@ describe('runTurn: a preview refused for permission is the final answer', () => 
     expect(events).toContainEqual({ kind: 'failed', storeId: 's1', tool: 'rename_product', stage: 'preview', code: 'ToolForbidden' });
   });
 
-  // One model reply asking for two changes. A card made before the refusal stays usable; nothing after the refusal is built.
+  // A card made before the refusal stays usable; nothing after the refusal is built. Only exactly two changes,
+  // one refused and one shown, get the text that points at the card; everything else keeps the plain refusal.
   it.each([
-    ['allowed, then refused', ['p1', 'p2'], 1],
-    ['refused, then allowed', ['p2', 'p1'], 0],
-  ] as const)('with two changes in one reply (%s), the refusal is the text and %s', async (_order, ids, cards) => {
+    ['allowed, then refused', ['p1', 'p2'], 1, 'forbiddenOne'],
+    ['refused, then allowed', ['p2', 'p1'], 0, 'forbidden'],
+    ['three changes', ['p1', 'p2', 'p1'], 1, 'forbidden'],
+  ] as const)('with several changes in one reply (%s): %s gives %s card(s) and the %s text', async (_order, ids, cards, message) => {
     const f = fakeAdapter();
     const real = f.tool('rename_product').preview!;
     f.tool('rename_product').preview = async (c, a) => {
       if ((a as { productId: string }).productId === 'p2') throw new ToolForbidden();
       return real(c, a);
     };
-    const both: LlmResponse = { toolCalls: ids.map((id) => ({ id: `c_${id}`, name: 'rename_product', arguments: { productId: id, name: 'عباية بيج' } })), usage: { inputTokens: 10, outputTokens: 5 } };
+    const both: LlmResponse = { toolCalls: ids.map((id, i) => ({ id: `c_${i}`, name: 'rename_product', arguments: { productId: id, name: 'عباية بيج' } })), usage: { inputTokens: 10, outputTokens: 5 } };
     const r = await runTurn(f.adapter, f.ctx(), { text: 'عايز اغير اسم المنتج' }, { provider: scriptedProvider([both]) });
     expect(r.usage.modelCalls).toBe(1);
     expect(r.status).toBe('refused');
-    expect(textOf(r)).toBe(MSG.forbidden.ar);
+    expect(textOf(r)).toBe(MSG[message].ar);
     expect(r.previews).toHaveLength(cards);
     expect(f.storage.previews.size).toBe(cards);
     expect(f.state.applied).toEqual([]);

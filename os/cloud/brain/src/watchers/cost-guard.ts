@@ -51,7 +51,9 @@ export async function watchCostGuard(ctx: WatchCtx): Promise<{ actionsMin: numbe
   if (isSet(ctx.env.CF_API_TOKEN) && isSet(ctx.env.CF_ACCOUNT_ID)) {
     try {
       const d = await graphql(ctx, 'https://api.cloudflare.com/client/v4/graphql', ctx.env.CF_API_TOKEN, QUERY, { acc: ctx.env.CF_ACCOUNT_ID, since: monthStart.toISOString(), until: new Date(ctx.now).toISOString() });
-      const rows = (d.viewer?.accounts?.[0]?.workersInvocationsAdaptive ?? []) as Array<{ sum?: { requests?: number } }>;
+      const rows = d.viewer?.accounts?.[0]?.workersInvocationsAdaptive as Array<{ sum?: { requests?: number } }> | undefined;
+      // no rows is not "0 requests": the account always serves some, so it is unknown
+      if (!Array.isArray(rows) || !rows.length) throw new WatcherError('no Workers requests rows in the answer: unknown');
       const total = rows.reduce((a, r) => a + Number(r.sum?.requests ?? 0), 0);
       out.cfRequests = total;
       await clearError(ctx, ID, 'cloudflare');

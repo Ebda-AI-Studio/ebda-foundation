@@ -35,8 +35,18 @@ out="$(mktemp)"; trap 'rm -f "$out"' EXIT
 bash -c "$OS_RESTORE_DRILL_CMD" > "$out" 2>&1; rc=$?
 result=fail
 if [ "$rc" = 0 ] && grep -qw PASS "$out" && ! grep -qw FAIL "$out"; then result=pass; fi
-note="$(tail -c 300 "$out" | tr '\n"\\' '  ' )"
-echo "[restore-drill] exit $rc -> $result"
+# The raw output can quote restored customer data, so only verdict, boot and error lines leave the temp file, cut down and masked.
+safe() {
+  # no line to keep (grep exit 1) is not an error; a real grep error still is
+  { LC_ALL=C grep -aE '^(PASS  |FAIL  |DRILL |\[boot\] |[A-Za-z]*Error([: ]|$))|^(bash|sh|env|zsh): .*(command not found|No such file or directory|Permission denied)$' "$out" || [ $? = 1 ]; } \
+    | LC_ALL=C tr -cd '\11\12\40-\176' \
+    | LC_ALL=C sed -E 's/"(Build failed|Could not resolve|The Workers runtime failed to start|Uncaught [A-Za-z]*Error|EADDRINUSE|address already in use)"/\1/g; s/(\[\{|VALUES|INSERT |log tail).*/<cut>/;s/[[:alnum:]._%+-]+@[[:alnum:].-]+/<email>/g; s/\+?[0-9]{8,}/<num>/g; s/"[^"]*"/<text>/g; s/'\''[^'\'']*'\''/<text>/g' \
+    | cut -c1-240 | tail -n 200
+}
+log="${OS_RESTORE_DRILL_LOG:-$HOME/Library/Logs/ebda-os-restore-drill.last.log}"
+( umask 077; mkdir -p "$(dirname "$log")" && rm -f "$log" && { date -u +%Y-%m-%dT%H:%M:%SZ; echo "exit $rc -> $result"; safe; } > "$log" ) || echo "[restore-drill] could not write $log" >&2
+note="$(safe | tail -c 300 | tr '\n"\\' '   ')"
+echo "[restore-drill] exit $rc -> $result (last output: $log)"
 body="$(python3 -I -c 'import json,sys; print(json.dumps({"result": sys.argv[1], "note": sys.argv[2]}))' "$result" "$note")"
 if [ -n "${OS_BRAIN_URL:-}" ] && [ -n "${INGEST_TOKEN:-}" ] \
    && curl -fsS -m 30 -o /dev/null -X POST "${OS_BRAIN_URL%/}/drill" -H "Authorization: Bearer $INGEST_TOKEN" -H 'content-type: application/json' --data-binary "$body"; then

@@ -9,7 +9,8 @@
 //    network failure is a watcher-error and the footprint is `unknown`; it is NEVER recorded as 0.
 // Dataset and field names follow the Cloudflare docs; they are NOT VERIFIED against a live account (ruling RR-cf-usage): the first
 // deploy must show a real footprint line, and `unknown` there means a field name needs fixing, not that usage is zero.
-import { clearError, finding, graphql, isSet, numVar, reportError, reportUnconfigured, settle, type WatchCtx } from './common';
+import { overageUsd } from '../../../../../packages/foundation/src/cf-cost';
+import { clearError, finding, graphql, isSet, numVar, reportError, reportUnconfigured, settle, WatcherError, type WatchCtx } from './common';
 
 export const ID = 'cf-usage';
 export const INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -21,37 +22,33 @@ export const DEFAULTS = { containerVcpuMin: 12.5, ownRequests: 100_000, warnUsd:
 export const OWN_WORKER = 'ebda-os-brain';
 
 /**
- * Estimated monthly overage in USD from one day's footprint (x30), at Cloudflare's published rates above the Workers Paid included amounts:
- * DO requests $0.15/M over 1M and rows written $1/M over 50M (read in the docs again on 2026-12-08), KV writes $5/M over 1M, Workers requests $0.30/M over 10M, container vCPU $0.000020/s over 375 vCPU-min,
- * memory $0.0000025/GiB-s over 25 GiB-h (standard-1: 4 GiB, half a vCPU), disk $0.00000007/GB-s over 200 GB-h (8 GB). ESTIMATE (ruling RR-cf-usage).
- * Ahmad's Cloudflare budget alerts are $10 (warn) and $20 (stop); the brain's own dollar thresholds default to the same two numbers, so the
- * halt trips at or before the alert, not after it. NOT in the estimate: Durable Object duration ($12.50/M GB-s), which no reading here gives;
- * Cloudflare's own alerts cover it.
+ * Estimated monthly overage in USD from one day's footprint (x30), above the Workers Paid included amounts, at the prices of the one
+ * table (packages/foundation/src/cf-cost.ts). ESTIMATE (ruling RR-cf-usage). Ahmad's Cloudflare budget alerts are $10 (warn) and
+ * $20 (stop); the brain's own dollar thresholds default to the same two numbers, so the halt trips at or before the alert. NOT in the
+ * estimate: Durable Object duration, which no reading here gives; Cloudflare's own alerts cover it.
  */
 export function estimateMonthlyUsd(d: { doRequests?: number | null; doRowsWritten?: number | null; kvWrites?: number | null; workersRequests?: number | null; containerVcpuSec?: number | null }): number {
-  const over = (v: number, included: number) => Math.max(0, v - included);
-  const doReq = (d.doRequests ?? 0) * 30;
-  const kv = (d.kvWrites ?? 0) * 30;
-  const wk = (d.workersRequests ?? 0) * 30;
   const vcpuSec = (d.containerVcpuSec ?? 0) * 30;
-  const containerSec = vcpuSec * 2; // standard-1 = half a vCPU
+  const containerSec = vcpuSec * 2; // standard-1 = half a vCPU, 4 GiB, 8 GB disk
   return (
-    (over(doReq, 1_000_000) / 1e6) * 0.15 +
-    over((d.doRowsWritten ?? 0) * 30, 50_000_000) / 1e6 +
-    (over(kv, 1_000_000) / 1e6) * 5 +
-    (over(wk, 10_000_000) / 1e6) * 0.3 +
-    over(vcpuSec, 375 * 60) * 0.00002 +
-    over(containerSec * 4, 25 * 3600) * 0.0000025 +
-    over(containerSec * 8, 200 * 3600) * 0.00000007
+    overageUsd('doRequests', (d.doRequests ?? 0) * 30) +
+    overageUsd('doRowsWritten', (d.doRowsWritten ?? 0) * 30) +
+    overageUsd('kvWrites', (d.kvWrites ?? 0) * 30) +
+    overageUsd('workerRequests', (d.workersRequests ?? 0) * 30) +
+    overageUsd('containerVcpuSec', vcpuSec) +
+    overageUsd('containerMemoryGibSec', containerSec * 4) +
+    overageUsd('containerDiskGbSec', containerSec * 8)
   );
 }
 
 const q = (dataset: string, sum: string, extraFilter = '') => `query($acc:String!,$since:Time!,$until:Time!){viewer{accounts(filter:{accountTag:$acc}){${dataset}(limit:1000,filter:{datetime_geq:$since,datetime_leq:$until${extraFilter}}){sum{${sum}}}}}}`;
 
-async function total(ctx: WatchCtx, dataset: string, sum: string, extraFilter = ''): Promise<number> {
+/** `busy`: a dataset this account cannot be idle in (the brain itself is a Worker with a Durable Object): no rows = unknown, not 0. */
+async function total(ctx: WatchCtx, dataset: string, sum: string, extraFilter = '', busy = false): Promise<number> {
   const d = await graphql(ctx, GQL, ctx.env.CF_API_TOKEN!, q(dataset, sum, extraFilter), { acc: ctx.env.CF_ACCOUNT_ID, since: new Date(ctx.now - 24 * 3600_000).toISOString(), until: new Date(ctx.now).toISOString() });
   const rows = d.viewer?.accounts?.[0]?.[dataset];
   if (!Array.isArray(rows)) throw new Error(`dataset ${dataset} missing from the answer`);
+  if (busy && !rows.length) throw new WatcherError(`dataset ${dataset} has no rows: unknown`);
   return rows.reduce((a: number, r: { sum?: Record<string, number> }) => a + Number(r.sum?.[sum] ?? 0), 0);
 }
 
@@ -61,12 +58,12 @@ export async function watchCfUsage(ctx: WatchCtx): Promise<{ footprint: Record<s
     return { footprint: {} };
   }
   const reads: Array<[string, () => Promise<number>]> = [
-    ['doRequests', () => total(ctx, 'durableObjectsInvocationsAdaptiveGroups', 'requests')],
+    ['doRequests', () => total(ctx, 'durableObjectsInvocationsAdaptiveGroups', 'requests', '', true)],
     ['doRowsWritten', () => total(ctx, 'durableObjectsPeriodicGroups', 'rowsWritten')],
     ['kvWrites', () => total(ctx, 'kvOperationsAdaptiveGroups', 'requests', ',actionType:"write"')],
     ['containerVcpuSec', () => total(ctx, 'containersUsageAdaptiveGroups', 'cpuTimeSec')],
-    ['workersRequests', () => total(ctx, 'workersInvocationsAdaptive', 'requests')],
-    ['ownRequests', () => total(ctx, 'workersInvocationsAdaptive', 'requests', `,scriptName:"${OWN_WORKER}"`)],
+    ['workersRequests', () => total(ctx, 'workersInvocationsAdaptive', 'requests', '', true)],
+    ['ownRequests', () => total(ctx, 'workersInvocationsAdaptive', 'requests', `,scriptName:"${OWN_WORKER}"`, true)],
   ];
   const got: Record<string, number | null> = {};
   const failed: string[] = [];

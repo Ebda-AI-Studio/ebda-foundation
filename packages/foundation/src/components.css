@@ -208,3 +208,21 @@
 @media (max-width: 40rem) {
   .ebda-pin-end > * { max-inline-size: 40vw; flex-wrap: wrap; overflow-wrap: anywhere; }
 }
+
+/* Loading placeholders (design/components.md "Skeleton"; markup from `./loading`). A placeholder has the same blocks, in the same order and columns,
+   as what replaces it. Opacity pulse only; still under reduced motion. */
+.ebda-skeleton {
+  display: block; min-block-size: var(--ebda-skeleton-h, 56px); inline-size: 100%;
+  border-radius: var(--ebda-radius-control); background: var(--ebda-skeleton-fill, var(--ebda-cream-line));
+  animation: ebda-skeleton-pulse 1.2s var(--ebda-ease) infinite alternate;
+}
+.ebda-skeleton[data-shape='card'] { --ebda-skeleton-h: 96px; border-radius: var(--ebda-radius-surface); }
+.ebda-skeleton[data-shape='panel'] { --ebda-skeleton-h: 160px; border-radius: var(--ebda-radius-surface); }
+/* n one-line rows at every width */
+.ebda-skeleton-rows { display: grid; gap: 8px; }
+/* detail page: main column and a 20rem side column, one column on narrow screens */
+.ebda-skeleton-detail { display: grid; gap: 16px; align-items: start; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 64rem) { .ebda-skeleton-detail { grid-template-columns: minmax(0, 1fr) 20rem; } }
+.ebda-skeleton-detail > * { display: grid; gap: 16px; }
+@keyframes ebda-skeleton-pulse { from { opacity: 1; } to { opacity: 0.5; } }
+@media (prefers-reduced-motion: reduce) { .ebda-skeleton { animation: none; } }

@@ -397,6 +397,11 @@ describe('cost-guard', () => {
     await watchCostGuard(s.ctx);
     expect(s.ingested).toMatchObject([{ kind: 'cost-stop', severity: 'P1' }]);
   });
+  it('an empty Cloudflare answer is unknown, never 0 requests', async () => {
+    const h = harness(base, [usage(1200), ['/graphql', () => json({ data: { viewer: { accounts: [{ workersInvocationsAdaptive: [] }] } } })]]);
+    expect(await watchCostGuard(h.ctx)).toEqual({ actionsMin: 1200, cfRequests: null });
+    expect(h.kinds()).toEqual(['watcher-error|cost-guard:cloudflare:error']);
+  });
   it('401 on billing and GraphQL errors are watcher-errors', async () => {
     const h = harness(base, [['settings/billing/usage', () => json({ message: 'Bad credentials' }, 401)], ['/graphql', () => json({ errors: [{ message: 'x' }] })]]);
     await watchCostGuard(h.ctx);
@@ -519,7 +524,7 @@ describe('runner + real Durable Object', () => {
   it('every group member exists and ids are unique', () => {
     const ids = Object.values(GROUPS).flat().map((w) => w.id);
     expect(new Set(ids).size).toBe(ids.length);
-    expect(ids.sort()).toEqual(['cf-usage', 'cf-workers', 'ci-catchup', 'ci-pool', 'cost-guard', 'deploy-drift', 'dr-drill', 'journey-monitor', 'loop-stall', 'page-load', 'pr-shepherd', 'sentry-stale', 'services', 'world-watch']);
+    expect(ids.sort()).toEqual(['cf-usage', 'cf-workers', 'ci-catchup', 'ci-pool', 'cost-guard', 'cost-meter', 'deploy-drift', 'dr-drill', 'journey-monitor', 'loop-stall', 'page-load', 'pr-shepherd', 'sentry-stale', 'services', 'world-watch']);
   });
   it('a quarter run with nothing configured raises the five monitor-unconfigured findings in the brain, and does not rerun within its cadence', async () => {
     await fresh('wd:last:services', 'wd:last:page-load', 'wd:last:journey-monitor', 'wd:last:loop-stall', 'wd:last:ci-pool');

@@ -1,0 +1,1 @@
+- LOGPUSH-CLEAN (ops/logpush-clean.mjs, ops/logpush-setup.sh, os/ops/lib/ebda-logs-core.mjs): an optional step, off unless named, that stores request logs without headers and query strings and masks codes in paths; the reader treats a null event key as absent.
