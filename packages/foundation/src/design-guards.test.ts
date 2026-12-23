@@ -59,6 +59,10 @@ describe('logo parity (LOGO-KEEP-1)', () => {
     expect(Object.keys(BRAND_ASSET_SHA256).sort()).toEqual(files);
     for (const f of files) expect(BRAND_ASSET_SHA256[f as keyof typeof BRAND_ASSET_SHA256], f).toBe(sha256(readFileSync(new URL(f, brandDir))));
   });
+  it('the retired Chat lockup is not shipped: the product is Ebda Chat (CHAT-FDN)', () => {
+    expect(readdirSync(brandDir).filter((f) => /whatsapp/i.test(f))).toEqual([]);
+    expect(Object.keys(BRAND_ASSET_SHA256).filter((f) => /04b-/.test(f))).toEqual(['04b-product-chat.svg']);
+  });
   it('a modified or missing product logo fails, an identical one passes', () => {
     const real = readFileSync(new URL('03d-symbol-gold.svg', brandDir));
     const map = { 'public/logo.svg': '03d-symbol-gold.svg' };
