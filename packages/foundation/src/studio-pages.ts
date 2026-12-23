@@ -237,6 +237,7 @@ form.search button{block-size:52px;padding-inline:22px;background:var(--gold);co
 form.search button:hover{background:var(--lift)}
 nav.map{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:32px 40px}
 nav.map h2{margin:0 0 10px;font-size:.8125rem;font-weight:600;color:var(--muted);letter-spacing:.02em}
+html:lang(ar) :is(h1,h2){letter-spacing:0}
 nav.map ul{margin:0;padding:0;list-style:none;display:grid}
 nav.map li{min-block-size:44px;display:flex;align-items:center}
 nav.map li a{display:inline-flex;align-items:center;min-block-size:44px}

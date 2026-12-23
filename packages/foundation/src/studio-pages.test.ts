@@ -21,6 +21,11 @@ const LANGS = ['ar', 'en'] as const;
 const main = (html: string) => html.slice(html.indexOf('>', html.indexOf('<main')) + 1, html.indexOf('</main>'));
 
 describe('studio pages (shared 404 shell)', () => {
+  it('never spaces Arabic headings, also on a host that loads no fonts', () => {
+    const ar = studio.renderStudioPage({ lang: 'ar', kind: 'not-found' });
+    expect(ar).toContain('html:lang(ar) :is(h1,h2){letter-spacing:0}');
+  });
+
   it('can use the host’s existing Plex assets without loosening other Studio pages', () => {
     const localFonts = createStudioPages(BRAND, mark, { sameOriginFonts: true });
     const ar = localFonts.renderStudioPage({ lang: 'ar', kind: 'not-found' });
