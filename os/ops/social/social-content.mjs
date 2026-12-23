@@ -93,17 +93,44 @@ export function parseClaudeJson(stdout) {
   if (outer.is_error) throw new Error(`claude: ${String(outer.result ?? 'error').slice(0, 200)}`);
   const r = String(outer.result ?? '');
   const m = r.match(/\{[\s\S]*\}/);
-  if (!m) throw new Error('no JSON object in the model output');
-  const o = JSON.parse(m[0]);
-  for (const k of ['headline', 'sub', 'text']) if (typeof o[k] !== 'string' || !o[k].trim()) throw new Error(`model output missing ${k}`);
+  // the log must say what came back instead, or the next failure cannot be explained
+  if (!m) throw new BadAnswer(`no JSON object in the model output: ${JSON.stringify(r.slice(0, 160))}`);
+  let o;
+  try {
+    o = JSON.parse(m[0]);
+  } catch (e) {
+    throw new BadAnswer(`model output is not valid JSON: ${e.message}`);
+  }
+  for (const k of ['headline', 'sub', 'text']) if (typeof o[k] !== 'string' || !o[k].trim()) throw new BadAnswer(`model output missing ${k}`);
   return o;
+}
+
+/** The model answered, but not with a usable post: worth asking once more. */
+class BadAnswer extends Error {}
+
+/**
+ * No hooks and no MCP servers for a copy-only call (the flags the OS hands use, cloud/hands/lib/job.mjs). The prompt stays right after
+ * `-p`: `--mcp-config` takes several values and would swallow a prompt placed after it.
+ */
+export const claudeArgs = (prompt) => [
+  '-p', prompt, '--model', 'sonnet', '--output-format', 'json',
+  '--setting-sources', 'user', '--settings', '{"disableAllHooks":true}', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
+];
+
+/** `run(prompt)` is one model call returning its stdout. One more call when the answer is not a usable post; other failures throw at once. */
+export function askCopy(run, prompt) {
+  try {
+    return parseClaudeJson(run(prompt));
+  } catch (e) {
+    if (!(e instanceof BadAnswer)) throw e;
+    return parseClaudeJson(run(`${prompt}\n\nYour previous answer was rejected by the checker: ${e.message}. Return ONLY the JSON object.`));
+  }
 }
 
 function generate(brandCfg, network, topic, edit, rejection) {
   let prompt = buildPrompt(brandCfg, network, topic, edit);
   if (rejection) prompt += `\n\nYour previous answer was rejected by the checker: ${rejection}. Fix that.`;
-  const out = execFileSync(process.env.CLAUDE_BIN || 'claude', ['-p', '--model', 'sonnet', '--output-format', 'json', prompt], { encoding: 'utf8', timeout: 240_000, maxBuffer: 4 << 20 });
-  return parseClaudeJson(out);
+  return askCopy((p) => execFileSync(process.env.CLAUDE_BIN || 'claude', claudeArgs(p), { encoding: 'utf8', timeout: 240_000, maxBuffer: 4 << 20 }), prompt);
 }
 
 export function render(brandCfg, copy) {

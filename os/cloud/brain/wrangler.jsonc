@@ -74,6 +74,10 @@
     // the footprint watcher halts the hands when the estimated Cloudflare month reaches CF_STOP_USD: Ahmad's own alerts are $10 (warn) and $20 (stop)
     "CF_WARN_USD": "10",
     "CF_STOP_USD": "20",
+    // cost-meter (BILL-CAP-1221): $10 per 100 stores a month, over the account's billing period (it renews on the 10th). The store
+    // count is posted by the Store API (POST /platform-stats); none in 3 days = the budget is unknown, never guessed.
+    "COST_CAP_PER_100_STORES_USD": "10",
+    "COST_CYCLE_DAY": "10",
     // the brain's own public URL the hands container calls back (rendered from OS_BRAIN_HOST)
     "HANDS_BRAIN_URL": "__HANDS_BRAIN_URL__",
     // RR-dash-auth: until Access is configured, /dash/* and /api/* need HTTP Basic Auth (user DASH_BASIC_USER, secret

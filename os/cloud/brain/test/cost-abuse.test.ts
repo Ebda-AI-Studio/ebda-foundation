@@ -442,6 +442,17 @@ describe('F-05: the footprint watcher', () => {
     expect((await quiet.run((b) => b.state(NOW))).halt).toBeNull();
     expect((await quiet.run((b) => b.state(NOW))).footprint).toMatchObject({ estUsd: expect.any(Number) });
   });
+  it('no rows for Workers or Durable Object requests is unknown, never 0', async () => {
+    const h = await harness(rec());
+    const { watchCfUsage } = await import('../src/watchers/cf-usage');
+    const fetchImpl = (async (_u: RequestInfo | URL, init?: RequestInit) => {
+      const dataset = /accountTag:\$acc\}\)\{(\w+)\(/.exec(JSON.parse(String(init?.body)).query as string)![1]!;
+      return Response.json({ data: { viewer: { accounts: [{ [dataset]: [] }] } } });
+    }) as typeof fetch;
+    const r = await watchCfUsage({ env: { ...env, CF_API_TOKEN: 't', CF_ACCOUNT_ID: 'a'.repeat(32) } as Env, sink: h.stub as never, now: NOW, fetchImpl });
+    expect(r.footprint).toMatchObject({ doRequests: null, workersRequests: null, ownRequests: null });
+    expect((await h.run((b) => b.state(NOW))).footprint).toMatchObject({ unknown: true });
+  });
   it('estimateMonthlyUsd follows the published rates above the included amounts', async () => {
     const { estimateMonthlyUsd } = await import('../src/watchers/cf-usage');
     expect(estimateMonthlyUsd({ doRequests: 1000, kvWrites: 1000, workersRequests: 1000, containerVcpuSec: 100 })).toBe(0); // inside the allowances
@@ -520,8 +531,8 @@ describe('F-15: the cron fan-out stays far under the subrequest limit', () => {
   it('the worst-case fetches of every cron group sum to <= 500 (the config limit), computed from the caps in the code', async () => {
     const { GROUPS } = await import('../src/watchers/run');
     // worst case per watcher, from its caps: services 12 targets, page-load 20 x 3 samples, journeys 20 steps, drift 20, pr-shepherd 10 orgs x 8 pages,
-    // cf-workers 3, sentry 10 projects, cost-guard 2, world 8 + npm 20, dr-drill 0, ci-catchup 20 repos x 2, ci-pool 20 repos x 2, cf-usage 6, advisories 10 orgs x pages
-    const worst: Record<string, number> = { services: 12, 'page-load': 60, 'journey-monitor': 20, 'deploy-drift': 20, 'pr-shepherd': 80, 'ci-catchup': 40, 'loop-stall': 60, 'ci-pool': 40, 'cf-workers': 3, 'sentry-stale': 10, 'cost-guard': 2, 'cf-usage': 6, 'world-watch': 28, 'dr-drill': 0 };
+    // cf-workers 3, sentry 10 projects, cost-guard 2, world 8 + npm 20, dr-drill 0, ci-catchup 20 repos x 2, ci-pool 20 repos x 2, cf-usage 6, cost-meter 7 datasets x 5 weeks + 2 storage, advisories 10 orgs x pages
+    const worst: Record<string, number> = { services: 12, 'page-load': 60, 'journey-monitor': 20, 'deploy-drift': 20, 'pr-shepherd': 80, 'ci-catchup': 40, 'loop-stall': 60, 'ci-pool': 40, 'cf-workers': 3, 'sentry-stale': 10, 'cost-guard': 2, 'cf-usage': 6, 'cost-meter': 40, 'world-watch': 28, 'dr-drill': 0 };
     for (const [group, entries] of Object.entries(GROUPS)) {
       const sum = entries.reduce((a, e) => a + (worst[e.id] ?? 1000), 0) + 5 /* telegram / KV overhead */;
       expect(sum, `group ${group}`).toBeLessThanOrEqual(500);

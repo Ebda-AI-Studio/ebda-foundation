@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { buildPrompt, cairoToUtc, parseClaudeJson, renderHtml, slotsFor, topicFor } from '../social/social-content.mjs';
+import { askCopy, buildPrompt, cairoToUtc, claudeArgs, parseClaudeJson, renderHtml, slotsFor, topicFor } from '../social/social-content.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const config = JSON.parse(readFileSync(join(HERE, '../social/social.config.json'), 'utf8'));
@@ -64,4 +64,32 @@ test('model output: JSON inside the result (fenced or not) parses; missing field
 
 test('a claude error answer (is_error) fails loudly instead of parsing', () => {
   assert.throws(() => parseClaudeJson(JSON.stringify({ is_error: true, result: 'Not logged in · Please run /login' })), /claude: Not logged in/);
+});
+
+const GOOD = JSON.stringify({ result: '{"headline":"h","sub":"s","text":"t","altText":"a"}' });
+const answers = (...outs) => {
+  const prompts = [];
+  return { prompts, run: (p) => (prompts.push(p), outs[prompts.length - 1]) };
+};
+
+test('an answer with no post is asked once more, and the reason shows what came back', () => {
+  const a = answers(JSON.stringify({ result: 'Ahmad, which topic?' }), GOOD);
+  assert.equal(askCopy(a.run, 'P').text, 't');
+  assert.equal(a.prompts.length, 2);
+  assert.match(a.prompts[1], /no JSON object in the model output: "Ahmad, which topic\?"/);
+});
+
+test('two unusable answers fail; a claude error is not asked again', () => {
+  const bad = answers(JSON.stringify({ result: 'no' }), JSON.stringify({ result: '{"headline": }' }), GOOD);
+  assert.throws(() => askCopy(bad.run, 'P'), /not valid JSON/);
+  assert.equal(bad.prompts.length, 2);
+  const down = answers(JSON.stringify({ is_error: true, result: 'Not logged in' }), GOOD);
+  assert.throws(() => askCopy(down.run, 'P'), /claude: Not logged in/);
+  assert.equal(down.prompts.length, 1);
+});
+
+test('the model call runs without hooks or MCP servers, prompt right after -p', () => {
+  const a = claudeArgs('P');
+  assert.deepEqual(a.slice(0, 2), ['-p', 'P']);
+  assert.ok(a.includes('{"disableAllHooks":true}') && a.includes('--strict-mcp-config'));
 });

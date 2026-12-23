@@ -45,6 +45,9 @@ export interface Env {
   COST_ACTIONS_STOP_MIN?: string;
   CF_REQUESTS_WARN?: string;
   CF_REQUESTS_STOP?: string;
+  /** cost-meter: USD per 100 stores a month (10), the day the billing period starts (1) */
+  COST_CAP_PER_100_STORES_USD?: string;
+  COST_CYCLE_DAY?: string;
   /** sentry-stale */
   SENTRY_ORG?: string;
   SENTRY_PROJECTS?: string;
@@ -120,7 +123,7 @@ export interface Env {
   GH_WEBHOOK_SECRET?: string;
   RELAY_SECRET?: string;
   GITHUB_TOKEN?: string;
-  /** cf-workers + cost-guard: Account Analytics:Read + Workers Scripts:Read */
+  /** cf-workers, cost-guard, cf-usage, cost-meter: a read-only token, Account Analytics:Read + Workers Scripts:Read */
   CF_API_TOKEN?: string;
   /** sentry-stale: project:read */
   SENTRY_AUTH_TOKEN?: string;

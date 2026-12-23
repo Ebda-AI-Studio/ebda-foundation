@@ -51,7 +51,7 @@ Ids are configuration (`models.ts`, ruling SL-MODEL-0: provisional bake-off lead
 ## Adapter obligations the engine cannot enforce
 
 - `SmartLayerStorage.transitionPreview`, `claimApproval`, `closeApproval` MUST be atomic (SQL `UPDATE .. WHERE status = from`, checked rows). Two presses must apply once.
-- `tool.apply` must run the product's normal authorization and throw `ToolForbidden` on refusal. `tool.preview` must also throw `ToolForbidden` when the merchant's ROLE does not allow the change (the turn then ends with "your role does not allow this change. Ask the store owner", so a plan, seat or sign-in refusal must not use it); `tool.preview` must return an `etag` that changes when the item changes and a real `affectedCount` (Arabic-Indic digits folded).
+- `tool.apply` must run the product's normal authorization and throw `ToolForbidden` on refusal. `tool.preview` must also throw `ToolForbidden` when the merchant's ROLE does not allow the change (the turn then ends with "your role does not allow this change. Ask the owner for it", or, when exactly two changes were asked and the other one is shown as a card, the sentence that says so; so a plan, seat or sign-in refusal must not use it); `tool.preview` must return an `etag` that changes when the item changes and a real `affectedCount` (Arabic-Indic digits folded).
 - `checkRefs` runs under the merchant's tenant context and must not throw for "not found" (return it in `missing`).
 - The HTTP confirm route must pass the merchant's own session `ctx` (role re-read per request) and show the token only to the browser that rendered the card.
 - Never persist or log the value given to `onApprovalToken`.

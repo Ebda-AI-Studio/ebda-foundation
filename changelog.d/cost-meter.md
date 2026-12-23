@@ -1,0 +1,1 @@
+- COST-BOUNDED-1216 (os/cloud/brain `cost-meter`, packages/foundation `cf-cost.ts`): daily Cloudflare cost for the billing period against $10 per 100 stores, one alert at 50/80/100%, unknown is never zero; one price table; cost-guard no longer reads an empty answer as 0 requests.

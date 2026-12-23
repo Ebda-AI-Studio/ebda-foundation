@@ -1,0 +1,1 @@
+- SCRIPT-WEIGHT-BUDGET-1222 (ops/script-weight-check.mjs, docs/standard/script-weight-budget.md, lib/foundation.mjs): a vendored check that warns at 95 % and fails above 100 % of a product's per-app script budget; nothing runs until a product names its numbers.

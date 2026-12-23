@@ -10,7 +10,7 @@
 - **Builders** (as many as there are independent pieces of work, no fixed cap: NO-CAPS-1222): each owns a lane or theme, one grouped PR per theme, never two builders on the same files.
 - **Verifiers** (as many as there are rows to prove), split by tool: the signed-in **browser** is shared, so one agent uses it at a time; **evidence** verifiers work without it (live commit contains the merge, a named test fails if the behaviour breaks, public HTTP proved with curl).
 - **Independent reviewer** (fresh agent per review, strongest model) for every PR; money and auth designs get a design review before code.
-- **The owner** (Ahmad) decides money, auth, destructive changes, visual direction; asked at once (part 13).
+- **The owner** (Ahmad) decides money, legal pages and promises, sign-in rules, permanent deletion, production switches and anything irreversible; asked at once (part 13). Looks, layout and screen words are the controller's, except legal pages and promises (UI-TRUST-1223).
 
 ## 1. Measure where time is lost before changing anything
 
@@ -60,9 +60,9 @@ Two review rounds of the same kind on one PR = stop patching. Write a one-page d
 
 Prove the refuse paths first (wrong amount, wrong recipient, duplicate reference) with a real receipt; nothing is credited, so nothing needs undoing. Never loosen a production safety limit (dual control, thresholds) to make a test pass. An external money fact is held for a person, never rejected outright (record, clamp, alert); the merchant must be told why it is held. A test entry left pending is closed by the operator with a written reason. Every live test records: what the user saw, what the books show, what stayed unchanged.
 
-## 11. Visual changes: side-by-side, then the owner's OK
+## 11. Visual changes: side-by-side, then the controller's OK
 
-Before/after at phone and desktop width, opened for the owner to see, one question with a recommendation; the OK is recorded with the PR number. The build for screenshots is a production build (dev mode can fail to hydrate).
+Before/after at phone and desktop width, in Arabic and English; the maker looks before the merge, and the controller approves at once, with the PR number recorded. Independent review and green checks stay. The owner is not asked and gets no picture pages (UI-TRUST-1223). The build for screenshots is a production build (dev mode can fail to hydrate).
 
 ## 12. Alerts are triaged, then the alert source is fixed
 
@@ -160,7 +160,7 @@ Proposals for the owner, not done here: run `cycle-status.sh` from a launchd job
 
 (e) **Visual changes.**
 - Foundation first, then a design-skill pass.
-- The owner sees before/after screenshots (phone and desktop, every language) and approves before merge.
+- The maker looks at before/after screenshots (phone and desktop, every language) and the controller approves before merge (part 11).
 - A change with no visible difference is approved on its tests.
 
 (f) **Cost.**
