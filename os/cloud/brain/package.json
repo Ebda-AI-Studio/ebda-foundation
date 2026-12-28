@@ -14,7 +14,7 @@
     "deploy:dry": "bash scripts/deploy.sh --dry-run"
   },
   "devDependencies": {
-    "@cloudflare/vitest-plugin": "1.13.0",
+    "@cloudflare/vitest-plugin": "1.13.2",
     "@cloudflare/workers-types": "5.20261217.1",
     "typescript": "5.9.3",
     "vitest": "4.1.12",
